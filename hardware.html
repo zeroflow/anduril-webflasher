@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hardware help · Anduril Web Flasher</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="wrap">
+        <p><a href="./">Back to the flasher</a></p>
+        <h1>Which adapter do I need?</h1>
+        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP and a USBasp; the catalog lists them as download-only.</p>
+      </div>
+    </header>
+    <main class="wrap prose">
+      <h2>Find your light's chip</h2>
+      <p>Read the model number with Version Check (from Off, click 15 or more times), then search for it in the catalog. The MCU column shows the chip.</p>
+      <table>
+        <thead><tr><th>MCU</th><th>Interface</th><th>Works with this page</th></tr></thead>
+        <tbody>
+          <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
+          <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes (experimental until confirmed on hardware)</td></tr>
+          <tr><td>attiny1634</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
+          <tr><td>attiny85</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Option 1: USB-serial adapter with a resistor</h2>
+      <p>Any USB-serial adapter that runs at 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
+<pre>USB-serial            light
+  TX ──[ 1k–4.7k ]──┬── UPDI
+  RX ───────────────┘
+  GND ───────────────── GND</pre>
+      <p>Power the light from its battery. Do not connect the adapter's VCC to the light when a battery is inserted.</p>
+      <p>A diode (Schottky, cathode towards TX) instead of the resistor also works. If connecting fails, try a smaller resistor first.</p>
+
+      <h2>Option 2: thefreeman UPDI pogo adapter</h2>
+      <p>A USB adapter with the serial-UPDI circuit built in and spring pins that sit on the UPDI pads of lights such as the Fireflies and thefreeman drivers. Plug it in, choose its serial port on the flasher page and hold it flat on the pads while connecting, backing up and flashing.</p>
+      <p class="notice warn" id="pogo-pinout-todo">Pin assignment and photo of the pogo adapter: to be added after the first hardware test (open question in the design). Until then, check the pad labels on the driver (UPDI, GND) against the adapter's markings.</p>
+
+      <h2>Not usable here: Hank / Emisar programming kits (USBasp)</h2>
+      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 2+4 pins on D4v2-era boards. They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
+<pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
+
+      <h2>If connecting fails</h2>
+      <ul>
+        <li>Use Chrome, Edge or another Chromium browser; Firefox and Safari have no Web Serial.</li>
+        <li>Close Arduino IDE, avrdude or serial monitors that may hold the port.</li>
+        <li>Make sure the light has a charged battery.</li>
+        <li>Check that the pogo pins touch the pads and GND is connected.</li>
+        <li>On Linux, your user needs access to the serial device (often the <code>dialout</code> group).</li>
+      </ul>
+    </main>
+    <footer class="wrap footer"><p><a href="./">Back to the flasher</a></p></footer>
+    <script type="module" src="./src/hardware.ts"></script>
+  </body>
+</html>

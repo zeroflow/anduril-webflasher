@@ -1,0 +1,81 @@
+import type { ReleaseManifest } from '../lib/manifest';
+import { catalogRows, filterRows, STATUS_TEXT, type CatalogFilter, type CatalogRow } from './catalog-model';
+import { hexUrl, readmeUrl } from './data';
+import { html, type Raw } from './dom';
+
+export interface CatalogCallbacks {
+  /** User asked to flash this row in the browser. */
+  onFlash(row: CatalogRow): void;
+}
+
+export class CatalogView {
+  private manifest: ReleaseManifest | null = null;
+  private rows: CatalogRow[] = [];
+  private filter: CatalogFilter = { query: '', mcu: '' };
+
+  constructor(private root: HTMLElement, private cb: CatalogCallbacks) {
+    root.innerHTML = html`
+      <div class="catalog-tools">
+        <label class="field grow">Search
+          <input type="search" id="cat-q" placeholder="Model number, name or vendor, e.g. 0453 or wurkkos" autocomplete="off">
+        </label>
+        <label class="field">MCU
+          <select id="cat-mcu"><option value="">All</option></select>
+        </label>
+      </div>
+      <p class="catalog-count" id="cat-count" aria-live="polite"></p>
+      <div class="table-wrap"><table class="catalog">
+        <thead><tr><th scope="col">Model</th><th scope="col">MCU</th><th scope="col">Name</th><th scope="col">Vendor</th><th scope="col">Flashing</th><th scope="col">Files</th></tr></thead>
+        <tbody id="cat-body"></tbody>
+      </table></div>`.html;
+    const q = root.querySelector<HTMLInputElement>('#cat-q')!;
+    const mcu = root.querySelector<HTMLSelectElement>('#cat-mcu')!;
+    q.addEventListener('input', () => { this.filter = { ...this.filter, query: q.value }; this.renderBody(); });
+    mcu.addEventListener('change', () => { this.filter = { ...this.filter, mcu: mcu.value }; this.renderBody(); });
+    root.querySelector('#cat-body')!.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-flash]');
+      if (!btn) return;
+      const row = this.rows.find((r) => r.key === btn.dataset.flash);
+      if (row) this.cb.onFlash(row);
+    });
+  }
+
+  setManifest(m: ReleaseManifest): void {
+    this.manifest = m;
+    this.rows = catalogRows(m);
+    const mcus = [...new Set(this.rows.map((r) => r.mcu).filter((x) => x !== '?'))].sort();
+    const sel = this.root.querySelector<HTMLSelectElement>('#cat-mcu')!;
+    sel.innerHTML = html`<option value="">All</option>${mcus.map((x) => html`<option value="${x}">${x}</option>`)}`.html;
+    sel.value = mcus.includes(this.filter.mcu) ? this.filter.mcu : '';
+    this.filter.mcu = sel.value;
+    this.renderBody();
+  }
+
+  private renderBody(): void {
+    const m = this.manifest;
+    if (!m) return;
+    const shown = filterRows(this.rows, this.filter);
+    this.root.querySelector('#cat-count')!.textContent =
+      shown.length === this.rows.length ? `${this.rows.length} entries in ${m.tag}` : `${shown.length} of ${this.rows.length} entries in ${m.tag}`;
+    const body = this.root.querySelector('#cat-body')!;
+    body.innerHTML = shown.length
+      ? shown.map((r) => this.row(m, r).html).join('')
+      : html`<tr><td colspan="6" class="empty">No entry matches. Search by model number (as blinked by Version Check), name, vendor or MCU.</td></tr>`.html;
+  }
+
+  private row(m: ReleaseManifest, r: CatalogRow): Raw {
+    const st = STATUS_TEXT[r.status];
+    const canFlash = r.status === 'flashable' || r.status === 'experimental';
+    return html`<tr class="st-${r.status}">
+      <td class="num">${r.modelNumber}</td>
+      <td>${r.mcu}</td>
+      <td>${r.name}${r.note ? html`<span class="note">${r.note}</span>` : ''}</td>
+      <td>${r.vendor}</td>
+      <td><span class="status" title="${st.detail}">${st.label}</span>
+        ${canFlash ? html`<button type="button" class="link-btn" data-flash="${r.key}">Use this hex</button>` : ''}
+        ${r.status === 'not-verified' || r.status === 'unknown-model' || r.status === 'no-hex' ? html`<span class="status-detail">${st.detail}</span>` : ''}</td>
+      <td class="files">${r.file ? html`<a href="${hexUrl(m, r.file)}" download="${r.file}">Download hex</a>` : ''}
+        ${r.readme ? html`<a href="${readmeUrl(m, r.readme)}" target="_blank" rel="noopener">Readme</a>` : ''}</td>
+    </tr>`;
+  }
+}
