@@ -10,7 +10,7 @@
 
 - [ ] 2.1 Create Vite + TypeScript + Vitest project (`package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`) and verify `npm run build` and `npm test` succeed on an empty app
 - [ ] 2.2 Vendor WebUPDI `serialupdi/`, `devices.ts` and `intel-hex-parser.ts` into `vendor/webupdi/` with LICENSE and `UPSTREAM.md` (commit hash, list of local patches); verify the project still type-checks with `npx tsc --noEmit`
-- [ ] 2.3 Add README (purpose, browser requirements, link to upstream Anduril and WebUPDI) and a LICENSE for this repo; verify README renders on GitHub
+- [ ] 2.3 Extend README (purpose, browser requirements, link to upstream Anduril and WebUPDI, note that bundled Anduril hex files are GPL-3.0 while this repo is MIT); verify README renders on GitHub
 - [ ] 2.4 Add GitHub Pages deploy workflow (build on push to `main`) and verify the empty app is reachable at `https://zeroflow.github.io/anduril-webflasher/`
 
 ## 3. Shared firmware parsing
