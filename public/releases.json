@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "tag": "r2026-10-26",
+      "releaseDate": "2026-10-26",
+      "hexCount": 89,
+      "manifest": "releases/r2026-10-26/manifest.json"
+    }
+  ]
+}
