@@ -1,0 +1,95 @@
+# Spec Delta
+
+## Purpose
+
+Writes a catalog hex to a connected UPDI flashlight through a guided workflow
+(connect, backup, identify, offer, flash, verify) that blocks the common ways of
+bricking a light.
+
+## ADDED Requirements
+
+### Requirement: Guided workflow order
+The system SHALL guide the user through the steps Connect, Backup, Identify, Offer
+update, Flash and Verify in this order, and SHALL show which step is active and which
+are done.
+
+#### Scenario: Normal update
+- **WHEN** a user connects a supported, unlocked light with identifiable firmware
+- **THEN** the page walks through all six steps and each step becomes available only after the previous one has succeeded
+
+### Requirement: Serial UPDI connection in the browser
+The system SHALL connect to the light through a serial UPDI adapter selected by the
+user in the browser, without any locally installed software.
+
+#### Scenario: Supported browser
+- **WHEN** the page is opened in a browser that supports Web Serial
+- **THEN** the user can pick a serial port and connect
+
+#### Scenario: Unsupported browser
+- **WHEN** the page is opened in a browser without Web Serial support
+- **THEN** the page states that in-browser flashing needs a Chromium-based browser, and the catalog and downloads stay usable
+
+### Requirement: Only MCU-compatible hex files can be flashed
+The system SHALL refuse to flash a hex whose catalog MCU differs from the MCU detected
+from the device signature.
+
+#### Scenario: MCU mismatch
+- **WHEN** the user tries to flash an attiny1616 hex onto an avr32dd20 device
+- **THEN** flashing is refused and both MCU types are shown
+
+### Requirement: Flashing a different model needs explicit confirmation
+The system SHALL offer the hex of the identified model by default and SHALL require an
+explicit confirmation that names both model numbers before flashing a hex of another
+model with the same MCU.
+
+#### Scenario: Other model selected
+- **WHEN** the identified model is `0451` and the user selects the hex for `0452`
+- **THEN** the page warns that the models differ, names both, and flashes only after the user confirms
+
+### Requirement: Flash is verified after writing
+After writing, the system SHALL read back the flash and compare it with the hex
+content, and SHALL report success only if they are identical.
+
+#### Scenario: Verify passes
+- **WHEN** the read-back flash equals the written hex content
+- **THEN** the page reports a successful update and the flashed model and release
+
+#### Scenario: Verify fails
+- **WHEN** the read-back flash differs from the hex content
+- **THEN** the page reports the failure, keeps the backup available, and offers to retry the write or restore the backup
+
+### Requirement: Fuses are not changed
+The system SHALL NOT write fuses as part of an update or restore.
+
+#### Scenario: Update leaves fuses untouched
+- **WHEN** an update completes
+- **THEN** the fuse values read afterwards equal the fuse values in the backup
+
+### Requirement: Locked devices need an explicit erase path
+For a locked device, the system SHALL allow flashing only after the user explicitly
+confirms a chip erase without backup and selects the model manually.
+
+#### Scenario: User accepts erase without backup
+- **WHEN** a locked device is detected and the user confirms that flash and EEPROM will be erased without backup
+- **THEN** the device is unlocked by chip erase, manual model selection limited to the detected MCU is shown, and the normal flash and verify steps follow
+
+#### Scenario: User declines
+- **WHEN** the user does not confirm the erase
+- **THEN** nothing is written to the device
+
+### Requirement: Interrupted flashing is recoverable
+The system SHALL keep the backup and the selected hex available after a failed or
+interrupted write so the user can reconnect and retry.
+
+#### Scenario: Connection lost during write
+- **WHEN** the connection drops while flashing
+- **THEN** the page reports the interruption and, after reconnecting, offers to flash the selected hex again or restore the backup
+
+### Requirement: Adapter and wiring guidance
+The page SHALL describe which adapters work for UPDI lights, including a plain
+USB-serial adapter with a series resistor and the thefreeman UPDI pogo adapter, and
+SHALL state that classic Hank/Emisar USBasp adapters are for ISP lights only.
+
+#### Scenario: User checks hardware requirements
+- **WHEN** the user opens the hardware help
+- **THEN** the supported adapter types are shown, and USBasp adapters are marked as not usable for UPDI lights

@@ -1,0 +1,63 @@
+# Tasks
+
+## 1. Hardware spike (de-risk the UPDI core first)
+
+- [ ] 1.1 Run the hosted WebUPDI page with the thefreeman UPDI pogo adapter against the Fireflies Stellar X4 and the Emisar DA1K; record signature, MCU and whether connect works in `docs/hardware-log.md` (verify: log has one entry per light)
+- [ ] 1.2 For each UPDI light from 1.1, read the full flash with WebUPDI's read function and confirm the Anduril version string appears in the dump; record result in `docs/hardware-log.md`
+- [ ] 1.3 When the D3AA arrives, repeat 1.1–1.2 on avr32dd20 (NVM P:2) and record the result; open an upstream WebUPDI issue/report with the outcome (verify: log entry + link to upstream report)
+
+## 2. Project scaffold
+
+- [ ] 2.1 Create Vite + TypeScript + Vitest project (`package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`) and verify `npm run build` and `npm test` succeed on an empty app
+- [ ] 2.2 Vendor WebUPDI `serialupdi/`, `devices.ts` and `intel-hex-parser.ts` into `vendor/webupdi/` with LICENSE and `UPSTREAM.md` (commit hash, list of local patches); verify the project still type-checks with `npx tsc --noEmit`
+- [ ] 2.3 Add README (purpose, browser requirements, link to upstream Anduril and WebUPDI) and a LICENSE for this repo; verify README renders on GitHub
+- [ ] 2.4 Add GitHub Pages deploy workflow (build on push to `main`) and verify the empty app is reachable at `https://zeroflow.github.io/anduril-webflasher/`
+
+## 3. Shared firmware parsing
+
+- [ ] 3.1 Implement `MODELS` parser (model number as string, MCU, name; handles `1632dd20` and comment lines) with Vitest fixtures from `r2026-10-26`; verify tests pass
+- [ ] 3.2 Implement hex-file-name to model matching and the `modelsWithoutHex` / `hexWithoutModel` lists; verify with fixture (expect the three `noctigon-k9.3-tintramp-*` entries without hex)
+- [ ] 3.3 Implement version-string extraction over a flash image (release, dev suffix, none, ambiguous) per design D5; verify tests including `fireflies-lume10` -> `0453.2026-10-26`
+- [ ] 3.4 Implement Intel HEX write (for backups) and confirm round-trip read/write equality in tests
+
+## 4. Catalog ingest (CI)
+
+- [ ] 4.1 Write the ingest script (download release zip, parse, cross-check embedded model numbers, write `public/releases/<tag>/manifest.json`, hex files, readmes, update `public/releases.json`); verify running it for `r2026-10-26` produces 89 hex entries, all `verified`
+- [ ] 4.2 Make ingest fail with a clear error on missing `MODELS` or `hex/` without touching existing release data; verify with a broken fixture zip in tests
+- [ ] 4.3 Add the scheduled + manually dispatchable ingest workflow (optional tag input) that commits new release data to `main`; verify a manual run for `r2026-10-26` creates the data commit and triggers a Pages deploy
+- [ ] 4.4 Copy upstream LICENSE into each release directory and link upstream tag + source in the manifest; verify presence in the generated output
+
+## 5. Catalog UI
+
+- [ ] 5.1 Render the catalog table (model number, MCU, name, vendor, flashable badge, download link, readme link) from `releases.json` + manifest; verify in the dev server that `0453 fireflies-lume10` shows MCU `avr32dd20`
+- [ ] 5.2 Add search/filter by model number, name, vendor, MCU; verify filtering `0453` leaves one entry (Vitest for the filter function)
+- [ ] 5.3 Add release selector (newest default) and show "no hex in this release" / "unknown model" / "not verified" states; verify with manifest fixtures in tests
+- [ ] 5.4 Show "browser not supported" notice when Web Serial is missing while keeping catalog and downloads usable; verify in Firefox
+
+## 6. Workflow engine
+
+- [ ] 6.1 Implement the workflow state machine (design D6) with a fake programmer interface; verify Vitest covers ordering, backup-before-write, MCU mismatch refusal, other-model confirmation, locked path, verify failure and reconnect
+- [ ] 6.2 Implement the real programmer adapter over vendored WebUPDI (connect, signature, read section, chip erase, write flash, read back) with progress callbacks; verify against a light from the hardware spike
+
+## 7. Backup and identification
+
+- [ ] 7.1 Implement full backup (flash, EEPROM, fuses, user row), downloads with file names and `_backup.json` per design D7; verify on a UPDI light that the flash backup re-reads to the same SHA-256
+- [ ] 7.2 Detect locked devices and show the locked message instead of a backup; verify with the fake programmer (and on hardware if a locked light is available)
+- [ ] 7.3 Wire identification (signature -> MCU, backup -> version string -> catalog entry, MCU cross-check, update/up-to-date/not-in-release states, manual selection limited to MCU with Version Check hint); verify state tests and on a real light that the matching hex is offered
+
+## 8. Flashing, verify and restore
+
+- [ ] 8.1 Implement flash with chip erase, write, read-back verify and the pre-flash notice that settings reset; verify on a UPDI light that verify passes and fuses equal the backup afterwards
+- [ ] 8.2 Implement restore from a saved flash backup with MCU check; verify by restoring the backup from 7.1 and comparing SHA-256 of a fresh read
+- [ ] 8.3 Label avr32dd20 entries "experimental" until task 1.3 has passed; verify label shows in the UI
+
+## 9. Hardware help and integration
+
+- [ ] 9.1 Write the hardware help page (serial UPDI adapter + resistor, thefreeman pogo adapter with photo/pinout, USBasp adapters marked as ISP-only); verify it is linked from the connect step
+- [ ] 9.2 End-to-end on the deployed Pages site: backup -> identify -> update -> verify on at least one attiny1616 light and (after 1.3) one avr32dd20 light; record results in `docs/hardware-log.md`
+
+## Workflow follow-up
+
+- Propose the ISP/USBasp (WebUSB) flasher as a separate change once the classic Hank adapters (2x3 and 2+4 headers) and the D4S/D4v2 lights have been checked.
+- Offer the read-to-file backup feature upstream to WebUPDI.
+- Archive this change after the end-to-end checks pass.

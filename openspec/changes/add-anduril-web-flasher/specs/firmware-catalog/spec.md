@@ -1,0 +1,98 @@
+# Spec Delta
+
+## Purpose
+
+Turns an official Anduril release into a browsable catalog in which every hex file is
+tied to exactly one device model, so users and the flashing workflow can tell which
+file belongs to which light.
+
+## ADDED Requirements
+
+### Requirement: Catalog is generated from the official release
+The system SHALL build its catalog from the release zip published on the
+ToyKeeper/anduril GitHub releases page, using the release's `MODELS` file and `hex/`
+directory as the only source of model and file data.
+
+#### Scenario: New upstream release is ingested
+- **WHEN** a new release tag `rYYYY-MM-DD` with an `anduril.rYYYY-MM-DD.zip` asset is published upstream
+- **THEN** the catalog for that release is generated and published without manual editing of model data
+
+#### Scenario: Release layout is not as expected
+- **WHEN** the release zip lacks a `MODELS` file or a `hex/` directory
+- **THEN** catalog generation fails with an error naming the missing part and the previously published catalog stays online
+
+### Requirement: Every hex entry shows model number, MCU and name
+The catalog SHALL list every hex file of a release together with the model number, MCU
+type and model name taken from the matching `MODELS` line.
+
+#### Scenario: Hex file matched to its model
+- **WHEN** the release contains `anduril.r2026-10-26.fireflies-lume10.hex` and `MODELS` has the line `0453  avr32dd20  fireflies-lume10`
+- **THEN** the catalog entry shows model number `0453`, MCU `avr32dd20` and name `fireflies-lume10`
+
+#### Scenario: Non-numeric model number suffix
+- **WHEN** `MODELS` lists a model number such as `1632dd20`
+- **THEN** the catalog keeps the model number exactly as written
+
+### Requirement: Hex files are cross-checked against their embedded model number
+For every hex file, the system SHALL read the embedded Anduril version string and
+compare its model number with the `MODELS` entry it was matched to.
+
+#### Scenario: Embedded model number matches
+- **WHEN** the hex for `fireflies-lume10` contains the version string `0453.2026-10-26`
+- **THEN** the entry is marked as verified
+
+#### Scenario: Embedded model number differs
+- **WHEN** a hex contains a model number other than the one in its `MODELS` entry
+- **THEN** the entry is shown with a warning and is not offered for in-browser flashing
+
+### Requirement: Unmatched files and models are reported
+The system SHALL report hex files without a `MODELS` entry and `MODELS` entries without
+a hex file instead of silently dropping them.
+
+#### Scenario: Model listed without hex
+- **WHEN** `MODELS` lists `noctigon-k9.3-tintramp-fet` but the release has no hex for it
+- **THEN** the catalog shows the model as "no hex in this release"
+
+#### Scenario: Hex without model entry
+- **WHEN** a hex file name matches no `MODELS` name
+- **THEN** the hex is listed as "unknown model", downloadable, and not offered for in-browser flashing
+
+### Requirement: Entries state whether they can be flashed in the browser
+Each catalog entry SHALL be classified by MCU as browser-flashable (UPDI MCUs:
+attiny1616, avr32dd20) or download-only (all other MCUs, including attiny85 and
+attiny1634).
+
+#### Scenario: UPDI model
+- **WHEN** an entry's MCU is `attiny1616` or `avr32dd20`
+- **THEN** the entry offers in-browser flashing in addition to download
+
+#### Scenario: ISP model
+- **WHEN** an entry's MCU is `attiny85` or `attiny1634`
+- **THEN** the entry offers download only and states that the light needs an ISP programmer
+
+### Requirement: Hex files are downloadable from the page
+Every hex file in the catalog SHALL be downloadable directly from the page, served from
+the same origin as the page.
+
+#### Scenario: User downloads a hex
+- **WHEN** the user clicks download on a catalog entry
+- **THEN** the browser saves the unmodified hex file with its original release file name
+
+### Requirement: Catalog is searchable
+The catalog SHALL let the user filter entries by model number, name, vendor and MCU.
+
+#### Scenario: Search by model number
+- **WHEN** the user enters `0453`
+- **THEN** only entries with model number `0453` are shown
+
+### Requirement: Release selection
+The page SHALL show the newest ingested release by default and SHALL let the user
+switch to any earlier ingested release.
+
+#### Scenario: Default release
+- **WHEN** the user opens the page
+- **THEN** the catalog of the newest ingested release is shown and its tag is displayed
+
+#### Scenario: Older release selected
+- **WHEN** the user selects an earlier release
+- **THEN** the catalog and all update offers use that release's hex files
