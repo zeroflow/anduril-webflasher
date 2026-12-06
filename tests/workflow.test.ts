@@ -1,0 +1,305 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Workflow, type State } from '../src/workflow/machine';
+import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
+import { parseIntelHex, toIntelHex } from '../src/lib/ihex';
+import { backupFiles } from '../src/lib/backup';
+import type { ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
+
+const ROOT = join(__dirname, '..', 'public');
+const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
+const hexOf = (e: ManifestEntry) => parseIntelHex(readFileSync(join(ROOT, 'releases', manifest.tag, 'hex', e.file), 'utf8')).data;
+const byNum = (n: string) => manifest.entries.find((e) => e.modelNumber === n)!;
+
+/** A flash image that looks like Anduril `model.date` for the fake light. */
+function firmware(model: string, date: string, mcuFill = 0x5a): Uint8Array {
+  const img = new Uint8Array(0x1000).fill(mcuFill);
+  img.set(new TextEncoder().encode(`${model}.${date}\0`), 0x80);
+  return img;
+}
+
+function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest) {
+  const fakes: FakeProgrammer[] = [];
+  let next: FakeProgrammer = new FakeProgrammer(opts);
+  const wf = new Workflow({
+    programmer: async () => { fakes.push(next); return next; },
+    loadHex: async (e) => hexOf(e),
+    now: () => new Date(2026, 11, 6, 21, 5, 9),
+  });
+  wf.setManifest(m);
+  return {
+    wf,
+    get fake() { return next; },
+    /** Simulate unplug/replug: the next connect uses a new programmer on the same device memory. */
+    replug() { const old = next; next = new FakeProgrammer({ mcu: old.mcu }); (next as any).mem = old.mem; (next as any).locked = old.locked; },
+    get phase(): State['phase'] { return wf.state.phase; },
+  };
+}
+
+describe('workflow: normal update', () => {
+  it('walks connect -> backup -> identify -> offer -> flash -> verify in order', async () => {
+    const t = setup({ mcu: 'attiny1616', flash: firmware('0631', '2025-07-07'), fuses: new Uint8Array([1, 2, 3]) });
+    expect(t.wf.steps().connect).toBe('active');
+    expect(t.wf.flashBlocker()).toMatch(/Connect/);
+
+    await t.wf.connect();
+    expect(t.phase.name).toBe('connected');
+    expect(t.wf.state.device).toEqual({ mcu: 'attiny1616', signature: '1E 94 21' });
+    expect(t.wf.steps()).toMatchObject({ connect: 'done', backup: 'active' });
+    expect(t.wf.flashBlocker()).toMatch(/backup first/);
+
+    await t.wf.backup();
+    expect(t.phase.name).toBe('ready');
+    expect(t.wf.state.identification).toMatchObject({ kind: 'identified', status: 'update', entry: { modelNumber: '0631' } });
+    expect(t.wf.state.selected?.modelNumber).toBe('0631');
+    expect(t.wf.steps()).toMatchObject({ backup: 'done', identify: 'done', offer: 'done', flash: 'active' });
+    expect(t.wf.flashBlocker()).toBeNull();
+
+    await t.wf.flash();
+    expect(t.phase).toMatchObject({ name: 'verified', fusesUnchanged: true, target: { kind: 'update', release: 'r2026-10-26' } });
+    expect(t.wf.steps().verify).toBe('done');
+    const written = hexOf(byNum('0631'));
+    expect(t.fake.flashImage().subarray(0, written.length)).toEqual(written);
+    // chip erase before any write, verify after
+    const log = t.fake.log;
+    expect(log.indexOf('chipErase')).toBeGreaterThan(log.findIndex((l) => l.startsWith('read 8000')));
+    expect(log.findIndex((l) => l.startsWith('write'))).toBeGreaterThan(log.lastIndexOf('chipErase'));
+  });
+
+  it('backup covers flash, EEPROM, fuses and user row with checksums and file names', async () => {
+    const t = setup({ mcu: 'avr32dd20', flash: firmware('0453', '2026-10-26'), eeprom: new Uint8Array([9, 8, 7]) });
+    await t.wf.connect();
+    await t.wf.backup();
+    const b = t.wf.state.backup!;
+    expect(b.sections.flash.data).toHaveLength(0x8000);
+    expect(b.sections.eeprom.data.subarray(0, 3)).toEqual(new Uint8Array([9, 8, 7]));
+    expect(b.sections.fuses.data).toHaveLength(16);
+    expect(b.sections.userrow.data).toHaveLength(32);
+    expect(b.sections.flash.sha256).toMatch(/^[0-9a-f]{64}$/);
+    const files = backupFiles(b).map((f) => f.name);
+    expect(files).toEqual([
+      '0453_avr32dd20_20261206-210509_flash.hex',
+      '0453_avr32dd20_20261206-210509_eeprom.hex',
+      '0453_avr32dd20_20261206-210509_fuses.hex',
+      '0453_avr32dd20_20261206-210509_userrow.hex',
+      '0453_avr32dd20_20261206-210509_backup.json',
+    ]);
+    // flash backup file re-reads to the same bytes
+    expect(parseIntelHex(backupFiles(b)[0].content).data).toEqual(b.sections.flash.data);
+    expect(t.wf.state.identification).toMatchObject({ kind: 'identified', status: 'up-to-date' });
+  });
+
+  it('names backups "unknown" when no version string is found', async () => {
+    const t = setup({ flash: new Uint8Array(64).fill(0x11) });
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(backupFiles(t.wf.state.backup!)[0].name).toBe('unknown_attiny1616_20261206-210509_flash.hex');
+  });
+});
+
+describe('workflow: connect outcomes', () => {
+  it('reports no device', async () => {
+    const t = setup({ absent: true });
+    await t.wf.connect();
+    expect(t.phase).toMatchObject({ name: 'no-device' });
+  });
+
+  it('reports unsupported signatures with the raw signature', async () => {
+    const t = setup({ signature: [0x1e, 0x94, 0x22] }); // attiny816
+    await t.wf.connect();
+    expect(t.phase).toEqual({ name: 'unsupported', signature: '1E 94 22', deviceName: expect.any(String) });
+    expect(t.wf.flashBlocker()).not.toBeNull();
+  });
+
+  it('stays disconnected when the port picker is cancelled', async () => {
+    const wf = new Workflow({ programmer: async () => { throw new Error('No port selected'); }, loadHex: async () => new Uint8Array() });
+    await wf.connect();
+    expect(wf.state.phase.name).toBe('disconnected');
+  });
+});
+
+describe('workflow: gating', () => {
+  let t: ReturnType<typeof setup>;
+  beforeEach(async () => {
+    t = setup({ mcu: 'attiny1616', flash: firmware('0451', '2025-01-01') });
+    await t.wf.connect();
+  });
+
+  it('refuses to flash without a backup', async () => {
+    t.wf.select(byNum('0451'));
+    await expect(t.wf.flash()).rejects.toThrow(/backup first/);
+    expect(t.fake.log.some((l) => l.startsWith('write') || l === 'chipErase')).toBe(false);
+  });
+
+  it('refuses an MCU mismatch and names both MCUs', async () => {
+    await t.wf.backup();
+    t.wf.select(byNum('0453')); // avr32dd20 hex on attiny1616
+    expect(t.wf.state.notice).toMatch(/avr32dd20.*attiny1616/);
+    expect(t.wf.state.selected?.modelNumber).toBe('0451');
+  });
+
+  it('requires confirmation naming both models for another model', async () => {
+    await t.wf.backup();
+    t.wf.select(byNum('0452'));
+    expect(t.wf.otherModelPending()).toEqual({ identified: '0451', selected: '0452' });
+    expect(t.wf.flashBlocker()).toMatch(/different model/);
+    await expect(t.wf.flash()).rejects.toThrow(/different model/);
+    t.wf.confirmOtherModel();
+    await t.wf.flash();
+    expect(t.phase.name).toBe('verified');
+    // changing the selection drops the confirmation
+    t.wf.select(byNum('0613'));
+    expect(t.wf.state.otherModelConfirmed).toBe(false);
+  });
+
+  it('switching release re-identifies and drops selection', async () => {
+    await t.wf.backup();
+    const older: ReleaseManifest = { ...manifest, tag: 'r2024-01-01', releaseDate: '2024-01-01', entries: manifest.entries.filter((e) => e.modelNumber !== '0451') };
+    t.wf.setManifest(older);
+    expect(t.wf.state.identification).toMatchObject({ kind: 'not-in-release' });
+    expect(t.wf.state.selected).toBeNull();
+  });
+});
+
+describe('workflow: identification fallbacks', () => {
+  it('falls back to manual selection limited to the MCU when no version is found', async () => {
+    const t = setup({ mcu: 'attiny1616', flash: new Uint8Array(32).fill(0) });
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.wf.state.identification).toEqual({ kind: 'manual', reason: 'none', candidates: [] });
+    expect(t.wf.state.selected).toBeNull();
+    const choices = t.wf.choices();
+    expect(choices.length).toBe(20);
+    expect(choices.every((e) => e.mcu === 'attiny1616')).toBe(true);
+    t.wf.select(choices[0]);
+    expect(t.wf.otherModelPending()).toBeNull();
+    expect(t.wf.flashBlocker()).toBeNull();
+  });
+
+  it('rejects an identified model whose catalog MCU differs', async () => {
+    const t = setup({ mcu: 'attiny1616', flash: firmware('0453', '2026-10-26') });
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.wf.state.identification).toMatchObject({ kind: 'manual', reason: 'mcu-mismatch', catalogMcu: 'avr32dd20' });
+  });
+
+  it('shows candidates and does not choose when ambiguous', async () => {
+    const img = firmware('0451', '2025-01-01');
+    img.set(new TextEncoder().encode('0452.2025-01-01\0'), 0x200);
+    const t = setup({ flash: img });
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.wf.state.identification).toMatchObject({ kind: 'manual', reason: 'ambiguous' });
+    expect(t.wf.state.selected).toBeNull();
+  });
+});
+
+describe('workflow: locked devices', () => {
+  it('offers no backup; erase only after confirmation; then manual selection and flash', async () => {
+    const t = setup({ mcu: 'attiny1616', locked: true, flash: firmware('0631', '2025-01-01'), eeprom: new Uint8Array([1, 2]) });
+    await t.wf.connect();
+    expect(t.phase).toMatchObject({ name: 'locked', family: 'tinyAVR' });
+    await expect(t.wf.backup()).rejects.toThrow();
+
+    t.wf.declineEraseLocked();
+    expect(t.phase.name).toBe('locked');
+    expect(t.fake.log).not.toContain('chipErase');
+
+    await t.wf.confirmEraseLocked();
+    expect(t.phase.name).toBe('ready');
+    expect(t.wf.state.lockedPath).toBe(true);
+    expect(t.wf.state.device?.mcu).toBe('attiny1616');
+    expect(t.fake.region('eeprom').subarray(0, 2)).toEqual(new Uint8Array([0xff, 0xff]));
+    expect(t.wf.choices().every((e) => e.mcu === 'attiny1616')).toBe(true);
+    expect(t.wf.steps().offer).toBe('active');
+
+    t.wf.select(byNum('0631'));
+    await t.wf.flash();
+    expect(t.phase).toMatchObject({ name: 'verified', fusesUnchanged: null });
+  });
+});
+
+describe('workflow: failures and recovery', () => {
+  it('reports a failed backup on connection loss, offers nothing, allows retry', async () => {
+    const t = setup({ flash: firmware('0631', '2025-01-01') });
+    await t.wf.connect();
+    t.fake.failReadAfter = 5;
+    await t.wf.backup();
+    expect(t.phase).toMatchObject({ name: 'backup-failed' });
+    expect(t.wf.state.backup).toBeNull();
+    expect(t.wf.flashBlocker()).toMatch(/backup first/);
+    t.replug();
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.wf.state.backup).not.toBeNull();
+  });
+
+  it('verify failure keeps backup, allows retry and restore of the session backup', async () => {
+    const original = firmware('0631', '2025-01-01');
+    const t = setup({ flash: original });
+    await t.wf.connect();
+    await t.wf.backup();
+    t.fake.corruptWrites = true;
+    await t.wf.flash();
+    expect(t.phase).toMatchObject({ name: 'failed', kind: 'verify' });
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.state.selected?.modelNumber).toBe('0631');
+
+    t.fake.corruptWrites = false;
+    await t.wf.restoreSessionBackup();
+    expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(t.wf.state.backup!.sections.flash.data);
+  });
+
+  it('connection lost during write: reconnect keeps backup and selected hex, flash again', async () => {
+    const t = setup({ flash: firmware('0631', '2025-01-01') });
+    await t.wf.connect();
+    await t.wf.backup();
+    t.fake.failWriteAfter = 3;
+    await t.wf.flash();
+    expect(t.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+
+    t.replug();
+    await t.wf.connect();
+    expect(t.phase.name).toBe('ready');
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.state.selected?.modelNumber).toBe('0631');
+    await t.wf.flash();
+    expect(t.phase.name).toBe('verified');
+  });
+
+  it('restores a saved backup file only onto the same MCU', async () => {
+    const t = setup({ mcu: 'attiny1616', flash: firmware('0631', '2025-01-01') });
+    await t.wf.connect();
+    await t.wf.backup();
+    const files = backupFiles(t.wf.state.backup!);
+    const flashFile = files[0];
+
+    await t.wf.restoreFile(flashFile.name.replace('attiny1616', 'avr32dd20'), flashFile.content);
+    expect(t.wf.state.notice).toMatch(/avr32dd20.*attiny1616/);
+    expect(t.fake.log).not.toContain('chipErase');
+
+    await t.wf.restoreFile('random.hex', flashFile.content);
+    expect(t.wf.state.notice).toMatch(/cannot tell the MCU/);
+
+    await t.wf.flash(); // update first
+    await t.wf.restoreFile(flashFile.name, flashFile.content);
+    expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore', label: flashFile.name } });
+    expect(t.fake.flashImage()).toEqual(t.wf.state.backup!.sections.flash.data);
+  });
+
+  it('does not write EEPROM during an update', async () => {
+    const t = setup({ flash: firmware('0631', '2025-01-01'), eeprom: new Uint8Array([4, 5, 6]) });
+    await t.wf.connect();
+    await t.wf.backup();
+    await t.wf.flash();
+    // chip erase cleared it and nothing wrote it back
+    expect(t.fake.region('eeprom').every((b) => b === 0xff)).toBe(true);
+    expect(t.fake.log.filter((l) => l.startsWith('write')).every((l) => /^write [89a-f][0-9a-f]{3} /.test(l))).toBe(true);
+  });
+});
+
+it('toIntelHex is used for backups at offset 0', () => {
+  expect(toIntelHex(new Uint8Array([1]))).toMatch(/^:01000000/);
+});
