@@ -78,7 +78,7 @@ export function overviewSection(s: OverviewState): Raw {
   }
   const empty = s.chips.length === 0;
   return html`
-    ${persistenceLine(s.persistence)}
+    ${empty ? '' : persistenceLine(s.persistence)}
     <p class="actions">${empty ? '' : key('export all', 'library-export')}
       <label class="file-key">import<input type="file" id="overview-import" accept=".zip"></label></p>
     ${s.message ? html`<p class="notice" role="status">${s.message}</p>` : ''}

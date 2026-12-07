@@ -228,6 +228,7 @@ describe('overview template', () => {
     expect(out).toContain('No backups are stored in this browser');
     expect(out).toContain('id="overview-import"');
     expect(out).not.toContain('library-export');
+    expect(out).not.toContain('until you delete them'); // nothing stored, nothing to keep
   });
 
   it('storage unavailable: says backups cannot be kept or shown', () => {

@@ -31,6 +31,15 @@ downloaded or its flash restored. You can name each light; states and lights are
 only when you delete them. A reconnect during recovery keeps the session's backup only for
 the same chip; another light gets its own fresh backup first.
 
+**Backups in this browser**, below the wizard, lists every stored light (name or MCU,
+serial number, number of states, last seen), also without a connected light and in
+browsers without Web Serial. Open a light to see its states in the same table as in the
+wizard (date, model, version, content with short flash/EEPROM checksums). There you can
+download a state as backup ZIP, rename the light, and delete a state or the whole light
+(each after a confirmation). Restoring needs the light connected and is done in the
+wizard. The wizard and the overview show the same data: a change in one shows in the other
+at once.
+
 A backup ZIP (`<name or model>_<mcu>_<date-time>.zip`) holds `flash.hex`, `eeprom.hex`,
 `fuses.hex` and `userrow.hex` as Intel HEX from offset 0 (as `avrdude -U <mem>:r:<file>:i`
 writes them) plus `backup.json` with MCU, signature, serial number, chip name, model,
@@ -38,10 +47,11 @@ version and the SHA-256 of each section. Restore accepts this ZIP and checks the
 checksum before writing anything; flash `.hex` files from older backups
 (`…_<mcu>_<date-time>_flash.hex`) are still accepted.
 
-**Export all** downloads the whole library as one ZIP (`library.json` plus one folder per
-state); **import** takes such an export or a single backup ZIP, verifies every checksum and
-merges without duplicates. The page asks the browser for persistent storage and shows
-whether it was granted; without it the browser may clear the backups, so export a copy.
+**Export all** and **import** are in the overview. Export all downloads the whole library
+as one ZIP (`library.json` plus one folder per state); import takes such an export or a
+single backup ZIP, verifies every checksum and merges without duplicates. The page asks the
+browser for persistent storage and the overview shows whether it was granted; without it
+the browser may clear the backups, so export a copy.
 
 Privacy: serial numbers, chip names and backup data stay in your browser. The page never
 sends them anywhere; they only leave the browser in files you download.
@@ -101,9 +111,9 @@ Layout:
 
 - `src/lib/` – shared parsing: `MODELS`, hex name matching, version strings, Intel HEX, backup
   ZIPs, the backup library (`library.ts`, IndexedDB in `library-idb.ts`, export/import in
-  `library-transfer.ts`)
+  `library-transfer.ts`, the page-wide store with change notification in `library-store.ts`)
 - `src/workflow/` – workflow state machine, WebUPDI adapter, fake programmer
-- `src/ui/` – catalog and wizard views, front-panel parts (`panel.ts`), theme switch (`theme.ts`),
+- `src/ui/` – catalog, wizard and backup overview views (`overview-model.ts`, `overview-view.ts`; shared state table in `library-view.ts`), front-panel parts (`panel.ts`), theme switch (`theme.ts`),
   styles with all colours as tokens (`styles.css`; `tests/contrast.test.ts` checks contrast)
 - `scripts/` – release ingest (also used by CI)
 - `public/releases/<tag>/` – ingested release data (manifest, hex, readmes, upstream LICENSE)

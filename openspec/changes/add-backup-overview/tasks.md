@@ -20,9 +20,9 @@
 
 ## 4. Check and docs
 
-- [ ] 4.1 Check the overview and the table against the `appearance` spec in light and dark (headless Chrome screenshots in the scratchpad: overview collapsed and expanded, confirm dialog, narrow width) and run `tests/contrast.test.ts`.
-- [ ] 4.2 Update `README.md` (overview, actions without a connection, export/import location). Verify that the README renders and links resolve.
-- [ ] 4.3 Run `npm test`, `npm run typecheck`, `npm run build`, and a fake-mode walkthrough: no light connected (overview lists stored lights), browser without Web Serial (overview still works, e.g. `navigator.serial` removed via a CDP script), connect, delete and rename across views, export, clear site data, import. Verify all steps behave as in the spec.
+- [x] 4.1 Check the overview and the table against the `appearance` spec in light and dark (headless Chrome screenshots in the scratchpad: overview collapsed and expanded, confirm dialog, narrow width) and run `tests/contrast.test.ts`.
+- [x] 4.2 Update `README.md` (overview, actions without a connection, export/import location). Verify that the README renders and links resolve.
+- [x] 4.3 Run `npm test`, `npm run typecheck`, `npm run build`, and a fake-mode walkthrough: no light connected (overview lists stored lights), browser without Web Serial (overview still works, e.g. `navigator.serial` removed via a CDP script), connect, delete and rename across views, export, clear site data, import. Verify all steps behave as in the spec.
 
 ## Workflow follow-up
 

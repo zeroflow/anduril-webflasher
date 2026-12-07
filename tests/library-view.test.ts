@@ -111,6 +111,11 @@ describe('state table', () => {
     expect(out).toContain('data-action="state-download" data-content="a" data-chip="attiny1616:AA"');
   });
 
+  it('shows first seen only when it differs at the shown precision', () => {
+    const same = stateTable([st('x', new Date(2026, 0, 1, 8, 0, 30))]).html;
+    expect(same).not.toContain('first seen');
+  });
+
   it('puts a delete confirmation right below its row', () => {
     const out = stateTable(states, { pendingDelete: 'b', chipId: 'x:1' }).html;
     expect(out.match(/class="confirm"/g)).toHaveLength(1);

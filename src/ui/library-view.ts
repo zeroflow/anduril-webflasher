@@ -37,7 +37,8 @@ export interface StateTableOptions {
 const COLUMNS = ['date', 'model', 'version', 'content', 'actions'] as const;
 
 function seenCell(st: StoredState): Raw {
-  if (st.firstSeen.getTime() === st.lastSeen.getTime()) return html`<span class="num">${formatSeen(st.lastSeen)}</span>`;
+  // Compared as shown (to the minute): seconds apart is not worth a second line.
+  if (formatSeen(st.firstSeen) === formatSeen(st.lastSeen)) return html`<span class="num">${formatSeen(st.lastSeen)}</span>`;
   return html`<span class="num">${formatSeen(st.lastSeen)}</span><span class="state-first muted">first seen ${formatSeen(st.firstSeen)}</span>`;
 }
 
