@@ -18,3 +18,26 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Fuses after flash:  equal to backup / differ
 - Notes:
 ```
+
+### 2026-12-07 – Emisar DA1K, Lume X1 driver (connect, read, backup, flash; tasks 1.1–1.3 on avr32dd20)
+- Adapter:            thefreeman UPDI pogo adapter (CH340, USB 1A86:7523)
+- Tool:               hosted WebUPDI 29b2be6 (230400 baud); anduril-webflasher dev server, claude/main 36bec63
+- Connect:            ok in both tools
+- SIB family / NVM:   AVR / P:2 (`{"family":"AVR","NVM":"2","OCD":"1","OSC":"3M2","extra":"(A2.KV00R.0)"}`)
+- Signature:          1E 95 3A -> avr32dd20
+- Version string:     0281.2026-10-26 (at 0x8000A4) -> 0281 hank-lume-x1, release r2026-10-26
+- WebUPDI read:       0x800000 / 256 bytes ok (24-bit addressing works). 32768 bytes is refused by
+                      WebUPDI's UI ("Invalid address or size values", max 256 per read), not a P:2 issue.
+- Backup (webflasher): flash d1d84310eeb45489e10f164f23593f6bdef98b8df4cec141eb8f5dc032124b67
+                      eeprom 73f8b904…, fuses 4fe3707b…, userrow af961376…
+- Flash + verify:     1st attempt failed: "Failed to enter NVM programming mode" after the chip erase.
+                      Cause: `unlock()` returned while the erase was still running (KEY_STATUS.CHIPERASE
+                      set until ~+90 ms; SYS_STATUS 0x00 -> 0x82 -> 0x08). Flash and EEPROM were erased
+                      (backup of the blank chip: flash = SHA-256 of 32768×FF, eeprom = 256×FF).
+                      2nd attempt (with diagnostic polling delaying enterProgmode) ok, verify ok.
+                      Fixed by a local patch in vendored `unlock()` (wait for CHIPERASE to clear).
+- Re-read after flash: flash SHA-256 d1d84310… = original backup; identified as 0281 again
+- Fuses after flash:  4fe3707b… = backup (also unchanged after the failed attempt); user row unchanged
+- Notes:              SYS_STATUS bits 1 and 7 (0x82) were set between erase end and NVMPROG; not named
+                      in WebUPDI's constants. Patched build not yet re-tested on hardware.
+                      Upstream report: TODO.

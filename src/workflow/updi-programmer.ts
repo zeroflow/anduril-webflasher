@@ -75,6 +75,7 @@ export class UpdiProgrammer implements Programmer {
 
   async chipErase(): Promise<void> {
     // Chip erase by UPDI key (same as WebUPDI's "Unlock"); works on locked and unlocked parts.
+    // unlock() waits until the erase has finished (local patch, vendor/webupdi/UPSTREAM.md).
     await this.a.unlock();
     await this.a.enterProgmode();
   }
