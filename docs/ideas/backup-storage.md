@@ -1,7 +1,7 @@
 # Idea: keep backups in the browser, tied to the light's chip
 
 Status: taken up by the OpenSpec change
-[`add-backup-library`](../../openspec/changes/add-backup-library/) (implemented
+[`add-backup-library`](../../openspec/changes/archive/2026-12-07-add-backup-library/) (implemented
 2026-12-07; hardware check of task 5.2 passed the same day, see below). The notes below are the findings it
 builds on. Differences from the rough scope: no retention rule (nothing is deleted
 automatically, states are deduplicated by content instead), and empty-flash backups are
