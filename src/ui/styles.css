@@ -225,6 +225,19 @@ table.states { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
   .states .confirm-row td { display: block; }
   .states .confirm-row td::before { content: none; }
 }
+/* Overview of all stored lights: one expandable row per light. */
+.overview { background: var(--panel); border: 1px solid var(--frame); padding: 1rem 1.5rem; }
+.overview > .actions:first-child, .overview > p:first-child { margin-top: 0; }
+.chip-list { list-style: none; padding: 0; margin: 0.75rem 0 0; max-width: none; border-top: 1px solid var(--frame); }
+.chip-list > li { border-bottom: 1px solid var(--frame); }
+details.chip > summary { cursor: pointer; padding: 0.6rem 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; }
+details.chip > summary::marker, details.chip > summary::-webkit-details-marker { display: none; }
+details.chip > summary::before { content: '▸'; display: inline-block; width: 0.8rem; color: var(--housing-muted); }
+details.chip[open] > summary::before { content: '▾'; }
+.chip-name { font-weight: 640; }
+.chip-facts { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; color: var(--housing-muted); font-size: 0.9375rem; margin-left: auto; }
+.chip-body { padding: 0 0 1rem 1.4rem; }
+.chip-body .name-form { margin-top: 0; }
 .file-key {
   position: relative; display: inline-flex; align-items: center; font-weight: 600; color: var(--housing-ink);
   border: 1.5px solid var(--housing-ink); border-radius: var(--key-radius); padding: 0.5rem 1rem; min-height: 2.5rem; cursor: pointer;

@@ -17,7 +17,6 @@ import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
 import { formatSeen, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
-import { exportAll, importSummary, importZip } from '../lib/library-transfer';
 import { chipIdFor, loadBackup, stateZip, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
 import { parseIntelHex } from '../lib/ihex';
 import { LibraryStore, touches } from '../lib/library-store';
@@ -475,25 +474,6 @@ export class Workflow {
     const backup = await loadBackup(lib, chip, state);
     const label = `stored backup of ${formatSeen(state.lastSeen)}`;
     await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name);
-  }
-
-  /** The whole library as one ZIP (design D5). */
-  async exportLibrary(): Promise<{ name: string; bytes: Uint8Array; states: number }> {
-    this.require(!!this.deps.library, 'No backup library in this browser');
-    return exportAll((await this.lib())!, (this.deps.now ?? (() => new Date()))());
-  }
-
-  /** Import an export or a single backup ZIP; the result is reported in the notice line. */
-  async importLibrary(fileName: string, bytes: Uint8Array): Promise<void> {
-    this.require(!!this.deps.library, 'No backup library in this browser');
-    try {
-      const report = await importZip((await this.lib())!, bytes);
-      this.set({ notice: `${fileName}: ${importSummary(report)}` });
-      if (report.added + report.updated > 0) await this.deps.persistence?.request();
-    } catch (e) {
-      this.set({ notice: `Refused: ${fileName} could not be imported: ${(e as Error).message}. Nothing was imported.` });
-    }
-    await this.refreshLibrary();
   }
 
   private async storedState(contentId: string): Promise<{ lib: BackupLibrary; chip: StoredChip; state: StoredState }> {

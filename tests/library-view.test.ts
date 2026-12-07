@@ -28,7 +28,6 @@ describe('library section', () => {
     expect(out).toContain('this backup');
     expect(out).toContain('placeholder="0631 sofirn-sp10-pro"');
     expect(out).toContain('kept in this browser');
-    expect(out).toContain('until you delete them');
     expect(out.match(/data-action="state-restore"/g)).toHaveLength(3);
     expect(out).toContain('<table class="states">');
   });
@@ -46,18 +45,21 @@ describe('library section', () => {
     expect(chip).toContain('Delete DA1K living room with its name and all 3 stored backups');
   });
 
-  it('recommends export when storage may be cleared, and shows storage errors', () => {
+  it('shows storage errors and disabled restores; export, import and persistence live in the overview', () => {
     const out = librarySection({ view: view({ persistence: 'may-be-cleared', error: 'The backup was not kept in this browser: x.' }), suggestedName: null, pendingDelete: null, canRestore: false }).html;
-    expect(out).toMatch(/may clear these backups.*export all/);
     expect(out).toContain('role="alert">The backup was not kept');
     expect(out).toMatch(/data-action="state-restore" data-content="c" disabled/);
+    expect(out).not.toContain('library-export');
+    expect(out).not.toContain('library-import');
+    expect(out).not.toContain('may clear these backups');
+    expect(out).toContain('<a href="#backups">all backups in this browser</a>');
   });
 
   it('shows no list for a chip without stored states', () => {
     const out = librarySection({ view: view({ chip: null, states: [], stored: null }), suggestedName: null, pendingDelete: null, canRestore: true }).html;
     expect(out).not.toContain('states-list');
     expect(out).not.toContain('chip-name');
-    expect(out).toContain('library-export');
+    expect(out).toContain('href="#backups"');
   });
 
   it('formats seen times as local date and minute', () => {

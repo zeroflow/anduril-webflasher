@@ -1,13 +1,15 @@
 import '@fontsource-variable/archivo/wdth.css';
 import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
-import { Workflow } from './workflow/machine';
+import { Workflow, chipIdOf } from './workflow/machine';
 import { IdbLibrary } from './lib/library-idb';
 import { LibraryStore } from './lib/library-store';
 import { storagePersistence } from './lib/persistence';
 import { requestUpdiProgrammer, webSerialSupported } from './workflow/updi-programmer';
 import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
+import { OverviewModel } from './ui/overview-model';
+import { OverviewView } from './ui/overview-view';
 import { loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
 import { html } from './ui/dom';
 import { mountThemeControl } from './ui/theme';
@@ -35,6 +37,11 @@ function showError(message: string): void {
 }
 
 new WizardView($('wizard'), wf, { serialSupported, onError: showError });
+
+// Overview of all stored lights: works without a connection and without Web Serial.
+const overview = new OverviewModel(library, persistence);
+new OverviewView($('overview'), overview);
+wf.subscribe((s) => overview.setConnected(s.device ? chipIdOf(s.device) : null));
 
 const catalog = new CatalogView($('catalog'), {
   onFlash(row) {

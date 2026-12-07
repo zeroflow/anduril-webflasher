@@ -6,6 +6,11 @@
 import { exportAll, importZip, type ImportReport } from './library-transfer';
 import type { BackupLibrary, PutInput, PutResult, StoredChip, StoredState } from './library';
 
+/** A stored chip with the number of its states, for the overview. */
+export interface ChipSummary extends StoredChip {
+  stateCount: number;
+}
+
 /** Chip ids touched by a write; `'*'` when any chip may have changed. */
 export type Touched = readonly string[] | '*';
 
@@ -46,6 +51,14 @@ export class LibraryStore implements BackupLibrary {
 
   async blob(sha256: string): Promise<Uint8Array | null> {
     return (await this.lib).blob(sha256);
+  }
+
+  /** Every stored chip with its state count, most recently seen first. */
+  async summaries(): Promise<ChipSummary[]> {
+    const lib = await this.lib;
+    const chips = await lib.chips();
+    const counts = await Promise.all(chips.map((c) => lib.states(c.chipId).then((st) => st.length)));
+    return chips.map((c, i) => ({ ...c, stateCount: counts[i] })).sort((a, b) => b.lastSeen.getTime() - a.lastSeen.getTime());
   }
 
   async put(input: PutInput): Promise<PutResult> {

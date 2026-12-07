@@ -71,11 +71,6 @@ export class WizardView {
         const entry = this.wf.choices().find((e) => e.file === t.value) ?? null;
         this.wf.select(entry);
       }
-      if (t instanceof HTMLInputElement && t.id === 'library-import' && t.files?.[0]) {
-        const f = t.files[0];
-        t.value = '';
-        void f.arrayBuffer().then((buf) => this.run(() => this.wf.importLibrary(f.name, new Uint8Array(buf))));
-      }
       if (t instanceof HTMLInputElement && t.id === 'restore-file' && t.files?.[0]) {
         const f = t.files[0];
         t.value = ''; // choosing the same file again fires another change
@@ -102,7 +97,6 @@ export class WizardView {
       case 'chip-delete': return this.askDelete({ kind: 'chip' });
       case 'cancel-delete': return this.askDelete(null);
       case 'confirm-delete': return this.run(() => this.confirmDelete());
-      case 'library-export': return this.run(async () => { const z = await wf.exportLibrary(); download(z.name, z.bytes, 'application/zip'); });
       case 'connect': return this.run(() => wf.connect());
       case 'disconnect': return this.run(() => wf.disconnect());
       case 'backup': return this.run(() => wf.backup());

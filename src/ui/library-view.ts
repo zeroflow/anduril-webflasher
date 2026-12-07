@@ -9,7 +9,8 @@ import { html, type Raw } from './dom';
 import { key } from './panel';
 
 /** What the UI holds besides the workflow state: a delete waiting for confirmation. */
-export type PendingDelete = { kind: 'state'; contentId: string } | { kind: 'chip' } | null;
+/** In the overview it names the chip (`chipId`); in the wizard it is the connected one. */
+export type PendingDelete = { kind: 'state'; contentId: string; chipId?: string } | { kind: 'chip'; chipId?: string } | null;
 
 export interface LibrarySectionInput {
   view: LibraryView;
@@ -82,18 +83,6 @@ export function stateTable(states: StoredState[], o: StateTableOptions = {}): Ra
     <tbody>${states.map((st) => stateRow(st, o))}</tbody></table></div>`;
 }
 
-function persistenceLine(v: LibraryView): Raw {
-  switch (v.persistence) {
-    case 'persistent':
-      return html`<p class="muted">The browser keeps these backups until you delete them.</p>`;
-    case 'may-be-cleared':
-    case 'unsupported':
-      return html`<p class="caution">This browser may clear these backups when it runs short of space or when site data is cleared. Use “export all” to keep a copy.</p>`;
-    default:
-      return html``;
-  }
-}
-
 function storedLine(v: LibraryView): Raw {
   // The session's state may have been deleted since (here or in the overview).
   if (!v.states.some((st) => st.contentId === v.current)) return html``;
@@ -105,7 +94,7 @@ function storedLine(v: LibraryView): Raw {
 export function librarySection(i: LibrarySectionInput): Raw {
   const v = i.view;
   const chip = v.chip;
-  return html`<section class="block library" aria-labelledby="library-title"><h3 id="library-title">Backups in this browser</h3>
+  return html`<section class="block library" aria-labelledby="library-title"><h3 id="library-title">Backups of this light in this browser</h3>
     ${v.error ? html`<p class="caution" role="alert">${v.error}</p>` : ''}
     ${storedLine(v)}
     ${chip ? html`
@@ -123,10 +112,8 @@ export function librarySection(i: LibrarySectionInput): Raw {
             caption: 'Stored states of this light',
           })}`
         : html`<p class="muted">No backups of this light are stored.</p>`}` : ''}
-    ${persistenceLine(v)}
-    <p class="actions">${key('export all', 'library-export')}
-      <label class="file-key">import<input type="file" id="library-import" accept=".zip"></label>
-      ${chip ? key('delete this light', 'chip-delete') : ''}</p>
+    <p class="actions">${chip ? key('delete this light', 'chip-delete') : ''}
+      <a href="#backups">all backups in this browser</a></p>
     ${i.pendingDelete?.kind === 'chip' && chip ? html`<div class="confirm" role="alert">
       <p>Delete ${chip.name ?? 'this light'} with its name and all ${v.states.length} stored ${v.states.length === 1 ? 'backup' : 'backups'} from this browser?</p>
       <p class="actions">${confirmKey('delete this light and its backups')} ${cancelKey()}</p></div>` : ''}
