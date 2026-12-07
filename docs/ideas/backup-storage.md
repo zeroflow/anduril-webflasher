@@ -17,9 +17,7 @@ storage and offer them again when the same light reconnects?
   | avr32dd20  | 16 bytes      | `0x1110`–`0x111F`  |
   | attiny1616 | 10 bytes      | `0x1103`–`0x110C`  |
 
-  These addresses are from the datasheets as remembered, **not yet checked on hardware**.
-  Quick check with hosted WebUPDI on the DA1K: read `0x1100`, size 32. Expect `1E 95 3A`
-  first, and 16 bytes that are not all `FF` from offset `0x10`.
+  Confirmed on hardware on 2026-12-07, see "Hardware reads" below.
 - The serial number identifies the **MCU, i.e. the driver**, not the flashlight. After
   a driver swap the backups follow the driver. That is the right binding for flash
   backups.
@@ -46,11 +44,26 @@ storage and offer them again when the same light reconnects?
 The layout matches what was expected; the serial number is present and not all `FF`.
 Still to check: a second read gives the same bytes; another avr32dd20 gives different ones.
 
-**Fireflies Stellar X4 (attiny1616):** the read went to `0x1400` by mistake, which is the
-**EEPROM**, not the signature row:
-`A5 00 01 01 0A 0A 82 82 6E 01 07 05 01 00 00 …`. These are Anduril settings that the light
-wrote after the E2E flash (the backups then had an all-`FF` EEPROM). Still to do: read
-`0x1100`, 32 bytes; expect `1E 94 21`, then the 10 serial bytes at offsets `0x03`–`0x0C`.
+**Fireflies Stellar X4 (attiny1616), read `0x1100`, 32 bytes:**
+
+```
+0x1100: 1E 94 21 30 4F 31 4D 32 43 E1 43 0B 22 FF 41 0E
+0x1110: 05 FF FF FF 12 07 19 06 59 06 98 06 D7 06 EF F8
+```
+
+| Offset | Bytes | Meaning (tinyAVR 1-series SIGROW) |
+|---|---|---|
+| 0x00–0x02 | `1E 94 21` | DEVICEID: attiny1616 |
+| 0x03–0x0C | `30 4F 31 4D 32 43 E1 43 0B 22` | **SERNUM0–9: serial number** (first six bytes are ASCII `0O1M2C`) |
+| 0x0D–0x1F | `FF 41 0E 05 FF …` | not part of the documented SIGROW table up to 0x1F; not used |
+
+The serial number is present, not all `FF`, and differs from the DA1K's (different MCU
+type anyway). A first read of the X4 went to `0x1400` by mistake: that is the EEPROM
+(`A5 00 01 01 0A 0A 82 82 6E …`, Anduril settings written after the E2E flash).
+
+**Conclusion:** both MCUs expose a readable serial number at the expected offsets
+(avr32dd20: 16 bytes at `0x1110`; attiny1616: 10 bytes at `0x1103`). Still open: stability
+over repeated reads and uniqueness across two chips of the same type.
 
 ## Rough scope to explore
 1. Read the serial number at connect; show it in the device readout; write it to
