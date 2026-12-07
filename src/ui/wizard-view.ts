@@ -1,4 +1,4 @@
-import { backupFiles, type Backup } from '../lib/backup';
+import { BACKUP_SECTIONS, backupZipName, buildBackupZip, type Backup } from '../lib/backup';
 import { isExperimentalMcu } from '../lib/mcu';
 import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
@@ -48,10 +48,6 @@ export interface WizardOptions {
 }
 
 export class WizardView {
-  private urls: string[] = [];
-  private lastBackup: Backup | null = null;
-  private backupLinks: Raw = html``;
-
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
     root.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
@@ -65,7 +61,8 @@ export class WizardView {
       }
       if (t instanceof HTMLInputElement && t.id === 'restore-file' && t.files?.[0]) {
         const f = t.files[0];
-        void f.text().then((text) => this.run(() => this.wf.restoreFile(f.name, text)));
+        t.value = ''; // choosing the same file again fires another change
+        void f.arrayBuffer().then((buf) => this.run(() => this.wf.restoreFile(f.name, new Uint8Array(buf))));
       }
     });
     wf.subscribe((s) => this.render(s));
@@ -85,38 +82,30 @@ export class WizardView {
       case 'connect': return this.run(() => wf.connect());
       case 'disconnect': return this.run(() => wf.disconnect());
       case 'backup': return this.run(() => wf.backup());
-      case 'download-backup': return this.run(() => this.downloadAll());
+      case 'download-backup': return this.run(() => this.downloadZip());
       case 'erase-locked': return this.run(() => wf.confirmEraseLocked());
       case 'decline-erase': return this.run(() => wf.declineEraseLocked());
       case 'confirm-other': return this.run(() => wf.confirmOtherModel());
       case 'flash': return this.run(() => wf.flash());
       case 'restore-session': return this.run(() => wf.restoreSessionBackup());
+      case 'confirm-restore': return this.run(() => wf.confirmRestore());
+      case 'cancel-restore': return this.run(() => wf.cancelRestore());
       case 'choose-again': return this.run(() => wf.chooseAgain());
       default: return Promise.resolve();
     }
   }
 
-  private downloadAll(): void {
+  private downloadZip(): void {
     const b = this.wf.state.backup;
     if (!b) return;
-    for (const f of backupFiles(b)) download(f.name, f.content, f.mime);
+    const zip = buildBackupZip(b);
+    download(zip.name, zip.bytes, 'application/zip');
   }
 
-  private backupDownloads(b: Backup): Raw {
-    if (b !== this.lastBackup) {
-      for (const u of this.urls) URL.revokeObjectURL(u);
-      this.urls = [];
-      this.lastBackup = b;
-      const files = backupFiles(b);
-      this.backupLinks = html`<ul class="files-list">${files.map((f) => {
-        const url = URL.createObjectURL(new Blob([f.content], { type: f.mime }));
-        this.urls.push(url);
-        const section = f.name.replace(/^.*_(\w+)\.(hex|json)$/, '$1') as keyof Backup['sections'] | 'backup';
-        const sum = section !== 'backup' && b.sections[section] ? b.sections[section].sha256 : null;
-        return html`<li><a href="${url}" download="${f.name}">${f.name}</a>${sum ? html`<span class="sha" title="SHA-256">SHA-256 ${sum}</span>` : ''}</li>`;
-      })}</ul>`;
-    }
-    return this.backupLinks;
+  /** Per-section checksums of a backup, to compare with a later read. */
+  private checksums(b: Backup): Raw {
+    return html`<ul class="files-list">${BACKUP_SECTIONS.map((sec) =>
+      html`<li><span>${sec}.hex</span><span class="sha" title="SHA-256">SHA-256 ${b.sections[sec].sha256}</span></li>`)}</ul>`;
   }
 
   // ------------------------------------------------------------------ render
@@ -259,9 +248,9 @@ export class WizardView {
     }
     if (!s.backup) return html``;
     return html`<section class="block"><h3>Backup</h3>
-      <p>Save these files before flashing. The flash file can be restored with this page or avrdude; compare the checksums with a later read.</p>
-      ${this.backupDownloads(s.backup)}
-      <p class="actions">${key('save all backup files', 'download-backup')}</p></section>`;
+      <p>One ZIP with flash, EEPROM, fuses and user row as Intel HEX plus <code>backup.json</code>. The flash can be restored with this page or avrdude; compare the checksums with a later read.</p>
+      ${this.checksums(s.backup)}
+      <p class="actions">${key('save backup (ZIP)', 'download-backup')} <span class="muted">${backupZipName(s.backup)}</span></p></section>`;
   }
 
   private identificationText(id: Identification | null, s: State): Raw {
@@ -333,9 +322,13 @@ export class WizardView {
 
   private restoreBlock(s: State): Raw {
     if (!s.backup && !s.lockedPath) return html``;
-    return html`<details class="block"><summary>Restore a saved flash backup</summary>
-      <p>Choose a <code>…_flash.hex</code> file saved by this page. Only backups for ${s.device?.mcu} are accepted.</p>
-      <input type="file" id="restore-file" accept=".hex"></details>`;
+    const p = s.restorePending;
+    return html`<details class="block" ${p ? 'open' : ''}><summary>Restore a saved backup</summary>
+      <p>Choose a backup ZIP saved by this page, or a <code>…_flash.hex</code> from an older backup. Only the flash is written, and only backups for ${s.device?.mcu} are accepted.</p>
+      <input type="file" id="restore-file" accept=".zip,.hex">
+      ${p ? html`<div class="confirm" role="alert">
+        <p>${p.label} is a backup of another chip (${p.backupChip}), not of the connected one (${p.connectedChip}). Its firmware may not suit this light.</p>
+        <p class="actions">${key(`restore the backup of ${p.backupChip}`, 'confirm-restore', 'danger')} ${key('cancel', 'cancel-restore')}</p></div>` : ''}</details>`;
   }
 
   private result(s: State): Raw {

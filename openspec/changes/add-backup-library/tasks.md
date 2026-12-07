@@ -9,10 +9,10 @@
 
 ## 2. Backup ZIP
 
-- [ ] 2.1 Move `fflate` from `devDependencies` to `dependencies`. Verify that `npm ci && npm run build` succeeds and `scripts/ingest.ts` still runs in `tests/ingest.test.ts`.
-- [ ] 2.2 Rewrite `lib/backup.ts` to build the single-backup ZIP and `backup.json` `format: 2` with serial and chip name (design D5), plus `contentId` computation and a reader that parses a backup ZIP and verifies all section checksums. Verify with unit tests: round trip build → read, file name with name / model / `empty` / `unknown`, a tampered section is rejected, `contentId` is independent of time and chip.
-- [ ] 2.3 Replace the five download links in `wizard-view.ts` with one "save backup (ZIP)" action, keeping the per-section checksums on screen. Verify in fake mode that one ZIP downloads and unpacks to four `.hex` files plus `backup.json`, and that `avrdude`-style Intel HEX parsing of `flash.hex` in a test returns the backed-up bytes.
-- [ ] 2.4 Extend `restoreFile` to accept a backup ZIP (design D6): MCU from `backup.json`, flash checksum checked before writing, confirmation naming both chips when the serial differs; the hex path stays as today. Verify with workflow tests for: ZIP same chip, ZIP other chip (refused until confirmed), ZIP other MCU (refused, both MCUs named), ZIP with wrong checksum (nothing written), old-style `_flash.hex` still restorable, unnamed `.hex` refused.
+- [x] 2.1 Move `fflate` from `devDependencies` to `dependencies`. Verify that `npm ci && npm run build` succeeds and `scripts/ingest.ts` still runs in `tests/ingest.test.ts`.
+- [x] 2.2 Rewrite `lib/backup.ts` to build the single-backup ZIP and `backup.json` `format: 2` with serial and chip name (design D5), plus `contentId` computation and a reader that parses a backup ZIP and verifies all section checksums. Verify with unit tests: round trip build → read, file name with name / model / `empty` / `unknown`, a tampered section is rejected, `contentId` is independent of time and chip.
+- [x] 2.3 Replace the five download links in `wizard-view.ts` with one "save backup (ZIP)" action, keeping the per-section checksums on screen. Verify in fake mode that one ZIP downloads and unpacks to four `.hex` files plus `backup.json`, and that `avrdude`-style Intel HEX parsing of `flash.hex` in a test returns the backed-up bytes.
+- [x] 2.4 Extend `restoreFile` to accept a backup ZIP (design D6): MCU from `backup.json`, flash checksum checked before writing, confirmation naming both chips when the serial differs; the hex path stays as today. Verify with workflow tests for: ZIP same chip, ZIP other chip (refused until confirmed), ZIP other MCU (refused, both MCUs named), ZIP with wrong checksum (nothing written), old-style `_flash.hex` still restorable, unnamed `.hex` refused.
 
 ## 3. Backup library
 

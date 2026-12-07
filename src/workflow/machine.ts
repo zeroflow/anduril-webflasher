@@ -15,7 +15,7 @@ import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
-import { mcuFromBackupFileName, type Backup, type BackupSection } from '../lib/backup';
+import { isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import { parseIntelHex } from '../lib/ihex';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
 import { MEMORY_MAPS, formatSerial, formatSignature, knownDeviceName, mcuForSignature, SECTIONS } from './memory-map';
@@ -79,9 +79,24 @@ export interface State {
   selected: ManifestEntry | null;
   /** User confirmed flashing a model other than the identified one. */
   otherModelConfirmed: boolean;
+  /** A restore of another chip's backup waiting for the user's confirmation. */
+  restorePending: RestorePending | null;
   /** Last refusal or warning, shown to the user (e.g. MCU mismatch). */
   notice: string | null;
   manifest: ReleaseManifest | null;
+}
+
+export interface RestorePending {
+  label: string;
+  /** The chip the backup was taken from, and the connected one: name or serial number. */
+  backupChip: string;
+  connectedChip: string;
+}
+
+/** How a chip is named in messages: its name, else its serial number. */
+export function chipLabel(serial: string | null, name?: string | null): string {
+  if (name?.trim()) return name.trim();
+  return serial ? `serial ${serial}` : 'a chip with unknown serial number';
 }
 
 export interface WorkflowDeps {
@@ -106,6 +121,7 @@ const initialState = (): State => ({
   lockedPath: false,
   selected: null,
   otherModelConfirmed: false,
+  restorePending: null,
   notice: null,
   manifest: null,
 });
@@ -114,6 +130,8 @@ export class Workflow {
   private s: State = initialState();
   private prog: Programmer | null = null;
   private listeners = new Set<(s: State) => void>();
+  /** Flash image of `state.restorePending`. */
+  private pendingImage: Uint8Array | null = null;
 
   constructor(private deps: WorkflowDeps) {}
 
@@ -263,7 +281,8 @@ export class Workflow {
   }
 
   private resetSession(): Partial<State> {
-    return { device: null, backup: null, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false };
+    this.pendingImage = null;
+    return { device: null, backup: null, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null };
   }
 
   async disconnect(): Promise<void> {
@@ -304,6 +323,7 @@ export class Workflow {
     const backup: Backup = {
       mcu: device.mcu,
       signature: device.signature,
+      serial: device.serial,
       createdAt,
       modelNumber: version.status === 'found' ? version.version.modelNumber : null,
       versionString: version.status === 'found' ? version.version.raw : null,
@@ -392,13 +412,18 @@ export class Workflow {
     await this.write({ kind: 'restore', label: 'backup from this session', data: this.s.backup!.sections.flash.data }, this.s.backup!.sections.flash.data);
   }
 
-  /** Restore a saved flash backup file (Intel HEX written by this page). */
-  async restoreFile(fileName: string, text: string): Promise<void> {
+  /**
+   * Restore a saved backup file: a backup ZIP (MCU and checksums from `backup.json`) or a
+   * flash Intel HEX named as this page names flash backups (MCU from the file name).
+   */
+  async restoreFile(fileName: string, bytes: Uint8Array): Promise<void> {
     this.requireCanWrite();
+    this.cancelRestore();
+    if (isZip(bytes)) return this.restoreZip(fileName, bytes);
     const device = this.s.device!;
     const fileMcu = mcuFromBackupFileName(fileName);
     if (!fileMcu) {
-      this.set({ notice: `Refused: cannot tell the MCU of "${fileName}". Choose a flash backup saved by this page (…_<mcu>_<date>_flash.hex).` });
+      this.set({ notice: `Refused: cannot tell the MCU of "${fileName}". Choose a backup ZIP or a flash backup saved by this page (…_<mcu>_<date>_flash.hex).` });
       return;
     }
     if (fileMcu !== device.mcu) {
@@ -407,7 +432,7 @@ export class Workflow {
     }
     let img;
     try {
-      img = parseIntelHex(text);
+      img = parseIntelHex(new TextDecoder().decode(bytes));
     } catch (e) {
       this.set({ notice: `Refused: ${fileName} is not a valid Intel HEX file (${(e as Error).message}).` });
       return;
@@ -417,6 +442,66 @@ export class Workflow {
       return;
     }
     await this.write({ kind: 'restore', label: fileName, data: img.data }, img.data);
+  }
+
+  private async restoreZip(fileName: string, bytes: Uint8Array): Promise<void> {
+    const device = this.s.device!;
+    let read;
+    try {
+      read = await readBackupZip(bytes);
+    } catch (e) {
+      this.set({ notice: `Refused: ${fileName} is not a usable backup: ${(e as Error).message}. Nothing was written.` });
+      return;
+    }
+    const b = read.backup;
+    if (b.mcu !== device.mcu) {
+      this.set({ notice: `Refused: the backup is for ${b.mcu}, but the connected light has ${device.mcu}.` });
+      return;
+    }
+    const flash = b.sections.flash.data;
+    if (flash.length > MEMORY_MAPS[device.mcu].regions.flash.size) {
+      this.set({ notice: `Refused: ${fileName} does not fit the ${device.mcu} flash.` });
+      return;
+    }
+    await this.restoreImage(fileName, flash, b.serial, read.chipName);
+  }
+
+  /** Write a backup's flash, asking first when it was taken from another chip. */
+  private async restoreImage(label: string, flash: Uint8Array, serial: string | null, chipName: string | null): Promise<void> {
+    const device = this.s.device!;
+    if (serial === null || serial !== device.serial) {
+      this.pendingImage = flash;
+      this.set({
+        restorePending: {
+          label,
+          backupChip: chipLabel(serial, chipName),
+          connectedChip: chipLabel(device.serial, this.connectedChipName()),
+        },
+        notice: null,
+      });
+      return;
+    }
+    await this.write({ kind: 'restore', label, data: flash }, flash);
+  }
+
+  /** Name of the connected chip, for messages (set by the library, see `backup-library`). */
+  private connectedChipName(): string | null {
+    return null;
+  }
+
+  /** User confirmed restoring another chip's backup. */
+  async confirmRestore(): Promise<void> {
+    this.require(!!this.s.restorePending && !!this.pendingImage, 'Nothing to confirm');
+    this.requireCanWrite();
+    const { label } = this.s.restorePending!;
+    const flash = this.pendingImage!;
+    this.cancelRestore();
+    await this.write({ kind: 'restore', label, data: flash }, flash);
+  }
+
+  cancelRestore(): void {
+    this.pendingImage = null;
+    if (this.s.restorePending) this.set({ restorePending: null });
   }
 
   private requireCanWrite(): void {
@@ -442,8 +527,9 @@ export class Workflow {
     for (let off = 0; off < padded.length; off += pageSize) {
       if (padded.subarray(off, off + pageSize).some((b) => b !== 0xff)) pages.push(off);
     }
+    this.pendingImage = null;
     const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses', done: number, total: number) =>
-      this.set({ phase: { name: 'flashing', target, stage, progress: { done, total } }, notice: null });
+      this.set({ phase: { name: 'flashing', target, stage, progress: { done, total } }, notice: null, restorePending: null });
 
     try {
       phase('erase', 0, 1);

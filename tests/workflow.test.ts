@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { DIFFERENT_LIGHT_NOTICE, SERIAL_UNREADABLE_NOTICE, Workflow, type State } from '../src/workflow/machine';
 import { DEFAULT_SERIAL, FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import { parseIntelHex, toIntelHex } from '../src/lib/ihex';
-import { backupFiles } from '../src/lib/backup';
+import { backupMeta, backupZipName, buildBackupZip } from '../src/lib/backup';
+import { unzipSync, strFromU8, strToU8, zipSync } from 'fflate';
 import type { ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
 
 const ROOT = join(__dirname, '..', 'public');
@@ -80,16 +81,13 @@ describe('workflow: normal update', () => {
     expect(b.sections.fuses.data).toHaveLength(16);
     expect(b.sections.userrow.data).toHaveLength(32);
     expect(b.sections.flash.sha256).toMatch(/^[0-9a-f]{64}$/);
-    const files = backupFiles(b).map((f) => f.name);
-    expect(files).toEqual([
-      '0453_avr32dd20_20261206-210509_flash.hex',
-      '0453_avr32dd20_20261206-210509_eeprom.hex',
-      '0453_avr32dd20_20261206-210509_fuses.hex',
-      '0453_avr32dd20_20261206-210509_userrow.hex',
-      '0453_avr32dd20_20261206-210509_backup.json',
-    ]);
+    const zip = buildBackupZip(b);
+    expect(zip.name).toBe('0453_avr32dd20_20261206-210509.zip');
+    const files = unzipSync(zip.bytes);
+    expect(Object.keys(files).sort()).toEqual(['backup.json', 'eeprom.hex', 'flash.hex', 'fuses.hex', 'userrow.hex']);
     // flash backup file re-reads to the same bytes
-    expect(parseIntelHex(backupFiles(b)[0].content).data).toEqual(b.sections.flash.data);
+    expect(parseIntelHex(strFromU8(files['flash.hex'])).data).toEqual(b.sections.flash.data);
+    expect(JSON.parse(strFromU8(files['backup.json']))).toMatchObject({ format: 2, serial: DEFAULT_SERIAL.avr32dd20, chipName: null });
     expect(t.wf.state.identification).toMatchObject({ kind: 'identified', status: 'up-to-date' });
   });
 
@@ -97,16 +95,15 @@ describe('workflow: normal update', () => {
     const t = setup({ flash: new Uint8Array(64).fill(0x11) });
     await t.wf.connect();
     await t.wf.backup();
-    expect(backupFiles(t.wf.state.backup!)[0].name).toBe('unknown_attiny1616_20261206-210509_flash.hex');
+    expect(backupZipName(t.wf.state.backup!)).toBe('unknown_attiny1616_20261206-210509.zip');
   });
 
   it('reports an all-0xFF flash as empty and names backups "empty"', async () => {
     const t = setup({ mcu: 'avr32dd20', flash: new Uint8Array(0x8000).fill(0xff) });
     await t.wf.connect();
     await t.wf.backup();
-    const files = backupFiles(t.wf.state.backup!);
-    expect(files[0].name).toBe('empty_avr32dd20_20261206-210509_flash.hex');
-    expect(JSON.parse(files[4].content)).toMatchObject({ modelNumber: null, flashEmpty: true });
+    expect(backupZipName(t.wf.state.backup!)).toBe('empty_avr32dd20_20261206-210509.zip');
+    expect(backupMeta(t.wf.state.backup!)).toMatchObject({ modelNumber: null, flashEmpty: true });
     expect(t.wf.state.identification).toMatchObject({ kind: 'manual', reason: 'empty' });
     expect(t.wf.choices().every((e) => e.mcu === 'avr32dd20')).toBe(true);
   });
@@ -287,8 +284,7 @@ describe('workflow: failures and recovery', () => {
     const t = setup({ mcu: 'attiny1616', flash: firmware('0631', '2025-01-01') });
     await t.wf.connect();
     await t.wf.backup();
-    const files = backupFiles(t.wf.state.backup!);
-    const flashFile = files[0];
+    const flashFile = { name: 'unknown_attiny1616_20261206-210509_flash.hex', content: strToU8(toIntelHex(t.wf.state.backup!.sections.flash.data)) };
 
     await t.wf.restoreFile(flashFile.name.replace('attiny1616', 'avr32dd20'), flashFile.content);
     expect(t.wf.state.notice).toMatch(/avr32dd20.*attiny1616/);
@@ -454,5 +450,93 @@ describe('workflow: reconnect compares the chip serial number', () => {
     await t.wf.connect();
     expect(t.phase.name).toBe('connected');
     expect(t.wf.state.backup).toBeNull();
+  });
+});
+
+describe('workflow: restore from a backup ZIP', () => {
+  async function withBackup(opts: FakeOptions = {}) {
+    const t = setup({ mcu: 'attiny1616', flash: firmware('0631', '2025-01-01'), ...opts });
+    await t.wf.connect();
+    await t.wf.backup();
+    const zip = buildBackupZip(t.wf.state.backup!);
+    await t.wf.flash(); // the light now runs something else
+    expect(t.phase.name).toBe('verified');
+    t.fake.log.length = 0;
+    return { t, zip };
+  }
+  const wrote = (t: { fake: FakeProgrammer }) => t.fake.log.some((l) => l === 'chipErase' || l.startsWith('write'));
+
+  it('same chip: writes the flash only', async () => {
+    const { t, zip } = await withBackup();
+    await t.wf.restoreFile(zip.name, zip.bytes);
+    expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore', label: zip.name } });
+    expect(t.fake.flashImage()).toEqual(t.wf.state.backup!.sections.flash.data);
+    expect(t.fake.log.filter((l) => l.startsWith('write')).every((l) => /^write [89a-f][0-9a-f]{3} /.test(l))).toBe(true);
+  });
+
+  it('other chip of the same type: refused until confirmed, naming both chips', async () => {
+    const { t, zip } = await withBackup();
+    t.swapChip('0102030405060708090A');
+    await t.wf.connect();
+    await t.wf.backup();
+    t.fake.log.length = 0;
+    await t.wf.restoreFile(zip.name, zip.bytes);
+    expect(wrote(t)).toBe(false);
+    expect(t.wf.state.restorePending).toEqual({
+      label: zip.name,
+      backupChip: `serial ${DEFAULT_SERIAL.attiny1616}`,
+      connectedChip: 'serial 0102030405060708090A',
+    });
+    t.wf.cancelRestore();
+    expect(t.wf.state.restorePending).toBeNull();
+    await expect(t.wf.confirmRestore()).rejects.toThrow(/Nothing to confirm/);
+    await t.wf.restoreFile(zip.name, zip.bytes);
+    await t.wf.confirmRestore();
+    expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.wf.state.restorePending).toBeNull();
+  });
+
+  it('names the backup chip by its name when the ZIP has one', async () => {
+    const t = setup({ mcu: 'attiny1616', flash: firmware('0631', '2025-01-01'), serial: '0102030405060708090A' });
+    await t.wf.connect();
+    await t.wf.backup();
+    const other = { ...t.wf.state.backup!, serial: '11111111111111111111' };
+    const zip = buildBackupZip(other, { chipName: 'Stellar X4 kitchen' });
+    await t.wf.restoreFile(zip.name, zip.bytes);
+    expect(t.wf.state.restorePending?.backupChip).toBe('Stellar X4 kitchen');
+  });
+
+  it('other MCU: refused, both MCUs named', async () => {
+    const t = setup({ mcu: 'avr32dd20', flash: firmware('0453', '2026-10-26') });
+    await t.wf.connect();
+    await t.wf.backup();
+    const { zip } = await withBackup();
+    t.fake.log.length = 0;
+    await t.wf.restoreFile(zip.name, zip.bytes);
+    expect(t.wf.state.notice).toMatch(/for attiny1616, but the connected light has avr32dd20/);
+    expect(wrote(t)).toBe(false);
+  });
+
+  it('wrong checksum: refused, nothing written', async () => {
+    const { t, zip } = await withBackup();
+    const files = unzipSync(zip.bytes);
+    const meta = JSON.parse(strFromU8(files['backup.json']));
+    meta.sections.flash.sha256 = 'f'.repeat(64);
+    files['backup.json'] = strToU8(JSON.stringify(meta));
+    await t.wf.restoreFile(zip.name, zipSync(files));
+    expect(t.wf.state.notice).toMatch(/flash\.hex does not match its recorded checksum.*Nothing was written/);
+    expect(wrote(t)).toBe(false);
+    expect(t.phase.name).toBe('verified');
+  });
+
+  it('old-style _flash.hex still restorable; unnamed .hex refused', async () => {
+    const { t } = await withBackup();
+    const hex = strToU8(toIntelHex(t.wf.state.backup!.sections.flash.data));
+    await t.wf.restoreFile('flash.hex', hex);
+    expect(t.wf.state.notice).toMatch(/cannot tell the MCU/);
+    expect(wrote(t)).toBe(false);
+    await t.wf.restoreFile('0631_attiny1616_20261206-210509_flash.hex', hex);
+    expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore', label: '0631_attiny1616_20261206-210509_flash.hex' } });
+    expect(t.fake.flashImage()).toEqual(t.wf.state.backup!.sections.flash.data);
   });
 });
