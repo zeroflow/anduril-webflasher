@@ -142,7 +142,7 @@ export class WizardView {
   private body(s: State): Raw {
     const p = s.phase;
     if (!this.opts.serialSupported) {
-      return html`<h3>Flashing needs Chrome, Edge or another Chromium browser</h3>
+      return html`<h3>Flashing needs a browser with Web Serial (e.g. Chrome, Edge, recent Firefox)</h3>
         <p>This browser has no Web Serial, so it cannot talk to the light. The catalog below works in any browser: download a hex there and flash it with avrdude.</p>`;
     }
     switch (p.name) {

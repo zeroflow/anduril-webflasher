@@ -32,7 +32,8 @@
 - [x] 5.1 Render the catalog table (model number, MCU, name, vendor, flashable badge, download link, readme link) from `releases.json` + manifest; verify in the dev server that `0453 fireflies-lume10` shows MCU `avr32dd20`
 - [x] 5.2 Add search/filter by model number, name, vendor, MCU; verify filtering `0453` leaves one entry (Vitest for the filter function)
 - [x] 5.3 Add release selector (newest default) and show "no hex in this release" / "unknown model" / "not verified" states; verify with manifest fixtures in tests
-- [ ] 5.4 Show "browser not supported" notice when Web Serial is missing while keeping catalog and downloads usable; verify in Firefox
+- [x] 5.4 Show "browser not supported" notice when Web Serial is missing while keeping catalog and downloads usable; verify in Firefox
+- [x] 5.5 Change the unsupported-browser notice (`src/main.ts`, `src/ui/wizard-view.ts`) and the `hardware.html` troubleshooting list to "needs a browser with Web Serial (e.g. Chrome, Edge, recent Firefox)"; verify in Firefox with `dom.webserial.enabled` off (notice shown) and on (connect step shown)
 
 ## 6. Workflow engine
 

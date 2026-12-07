@@ -19,7 +19,8 @@ are done.
 
 ### Requirement: Serial UPDI connection in the browser
 The system SHALL connect to the light through a serial UPDI adapter selected by the
-user in the browser, without any locally installed software.
+user in the browser, without any locally installed software. Support SHALL be
+determined by detecting the Web Serial API, not by browser name.
 
 #### Scenario: Supported browser
 - **WHEN** the page is opened in a browser that supports Web Serial
@@ -27,7 +28,7 @@ user in the browser, without any locally installed software.
 
 #### Scenario: Unsupported browser
 - **WHEN** the page is opened in a browser without Web Serial support
-- **THEN** the page states that in-browser flashing needs a Chromium-based browser, and the catalog and downloads stay usable
+- **THEN** the page states that in-browser flashing needs a browser with Web Serial (for example Chrome, Edge or a recent Firefox), and the catalog and downloads stay usable
 
 ### Requirement: Only MCU-compatible hex files can be flashed
 The system SHALL refuse to flash a hex whose catalog MCU differs from the MCU detected

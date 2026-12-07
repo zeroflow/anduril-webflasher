@@ -45,9 +45,10 @@ and **dark**. The choice is stored in the browser and applied before the page fi
 
 ## Requirements
 
-- A Chromium-based browser (Chrome, Edge, Opera, …) for flashing: it uses the
-  [Web Serial API](https://developer.mozilla.org/docs/Web/API/Web_Serial_API).
-  Firefox and Safari can browse the catalog and download hex files.
+- A browser with the
+  [Web Serial API](https://developer.mozilla.org/docs/Web/API/Web_Serial_API) for
+  flashing (e.g. Chrome, Edge, recent Firefox). Other browsers, such as Safari, can
+  browse the catalog and download hex files.
 - A serial UPDI adapter: a USB-serial adapter with a 1k–4.7k resistor between TX and RX,
   or a ready-made one such as the thefreeman UPDI pogo adapter. The classic Hank/Emisar
   programming kits are USBasp (ISP) adapters and do not work for UPDI lights.

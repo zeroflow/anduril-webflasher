@@ -39,7 +39,7 @@ const catalog = new CatalogView($('catalog'), {
 if (!serialSupported) {
   const note = $('browser-note');
   note.hidden = false;
-  note.textContent = 'In-browser flashing needs Chrome, Edge or another Chromium browser (Web Serial). The catalog and downloads work in this browser.';
+  note.textContent = 'In-browser flashing needs a browser with Web Serial (e.g. Chrome, Edge, recent Firefox). The catalog and downloads work in this browser.';
 }
 
 const manifests = new Map<string, ReleaseManifest>();
