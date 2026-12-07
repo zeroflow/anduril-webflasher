@@ -27,7 +27,7 @@
 ## Workflow follow-up
 
 - [x] Hardware check: connect a light with the overview open and confirm the overview updates; restore a ZIP downloaded from the overview. Passed 2026-12-07 (DA1K and Stellar X4), see `docs/ideas/backup-storage.md`.
-- Then the styling change (fingerprint marks, name as heading, persistence status line, collapsed checksums). Also from the hardware check:
+- [x] Then the styling change (fingerprint marks, name as heading, persistence status line, collapsed checksums). Carried by `rework-page-hierarchy` (archived 2026-12-07). Also from the hardware check:
   - the "connected" tag in the overview needs its own look;
   - with a long name plus the tag, the MCU/serial/states/last seen line wraps under the name while other rows keep it on one line: give the summary a fixed layout so rows align;
   - a refusal (e.g. restoring an attiny1616 ZIP onto an avr32dd20) is easy to miss: the notice is as grey as any other and the page does not scroll to it. Refusals and errors should read as errors (fault colour per `appearance`) and be brought into view.

@@ -50,6 +50,6 @@
 
 ## Workflow follow-up
 
-- Hardware check with the DA1K (avr32dd20) and Stellar X4 (attiny1616): restore the X4's ZIP onto the DA1K (the refusal is visible and in view), save a ZIP late in the session, start over between the two lights, and restore a stored state from the overview.
-- Mark the "styling change" follow-up in `openspec/changes/archive/2026-12-07-add-backup-overview/tasks.md` as carried by this change (archived file: note only).
-- Archive the change after review.
+- [x] Hardware check with the DA1K (avr32dd20) and Stellar X4 (attiny1616): restore the X4's ZIP onto the DA1K (the refusal is visible and in view), save a ZIP late in the session, start over between the two lights, and restore a stored state from the overview. Passed 2026-12-07: refusal very prominent, ZIP saved late, start over and restore from the overview work. The display feedback from that check became group 7.
+- [x] Mark the "styling change" follow-up in `openspec/changes/archive/2026-12-07-add-backup-overview/tasks.md` as carried by this change (archived file: note only).
+- [x] Archive the change after review.
