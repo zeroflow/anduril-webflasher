@@ -17,6 +17,7 @@ import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
 import { buildBackupZip, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
+import { exportAll, importSummary, importZip } from '../lib/library-transfer';
 import { chipIdFor, loadBackup, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
 import { parseIntelHex } from '../lib/ihex';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
@@ -97,6 +98,8 @@ export interface LibraryView {
   states: StoredState[];
   /** What storing this session's backup did; null before (or when it was not stored). */
   stored: 'added' | 'updated' | null;
+  /** Content id of this session's backup among `states`. */
+  current: string | null;
   /** Why the library could not be read or written; flashing is not affected. */
   error: string | null;
   /** Whether the browser keeps the library until the user deletes it; null if unknown. */
@@ -380,7 +383,7 @@ export class Workflow {
   }
 
   private libraryView(patch: Partial<LibraryView>): LibraryView {
-    return { chip: null, states: [], stored: null, error: null, persistence: null, ...this.s.library, ...patch };
+    return { chip: null, states: [], stored: null, current: null, error: null, persistence: null, ...this.s.library, ...patch };
   }
 
   /** Reload the connected chip's entry and states (null view without library or serial). */
@@ -414,7 +417,7 @@ export class Workflow {
       const r = await lib.put(input);
       const persistence = (await this.deps.persistence?.request()) ?? null;
       if (own) {
-        this.set({ library: this.libraryView({ stored: r.result, error: null, persistence }) });
+        this.set({ library: this.libraryView({ stored: r.result, current: r.state.contentId, error: null, persistence }) });
         await this.refreshLibrary();
       }
     } catch (e) {
@@ -463,6 +466,25 @@ export class Workflow {
     const backup = await loadBackup(lib, chip, state);
     const label = `stored backup of ${state.lastSeen.toLocaleString()}`;
     await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name);
+  }
+
+  /** The whole library as one ZIP (design D5). */
+  async exportLibrary(): Promise<{ name: string; bytes: Uint8Array; states: number }> {
+    this.require(!!this.deps.library, 'No backup library in this browser');
+    return exportAll((await this.lib())!, (this.deps.now ?? (() => new Date()))());
+  }
+
+  /** Import an export or a single backup ZIP; the result is reported in the notice line. */
+  async importLibrary(fileName: string, bytes: Uint8Array): Promise<void> {
+    this.require(!!this.deps.library, 'No backup library in this browser');
+    try {
+      const report = await importZip((await this.lib())!, bytes);
+      this.set({ notice: `${fileName}: ${importSummary(report)}` });
+      if (report.added + report.updated > 0) await this.deps.persistence?.request();
+    } catch (e) {
+      this.set({ notice: `Refused: ${fileName} could not be imported: ${(e as Error).message}. Nothing was imported.` });
+    }
+    await this.refreshLibrary();
   }
 
   private async storedState(contentId: string): Promise<{ lib: BackupLibrary; chip: StoredChip; state: StoredState }> {

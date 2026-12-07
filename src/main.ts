@@ -2,6 +2,8 @@ import '@fontsource-variable/archivo/wdth.css';
 import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
 import { Workflow } from './workflow/machine';
+import { IdbLibrary } from './lib/library-idb';
+import { storagePersistence } from './lib/persistence';
 import { requestUpdiProgrammer, webSerialSupported } from './workflow/updi-programmer';
 import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
@@ -15,7 +17,16 @@ mountThemeControl($('theme'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;
-const wf = new Workflow({ programmer: fake ?? (() => requestUpdiProgrammer()), loadHex: loadHexImage, autoBackup: true });
+// Backup library in IndexedDB; a rejected open is reported by the workflow when used.
+const library = IdbLibrary.open();
+library.catch(() => undefined);
+const wf = new Workflow({
+  programmer: fake ?? (() => requestUpdiProgrammer()),
+  loadHex: loadHexImage,
+  autoBackup: true,
+  library,
+  persistence: storagePersistence(),
+});
 
 function showError(message: string): void {
   wf.notify(message);

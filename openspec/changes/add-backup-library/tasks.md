@@ -24,9 +24,9 @@
 
 ## 4. Library UI
 
-- [ ] 4.1 Add the library section to the backup step (design D8): chip name field with the model name as placeholder, list of states newest first with first/last seen, model, version, "empty" marker, per-state download and restore. Verify in fake mode with an in-memory library seeded with three states, including after a reload with the IndexedDB library.
-- [ ] 4.2 Add delete state / delete chip with confirmation, and "Export all" / "Import" with the persistence status line. Verify in fake mode: deleting asks first and removes only what was chosen; export downloads one ZIP; importing it into a fresh browser profile lists the states when the fake chip connects.
-- [ ] 4.3 Check the new section against the `appearance` spec (keys, notices, display panel, light and dark) in headless Chrome screenshots. Verify by reviewing the screenshots in the scratchpad and that `tests/contrast.test.ts` still passes.
+- [x] 4.1 Add the library section to the backup step (design D8): chip name field with the model name as placeholder, list of states newest first with first/last seen, model, version, "empty" marker, per-state download and restore. Verify in fake mode with an in-memory library seeded with three states, including after a reload with the IndexedDB library.
+- [x] 4.2 Add delete state / delete chip with confirmation, and "Export all" / "Import" with the persistence status line. Verify in fake mode: deleting asks first and removes only what was chosen; export downloads one ZIP; importing it into a fresh browser profile lists the states when the fake chip connects.
+- [x] 4.3 Check the new section against the `appearance` spec (keys, notices, display panel, light and dark) in headless Chrome screenshots. Verify by reviewing the screenshots in the scratchpad and that `tests/contrast.test.ts` still passes.
 - [ ] 4.4 Update `README.md` (backups kept in the browser, ZIP format, export/import, privacy note that serial numbers stay local) and mark `docs/ideas/backup-storage.md` as taken up by this change. Verify that the README renders and links resolve.
 
 ## 5. Integration check

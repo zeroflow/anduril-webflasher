@@ -6,6 +6,7 @@ import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
 import { STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
 import { download, html, revealIfHidden, type Raw } from './dom';
+import { librarySection, type PendingDelete } from './library-view';
 import { display, key, type DisplayData } from './panel';
 
 const STEP_TITLE: Record<StepId, string> = {
@@ -48,16 +49,32 @@ export interface WizardOptions {
 }
 
 export class WizardView {
+  private pendingDelete: PendingDelete = null;
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
     root.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
-      if (btn && !btn.disabled) void this.act(btn.dataset.action!);
+      if (btn && !btn.disabled) void this.act(btn.dataset.action!, btn.dataset.content);
+    });
+    root.addEventListener('submit', (ev) => {
+      const form = ev.target as HTMLFormElement;
+      if (form.id !== 'chip-name-form') return;
+      ev.preventDefault();
+      const input = form.querySelector<HTMLInputElement>('#chip-name')!;
+      // With no name stored yet, an empty field confirms the suggested name (the identified
+      // model); emptying an existing name clears it.
+      const name = input.value.trim() || (input.defaultValue === '' ? input.dataset.suggested ?? '' : '');
+      void this.run(() => this.wf.renameChip(name || null));
     });
     root.addEventListener('change', (ev) => {
       const t = ev.target as HTMLElement;
       if (t instanceof HTMLSelectElement && t.id === 'manual-select') {
         const entry = this.wf.choices().find((e) => e.file === t.value) ?? null;
         this.wf.select(entry);
+      }
+      if (t instanceof HTMLInputElement && t.id === 'library-import' && t.files?.[0]) {
+        const f = t.files[0];
+        t.value = '';
+        void f.arrayBuffer().then((buf) => this.run(() => this.wf.importLibrary(f.name, new Uint8Array(buf))));
       }
       if (t instanceof HTMLInputElement && t.id === 'restore-file' && t.files?.[0]) {
         const f = t.files[0];
@@ -76,9 +93,16 @@ export class WizardView {
     }
   }
 
-  private act(action: string): Promise<void> {
+  private act(action: string, content?: string): Promise<void> {
     const wf = this.wf;
     switch (action) {
+      case 'state-download': return this.run(async () => { const z = await wf.stateZip(content!); download(z.name, z.bytes, 'application/zip'); });
+      case 'state-restore': return this.run(() => wf.restoreState(content!));
+      case 'state-delete': return this.askDelete({ kind: 'state', contentId: content! });
+      case 'chip-delete': return this.askDelete({ kind: 'chip' });
+      case 'cancel-delete': return this.askDelete(null);
+      case 'confirm-delete': return this.run(() => this.confirmDelete());
+      case 'library-export': return this.run(async () => { const z = await wf.exportLibrary(); download(z.name, z.bytes, 'application/zip'); });
       case 'connect': return this.run(() => wf.connect());
       case 'disconnect': return this.run(() => wf.disconnect());
       case 'backup': return this.run(() => wf.backup());
@@ -98,8 +122,22 @@ export class WizardView {
   private downloadZip(): void {
     const b = this.wf.state.backup;
     if (!b) return;
-    const zip = buildBackupZip(b);
+    const zip = buildBackupZip(b, { chipName: this.wf.state.library?.chip?.name });
     download(zip.name, zip.bytes, 'application/zip');
+  }
+
+  private askDelete(p: PendingDelete): Promise<void> {
+    this.pendingDelete = p;
+    this.render(this.wf.state);
+    return Promise.resolve();
+  }
+
+  private async confirmDelete(): Promise<void> {
+    const p = this.pendingDelete;
+    this.pendingDelete = null;
+    if (p?.kind === 'state') await this.wf.deleteState(p.contentId);
+    else if (p?.kind === 'chip') await this.wf.deleteChip();
+    else this.render(this.wf.state);
   }
 
   /** Per-section checksums of a backup, to compare with a later read. */
@@ -113,6 +151,9 @@ export class WizardView {
   private lastPhase: State['phase']['name'] | null = null;
 
   private render(s: State): void {
+    if (!s.library?.chip) this.pendingDelete = null;
+    const typing = this.root.querySelector<HTMLInputElement>('#chip-name');
+    const typed = typing && typing.value !== typing.defaultValue ? { value: typing.value, focused: document.activeElement === typing } : null;
     const steps = this.wf.steps();
     const faulted = ['no-device', 'unsupported', 'backup-failed', 'failed'].includes(s.phase.name);
     this.root.innerHTML = html`
@@ -134,6 +175,11 @@ export class WizardView {
       const first = this.lastPhase === null; // no jump on page load
       this.lastPhase = s.phase.name;
       if (!first) revealIfHidden(this.root.querySelector('.panel .progress') ?? this.root.querySelector('.panel h3'));
+    }
+    const input = this.root.querySelector<HTMLInputElement>('#chip-name');
+    if (typed && input) {
+      input.value = typed.value;
+      if (typed.focused) input.focus();
     }
   }
 
@@ -217,6 +263,7 @@ export class WizardView {
       mcu: s.device.mcu,
       signature: s.device.signature,
       serial: s.device.serial,
+      chipName: s.library?.chip?.name ?? undefined,
       flashBytes: MEMORY_MAPS[s.device.mcu].regions.flash.size,
       experimental: isExperimentalMcu(s.device.mcu),
     };
@@ -250,7 +297,21 @@ export class WizardView {
     return html`<section class="block"><h3>Backup</h3>
       <p>One ZIP with flash, EEPROM, fuses and user row as Intel HEX plus <code>backup.json</code>. The flash can be restored with this page or avrdude; compare the checksums with a later read.</p>
       ${this.checksums(s.backup)}
-      <p class="actions">${key('save backup (ZIP)', 'download-backup')} <span class="muted">${backupZipName(s.backup)}</span></p></section>`;
+      <p class="actions">${key('save backup (ZIP)', 'download-backup')} <span class="muted">${backupZipName(s.backup, { chipName: s.library?.chip?.name })}</span></p></section>
+      ${this.library(s)}`;
+  }
+
+  private library(s: State): Raw {
+    if (!s.library) return html``;
+    const id = s.identification;
+    const suggested = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}`
+      : s.backup?.modelNumber ?? null;
+    return librarySection({
+      view: s.library,
+      suggestedName: suggested,
+      pendingDelete: this.pendingDelete,
+      canRestore: !!this.wf.state.device && ['ready', 'failed', 'verified'].includes(s.phase.name),
+    });
   }
 
   private identificationText(id: Identification | null, s: State): Raw {

@@ -569,7 +569,7 @@ describe('workflow: backup library', () => {
   it('an unknown chip shows no list before its first backup', async () => {
     const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, false, { library: new MemoryLibrary() });
     await t.wf.connect();
-    expect(t.wf.state.library).toEqual({ chip: null, states: [], stored: null, error: null, persistence: null });
+    expect(t.wf.state.library).toEqual({ chip: null, states: [], stored: null, current: null, error: null, persistence: null });
   });
 
   it('a known chip lists its states at connect, before the new backup', async () => {

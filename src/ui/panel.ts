@@ -24,6 +24,8 @@ export interface DisplayData {
   buildDate?: string;
   devSuffix?: string;
   experimental?: boolean;
+  /** Name the user gave this chip in the backup library. */
+  chipName?: string;
   /** Chip serial number (hex); null = could not be read; undefined = not shown. */
   serial?: string | null;
 }
@@ -61,6 +63,7 @@ export function display(d: DisplayData | null, reading = 'no device'): Raw {
   return html`<div class="display" role="group" aria-label="device readout">
     <div>${d.modelNumber ? blinkReadout(d.modelNumber) : html`<span class="display-model-none" aria-hidden="true">----</span><span class="visually-hidden">model not read yet</span>`}${d.modelName ? modelNameLine(d.modelName, d.vendor) : ''}</div>
     <dl class="readout">
+      ${d.chipName ? html`<dt>name</dt><dd>${d.chipName}</dd>` : ''}
       <dt>model</dt><dd>${d.modelNumber ?? 'not read'}</dd>
       <dt>mcu</dt><dd>${d.mcu}${d.experimental ? html` <span class="tag">experimental</span>` : ''}</dd>
       <dt>signature</dt><dd>${d.signature}</dd>
