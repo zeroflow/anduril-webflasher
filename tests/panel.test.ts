@@ -43,4 +43,13 @@ describe('display reading', () => {
     expect(display(null, 'locked tinyAVR').html).toContain('locked tinyAVR');
     expect(display(null, 'locked tinyAVR').html).not.toContain('no device');
   });
+
+  it('shows the model name under the blink digits, vendor set apart', () => {
+    const out = display({ mcu: 'avr32dd20', signature: '1E 95 3A', modelNumber: '0281', modelName: 'hank-lume-x1', vendor: 'hank' }).html;
+    expect(out).toMatch(/class="display-name"><span class="display-vendor">hank<\/span>\s*lume-x1<\/p>/);
+  });
+
+  it('shows no name line when the name is unknown', () => {
+    expect(display({ mcu: 'avr32dd20', signature: '1E 95 3A', modelNumber: '0281' }).html).not.toContain('display-name');
+  });
 });

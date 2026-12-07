@@ -234,6 +234,8 @@ export class WizardView {
     if (p.name === 'verified' && p.target.kind === 'update') {
       // The light now runs what was written, not what the backup said.
       d.modelNumber = p.target.entry.modelNumber;
+      d.modelName = p.target.entry.name;
+      d.vendor = p.target.entry.vendor;
       d.buildDate = releaseDate(p.target.release) ?? undefined;
       return d;
     }
@@ -242,6 +244,10 @@ export class WizardView {
       d.modelNumber = id.version.modelNumber;
       d.buildDate = id.version.buildDate;
       if (id.version.isDevBuild) d.devSuffix = id.version.devSuffix;
+      if (id.kind !== 'not-in-release') {
+        d.modelName = id.entry.name;
+        d.vendor = id.entry.vendor;
+      }
     }
     return d;
   }

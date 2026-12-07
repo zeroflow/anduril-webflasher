@@ -76,7 +76,7 @@ export function filterRows(rows: CatalogRow[], f: CatalogFilter): CatalogRow[] {
   return rows.filter((r) => {
     if (f.mcu && r.mcu !== f.mcu) return false;
     return terms.every((t) =>
-      r.modelNumber.toLowerCase().startsWith(t)
+      r.modelNumber.toLowerCase().includes(t)
       || r.name.toLowerCase().includes(t)
       || r.vendor.toLowerCase().includes(t)
       || r.mcu.toLowerCase().includes(t));
