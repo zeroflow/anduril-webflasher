@@ -31,7 +31,7 @@ export function entryStatus(e: ManifestEntry): RowStatus {
 
 export const STATUS_TEXT: Record<RowStatus, { label: string; detail: string }> = {
   flashable: { label: 'Flash in browser', detail: 'UPDI light: back up, update and verify on this page.' },
-  experimental: { label: 'Flash in browser (experimental)', detail: 'AVR DD flashing has not yet been confirmed on real hardware with this page.' },
+  experimental: { label: 'Flash in browser (experimental)', detail: 'Flashing this MCU has not yet been confirmed on real hardware with this page.' },
   isp: { label: 'Download only', detail: 'This light needs an ISP programmer (USBasp). Flash it with avrdude.' },
   'not-verified': { label: 'Not verified', detail: 'The model number inside the hex does not match MODELS. Not offered for flashing.' },
   'no-hex': { label: 'No hex in this release', detail: 'MODELS lists this light, but the release has no hex file for it.' },

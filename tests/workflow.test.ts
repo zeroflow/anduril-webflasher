@@ -645,29 +645,28 @@ describe('workflow: backup library', () => {
     expect(t.wf.flashBlocker()).toBeNull();
   });
 
-  it('renames, restores and deletes through the workflow', async () => {
-    const library = new MemoryLibrary();
-    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library });
+  it('restores a stored state; renames and deletes through the store show up', async () => {
+    const store = new LibraryStore(new MemoryLibrary());
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library: store });
     await t.wf.connect();
+    const chipId = t.wf.state.library!.chip!.chipId;
     const original = t.wf.state.backup!.sections.flash.data;
-    await t.wf.renameChip('Stellar X4 kitchen');
-    expect(t.wf.state.library!.chip!.name).toBe('Stellar X4 kitchen');
+    await store.rename(chipId, 'Stellar X4 kitchen');
+    await vi.waitFor(() => expect(t.wf.state.library!.chip!.name).toBe('Stellar X4 kitchen'));
 
     await t.wf.flash();
     expect(t.fake.flashImage()).not.toEqual(original);
     const contentId = t.wf.state.library!.states[0].contentId;
-    const zip = await t.wf.stateZip(contentId);
-    expect(zip.name).toBe('Stellar_X4_kitchen_attiny1616_20261206-210509.zip');
     await t.wf.restoreState(contentId);
     expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
     expect(t.fake.flashImage()).toEqual(original);
     expect(t.fake.region('eeprom').every((b) => b === 0xff)).toBe(true); // EEPROM not restored
 
-    await t.wf.deleteState(contentId);
-    expect(t.wf.state.library!.states).toEqual([]);
+    await store.deleteState(chipId, contentId);
+    await vi.waitFor(() => expect(t.wf.state.library!.states.some((st) => st.contentId === contentId)).toBe(false));
     expect(t.wf.state.library!.chip).not.toBeNull();
-    await t.wf.deleteChip();
-    expect(t.wf.state.library!.chip).toBeNull();
+    await store.deleteChip(chipId);
+    await vi.waitFor(() => expect(t.wf.state.library!.chip).toBeNull());
   });
 
   it('restoring a backup ZIP of an identified chip also keeps it in the library', async () => {
@@ -714,7 +713,7 @@ describe('workflow: library changes from elsewhere on the page (LibraryStore)', 
     const src = new MemoryLibrary();
     const t0 = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library: src });
     await t0.wf.connect();
-    await t0.wf.renameChip('imported name');
+    await src.rename(chipId, 'imported name');
     const exp = await new LibraryStore(src).exportAll();
 
     const store = new LibraryStore(new MemoryLibrary());

@@ -17,7 +17,7 @@ import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
 import { formatSeen, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
-import { chipIdFor, loadBackup, stateZip, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
+import { chipIdFor, loadBackup, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
 import { parseIntelHex } from '../lib/ihex';
 import { LibraryStore, touches } from '../lib/library-store';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
@@ -463,38 +463,6 @@ export class Workflow {
         this.set({ library: this.libraryView({ stored: null, error: `The backup was not kept in this browser: ${(e as Error).message}. Download it to keep it.` }) });
       }
     }
-  }
-
-  /** Run a library change for the connected chip; failures go to `library.error`. */
-  private async libraryChange(what: string, fn: (lib: BackupLibrary, chipId: string) => Promise<void>): Promise<void> {
-    const chipId = this.chipId();
-    this.require(!!this.deps.library && !!chipId, 'No identified chip connected');
-    try {
-      await fn((await this.lib())!, chipId!);
-      this.set({ library: this.libraryView({ error: null }) });
-    } catch (e) {
-      this.set({ library: this.libraryView({ error: `${what} failed: ${(e as Error).message}` }) });
-    }
-    await this.refreshLibrary();
-  }
-
-  renameChip(name: string | null): Promise<void> {
-    return this.libraryChange('Renaming the light', (lib, chipId) => lib.rename(chipId, name));
-  }
-
-  deleteState(contentId: string): Promise<void> {
-    return this.libraryChange('Deleting the backup', (lib, chipId) => lib.deleteState(chipId, contentId));
-  }
-
-  deleteChip(): Promise<void> {
-    return this.libraryChange('Deleting the light', (lib, chipId) => lib.deleteChip(chipId));
-  }
-
-  /** A stored state of the connected chip as a backup ZIP. */
-  async stateZip(contentId: string): Promise<{ name: string; bytes: Uint8Array }> {
-    const chipId = this.chipId();
-    this.require(!!this.deps.library && !!chipId, 'No identified chip connected');
-    return stateZip((await this.lib())!, chipId!, contentId);
   }
 
   /** Restore the flash of a stored state of the connected chip (flash only). */
