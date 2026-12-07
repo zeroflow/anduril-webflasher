@@ -28,6 +28,10 @@ with avrdude.
 - **WHEN** a backup completes
 - **THEN** the user can download it, and the file names contain the detected model number (if known), the MCU and the date and time of the backup
 
+#### Scenario: Backup of an empty device
+- **WHEN** the flash backup is empty (every byte `0xFF`)
+- **THEN** the file names contain `empty` in place of the model number
+
 #### Scenario: Backup integrity information
 - **WHEN** a backup completes
 - **THEN** the page shows a checksum of each memory section so the user can compare it with a later read

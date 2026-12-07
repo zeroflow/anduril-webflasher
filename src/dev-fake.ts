@@ -1,7 +1,8 @@
 /**
  * Development only (never in the production build): `?fake=attiny1616&model=0631&date=2025-01-01`
  * replaces the serial port with an in-memory light. Extra flags: `locked`, `absent`,
- * `slow` (delays every read and write, to see progress), `failwrite` (write fails part-way).
+ * `slow` (delays every read and write, to see progress), `failwrite` (write fails part-way),
+ * `empty` (erased flash, all 0xFF).
  */
 import type { UpdiMcu } from './lib/mcu';
 import { FakeProgrammer } from './workflow/fake-programmer';
@@ -11,7 +12,7 @@ export function fakeProgrammerFromUrl(search: string): (() => Promise<Programmer
   const q = new URLSearchParams(search);
   const mcu = q.get('fake') as UpdiMcu | null;
   if (!mcu) return null;
-  const flash = new Uint8Array(0x2000).fill(0x5a);
+  const flash = new Uint8Array(0x2000).fill(q.has('empty') ? 0xff : 0x5a);
   if (q.get('model')) flash.set(new TextEncoder().encode(`${q.get('model')}.${q.get('date') ?? '2025-01-01'}\0`), 0x90);
   let device: FakeProgrammer | null = null;
   return async () => {

@@ -8,6 +8,7 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 ```
 ### <date> – <light> (<what was tested>)
 - Adapter:            thefreeman UPDI pogo adapter / USB-serial + <n> Ω
+- Power:              adapter VCC, battery removed / other (<how>)
 - Tool:               hosted WebUPDI <commit> / anduril-webflasher <commit or URL>
 - Connect:            ok / failed (<error>)
 - SIB family / NVM:   e.g. tinyAVR / P:0
@@ -18,3 +19,47 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Fuses after flash:  equal to backup / differ
 - Notes:
 ```
+
+### 2026-12-07 – Emisar DA1K, Lume X1 driver (connect, read, backup, flash; tasks 1.1–1.3 on avr32dd20)
+- Adapter:            thefreeman UPDI pogo adapter (CH340, USB 1A86:7523)
+- Power:              adapter VCC, battery removed (pads are in the head)
+- Tool:               hosted WebUPDI 29b2be6 (230400 baud); anduril-webflasher dev server, claude/main 36bec63
+- Connect:            ok in both tools
+- SIB family / NVM:   AVR / P:2 (`{"family":"AVR","NVM":"2","OCD":"1","OSC":"3M2","extra":"(A2.KV00R.0)"}`)
+- Signature:          1E 95 3A -> avr32dd20
+- Version string:     0281.2026-10-26 (at 0x8000A4) -> 0281 hank-lume-x1, release r2026-10-26
+- WebUPDI read:       0x800000 / 256 bytes ok (24-bit addressing works). 32768 bytes is refused by
+                      WebUPDI's UI ("Invalid address or size values", max 256 per read), not a P:2 issue.
+- Backup (webflasher): flash d1d84310eeb45489e10f164f23593f6bdef98b8df4cec141eb8f5dc032124b67
+                      eeprom 73f8b904…, fuses 4fe3707b…, userrow af961376…
+- Flash + verify:     1st attempt failed: "Failed to enter NVM programming mode" after the chip erase.
+                      Cause: `unlock()` returned while the erase was still running (KEY_STATUS.CHIPERASE
+                      set until ~+90 ms; SYS_STATUS 0x00 -> 0x82 -> 0x08). Flash and EEPROM were erased
+                      (backup of the blank chip: flash = SHA-256 of 32768×FF, eeprom = 256×FF).
+                      2nd attempt (with diagnostic polling delaying enterProgmode) ok, verify ok.
+                      Fixed by a local patch in vendored `unlock()` (wait for CHIPERASE to clear).
+- Re-read after flash: flash SHA-256 d1d84310… = original backup; identified as 0281 again
+- Fuses after flash:  after the failed attempt (erase only): 4fe3707b… = backup, user row af961376… = backup.
+                      After the successful flash: fuses dump 09:37:00 (`00 00 00 FF FF D0 08 00 00 FF…`)
+                      = 4fe3707b… = backup. The page's own fuse check also reported "Fuses are unchanged".
+- Restore (task 8.2): 0281_avr32dd20_20261207-090755_flash.hex written back: "flashed and verified",
+                      read-back matches the backup, fuses unchanged.
+- Re-test (patched build, b952f07, no diagnostics): flash + verify ok.
+- Notes:              SYS_STATUS bits 1 and 7 (0x82) were set between erase end and NVMPROG; not named
+                      in WebUPDI's constants.
+                      Upstream report: https://github.com/manuelkasper/webupdi/issues/1 (2026-12-07)
+
+### 2026-12-07 – Fireflies Stellar X4, Lume X1 driver (connect, backup, identify, flash; tasks 1.1–1.2 on attiny1616)
+- Adapter:            thefreeman UPDI pogo adapter (CH340, USB 1A86:7523)
+- Power:              adapter VCC, battery removed
+- Tool:               anduril-webflasher dev server, claude/main with the unlock patch (b952f07)
+- Connect:            ok
+- Signature:          1E 94 21 -> attiny1616, flash 16 KiB
+- Version string:     0461.2026-10-26 (installed build from loneoceans' site) -> 0461
+                      fireflies-lume-x1-attiny1616, "up to date" with r2026-10-26; reflashed with the release hex
+- Backup:             read by the page (required before flashing), files not saved
+- Flash + verify:     ok
+- Fuses after flash:  result of the page's fuse check not recorded (see the DA1K entry for a full comparison)
+- Notes:              Confirms the unlock() patch on NVM P:0: chip erase + enterProgmode work on attiny1616.
+                      WebUPDI's own read was not used here; the full flash was read by this page's backup
+                      (WebUPDI's UI reads at most 256 bytes per read, see the DA1K entry).

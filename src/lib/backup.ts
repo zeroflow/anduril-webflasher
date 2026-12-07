@@ -1,6 +1,6 @@
 /**
  * Backup files (design D7): one Intel HEX per section at offset 0, plus `_backup.json`.
- * File names: `<model|unknown>_<mcu>_<YYYYMMDD-HHMMSS>_<section>.hex`.
+ * File names: `<model|empty|unknown>_<mcu>_<YYYYMMDD-HHMMSS>_<section>.hex`.
  */
 import { toIntelHex } from './ihex';
 
@@ -21,6 +21,8 @@ export interface Backup {
   /** Model number found in flash, if exactly one version string was found. */
   modelNumber: string | null;
   versionString: string | null;
+  /** Flash is erased (all 0xFF): no firmware installed. */
+  flashEmpty: boolean;
   sections: Record<BackupSection, BackupSectionData>;
 }
 
@@ -39,8 +41,8 @@ export function timestamp(d: Date): string {
 /** Characters safe in a file name (model numbers are alphanumeric anyway). */
 const safe = (s: string) => s.replace(/[^0-9A-Za-z.-]/g, '_');
 
-export function backupBaseName(b: Pick<Backup, 'modelNumber' | 'mcu' | 'createdAt'>): string {
-  return `${safe(b.modelNumber ?? 'unknown')}_${safe(b.mcu)}_${timestamp(b.createdAt)}`;
+export function backupBaseName(b: Pick<Backup, 'modelNumber' | 'mcu' | 'createdAt'> & { flashEmpty?: boolean }): string {
+  return `${safe(b.modelNumber ?? (b.flashEmpty ? 'empty' : 'unknown'))}_${safe(b.mcu)}_${timestamp(b.createdAt)}`;
 }
 
 export function backupFiles(b: Backup): BackupFile[] {
@@ -58,6 +60,7 @@ export function backupFiles(b: Backup): BackupFile[] {
     signature: b.signature,
     modelNumber: b.modelNumber,
     versionString: b.versionString,
+    flashEmpty: b.flashEmpty,
     sections: Object.fromEntries(
       order.map((s) => [s, {
         file: `${base}_${s}.hex`,

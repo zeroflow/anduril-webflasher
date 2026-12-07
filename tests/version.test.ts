@@ -63,3 +63,18 @@ describe('extractVersion', () => {
     expect(releaseDate('nightly')).toBeNull();
   });
 });
+
+describe('extractVersion: empty flash', () => {
+  it('reports an all-0xFF image as empty (DA1K after a failed write, 2026-12-07)', async () => {
+    const { createHash } = await import('node:crypto');
+    const img = new Uint8Array(0x8000).fill(0xff);
+    expect(createHash('sha256').update(img).digest('hex')).toBe('2d864c0b789a43214eee8524d3182075125e5ca2cd527f3582ec87ffd94076bc');
+    expect(extractVersion(img)).toEqual({ status: 'empty', candidates: [] });
+  });
+
+  it('does not report an image with any non-0xFF byte as empty', () => {
+    const img = new Uint8Array(0x8000).fill(0xff);
+    img[0x4000] = 0x00;
+    expect(extractVersion(img).status).toBe('none');
+  });
+});

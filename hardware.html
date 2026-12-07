@@ -26,34 +26,53 @@
         <thead><tr><th>mcu</th><th>interface</th><th>works with this page</th></tr></thead>
         <tbody>
           <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
-          <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes (experimental until confirmed on hardware)</td></tr>
+          <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes</td></tr>
           <tr><td>attiny1634</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
           <tr><td>attiny85</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
         </tbody>
       </table>
 
-      <h2>Option 1: USB-serial adapter with a resistor</h2>
+      <h2>Option 1: ready-made USB UPDI pogo adapter (recommended)</h2>
+      <figure>
+        <img src="./img/updi-pogo-adapter.webp" srcset="./img/updi-pogo-adapter-800.webp 800w, ./img/updi-pogo-adapter.webp 1200w" sizes="(max-width: 800px) 100vw, 800px" width="1200" height="900" loading="lazy"
+          alt="USB UPDI pogo adapter: a long black board with a USB-C port at one end, a three-pin header labelled R, minus and plus next to it, and three gold pogo pins at the far end, labelled plus at the top and R at the bottom.">
+        <figcaption>thefreeman's USB UPDI programmer (photo: project author).</figcaption>
+      </figure>
+      <p>A USB-C adapter with the serial-UPDI circuit built in and three spring (pogo) pins for the <strong>gchart 3-pad layout</strong>, which most attiny1616 and avr32dd20 drivers use. Built by thefreeman to gchart's design (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459">BLF thread</a>). Hank (Intl Outdoor) sells a similar <a href="https://intl-outdoor.com/product/3-pins-usb-updi-programmer/">3-pin USB UPDI programmer</a>.</p>
+      <table>
+        <thead><tr><th>pin</th><th>driver pad</th></tr></thead>
+        <tbody>
+          <tr><td>+</td><td>VCC: the adapter powers the driver</td></tr>
+          <tr><td>−</td><td>GND</td></tr>
+          <tr><td>R</td><td>UPDI</td></tr>
+        </tbody>
+      </table>
+      <p>Take the battery out first. Plug the adapter in, choose its serial port on the flasher page and hold the pins flat on the pads, matching + and R to the pad labels, while connecting, backing up and flashing.</p>
+      <h3>Pad layouts differ</h3>
+      <p>Not every driver uses the same pad order. The gchart layout <strong>+ − R</strong> is confirmed on the Emisar DA1K and the Fireflies Stellar X4 (both with Lume X1 drivers) and, according to the <a href="https://anduril.click/guides/d3aa.html">anduril.click D3AA guide</a>, on the Hank D3AA. A few Sofirn and Wurkkos drivers use a different layout; for those, thefreeman's kit contains a 3-wire dupont cable with pogo pins for the R / − / + header next to the USB port.</p>
+      <p><strong>Always match the pins to the labels on the driver's pads, not to their position.</strong></p>
+
+      <h2>Option 2: USB-serial adapter with a resistor (DIY)</h2>
       <p>Any USB-serial adapter that runs at 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
-<pre>USB-serial            light
+<pre>USB-serial            driver
   TX ──[ 1k–4.7k ]──┬── UPDI
   RX ───────────────┘
+  VCC ───────────────── VCC
   GND ───────────────── GND</pre>
-      <p>Power the light from its battery. Do not connect the adapter's VCC to the light when a battery is inserted.</p>
+      <p><strong>Remove the battery and power the driver from the adapter's VCC</strong> (3.3&nbsp;V or 5&nbsp;V). The programming pads usually sit on the driver in the head, so the battery tube is off anyway. Never connect the adapter's VCC while a battery is in the light.</p>
       <p>A diode (Schottky, cathode towards TX) instead of the resistor also works. If connecting fails, try a smaller resistor first.</p>
-
-      <h2>Option 2: thefreeman UPDI pogo adapter</h2>
-      <p>A USB adapter with the serial-UPDI circuit built in and spring pins that sit on the UPDI pads of lights such as the Fireflies and thefreeman drivers. Plug it in, choose its serial port on the flasher page and hold it flat on the pads while connecting, backing up and flashing.</p>
-      <p class="notice warn" id="pogo-pinout-todo">Pin assignment and photo of the pogo adapter: to be added after the first hardware test (open question in the design). Until then, check the pad labels on the driver (UPDI, GND) against the adapter's markings.</p>
+      <p>This works for a quick test with dupont wires, but a pogo fixture for the pads is the hard part: pogo pins are difficult to solder even for experienced hands. For regular use, a ready-made adapter is worth it.</p>
+      <p>A workable shortcut: trim a classic 4+2 pogo-pin kit (the D4v2-era ISP kit, see below) down to the three pins that land on the + − R pads, and wire it to the USB-serial adapter. The kit's silkscreen then no longer matches, so mark the pins yourself.</p>
 
       <h2>Not usable here: Hank / Emisar programming kits (USBasp)</h2>
-      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 2+4 pins on D4v2-era boards. They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
+      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
 <pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
 
       <h2>If connecting fails</h2>
       <ul>
         <li>Use a browser with Web Serial (e.g. Chrome, Edge, recent Firefox). Safari has none.</li>
         <li>Close Arduino IDE, avrdude or serial monitors that may hold the port.</li>
-        <li>Make sure the light has a charged battery.</li>
+        <li>Check that the adapter's VCC reaches the driver: with the battery out, the adapter is its only power.</li>
         <li>Check that the pogo pins touch the pads and GND is connected.</li>
         <li>On Linux, your user needs access to the serial device (often the <code>dialout</code> group).</li>
       </ul>

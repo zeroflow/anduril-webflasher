@@ -107,6 +107,12 @@ and keep distinct matches. Zero matches means "unknown", more than one distinct 
 means "ambiguous"; both fall back to manual selection, per spec. The same function runs
 on release hex files (CI) and on backups (browser).
 
+Before the search, a flash image in which every byte is `0xFF` is classified as "empty"
+(no firmware). An Anduril image is never all `0xFF`, so the check cannot misfire. It
+also falls back to manual selection, but the page says the flash is empty instead of
+"could not be identified", and backup file names use `empty` instead of `unknown`
+(seen on hardware: a chip erase followed by a failed write left an all-`0xFF` flash).
+
 ### D6: Workflow as an explicit state machine
 States: `disconnected -> connected(signature) -> backedUp -> identified | manual ->
 offered -> flashing -> verified | failed`, plus `locked -> eraseConfirmed -> manual`.
@@ -119,7 +125,7 @@ programmer.
 - Flash: Intel HEX (directly re-flashable with this page and with avrdude).
 - EEPROM, fuses, user row: Intel HEX each, at offset 0, matching avrdude's
   `-U eeprom:r:file:i` style so they can be written back with avrdude if needed.
-- File names: `<model|unknown>_<mcu>_<YYYYMMDD-HHMMSS>_<section>.hex`, plus a small
+- File names: `<model|empty|unknown>_<mcu>_<YYYYMMDD-HHMMSS>_<section>.hex`, plus a small
   `..._backup.json` with signature, sizes and SHA-256 per section. Offered as individual
   downloads (no zip dependency).
 

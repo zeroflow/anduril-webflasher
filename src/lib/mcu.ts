@@ -17,7 +17,8 @@ export function flashableFor(mcu: string): Flashable {
  * (design risk "NVM P:2 path untested upstream", task 8.3). Remove an MCU from this
  * list once its hardware spike has passed.
  */
-export const EXPERIMENTAL_MCUS: readonly string[] = ['avr32dd20'];
+// avr32dd20 left this list after the hardware spike (task 1.3) passed on an Emisar DA1K.
+export const EXPERIMENTAL_MCUS: readonly string[] = [];
 
 export function isExperimentalMcu(mcu: string): boolean {
   return EXPERIMENTAL_MCUS.includes(mcu);

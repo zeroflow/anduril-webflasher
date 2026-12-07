@@ -96,6 +96,17 @@ describe('workflow: normal update', () => {
     await t.wf.backup();
     expect(backupFiles(t.wf.state.backup!)[0].name).toBe('unknown_attiny1616_20261206-210509_flash.hex');
   });
+
+  it('reports an all-0xFF flash as empty and names backups "empty"', async () => {
+    const t = setup({ mcu: 'avr32dd20', flash: new Uint8Array(0x8000).fill(0xff) });
+    await t.wf.connect();
+    await t.wf.backup();
+    const files = backupFiles(t.wf.state.backup!);
+    expect(files[0].name).toBe('empty_avr32dd20_20261206-210509_flash.hex');
+    expect(JSON.parse(files[4].content)).toMatchObject({ modelNumber: null, flashEmpty: true });
+    expect(t.wf.state.identification).toMatchObject({ kind: 'manual', reason: 'empty' });
+    expect(t.wf.choices().every((e) => e.mcu === 'avr32dd20')).toBe(true);
+  });
 });
 
 describe('workflow: connect outcomes', () => {

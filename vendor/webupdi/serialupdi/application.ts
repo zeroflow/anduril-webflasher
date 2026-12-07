@@ -291,6 +291,36 @@ export class UpdiApplication {
     if (!await this.waitUnlocked(500)) {
       throw new Error("Failed to chip erase using key");
     }
+
+    // LOCAL PATCH (anduril-webflasher, see UPSTREAM.md): on a part that was not locked,
+    // LOCKSTATUS is clear before the erase even starts, so waitUnlocked() returns at once.
+    // Wait until KEY_STATUS.CHIPERASE clears, i.e. the erase has finished. Entering
+    // programming mode while it still runs fails on AVR DD (seen ~60 ms on avr32dd20).
+    if (!await this.waitChipEraseDone(1000)) {
+      throw new Error("Chip erase did not complete");
+    }
+  }
+
+  /**
+   * Waits until the chip erase started by the key has finished (LOCAL PATCH).
+   * @param timeoutMs number of milliseconds to wait
+   * @returns True if done, False on timeout
+   */
+  async waitChipEraseDone(timeoutMs: number): Promise<boolean> {
+    const timeout = new Timeout(timeoutMs);
+
+    while (!timeout.expired()) {
+      if (
+        !(
+          await this.readwrite!.readCs(constants.UPDI_ASI_KEY_STATUS) &
+          (1 << constants.UPDI_ASI_KEY_STATUS_CHIPERASE)
+        )
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
