@@ -9,7 +9,8 @@ Site: <https://zeroflow.github.io/anduril-webflasher/>
 ## What it does
 
 1. **Connect** to the light through a serial UPDI adapter, right in the browser.
-2. **Back up** the whole memory (flash, EEPROM, fuses, user row) as files you save locally.
+2. **Back up** the whole memory (flash, EEPROM, fuses, user row). The backup is kept in the
+   browser and can be saved as one ZIP.
 3. **Identify** the installed firmware from the backup: the Anduril version string
    (`MMMM.YYYY-MM-DD`, e.g. `0453.2026-10-26`) gives model number and build date, cross-checked
    against the chip's signature.
@@ -18,6 +19,32 @@ Site: <https://zeroflow.github.io/anduril-webflasher/>
 
 Flashing a different model needs an explicit confirmation, a hex for another MCU is refused,
 and fuses are never written. A saved flash backup can be restored with the same page.
+
+### Backups
+
+Each light is recognised by its chip's factory serial number (read from the signature row;
+the readout shows it). Every backup of an identified chip is kept in this browser
+(IndexedDB) under that chip, and the same content is stored only once: reconnecting an
+unchanged light only updates "last seen", while changed settings give a new state. When a
+known light connects, its stored states are listed, newest first, and each can be
+downloaded or its flash restored. You can name each light; states and lights are deleted
+only when you delete them. A reconnect during recovery keeps the session's backup only for
+the same chip; another light gets its own fresh backup first.
+
+A backup ZIP (`<name or model>_<mcu>_<date-time>.zip`) holds `flash.hex`, `eeprom.hex`,
+`fuses.hex` and `userrow.hex` as Intel HEX from offset 0 (as `avrdude -U <mem>:r:<file>:i`
+writes them) plus `backup.json` with MCU, signature, serial number, chip name, model,
+version and the SHA-256 of each section. Restore accepts this ZIP and checks the flash
+checksum before writing anything; flash `.hex` files from older backups
+(`…_<mcu>_<date-time>_flash.hex`) are still accepted.
+
+**Export all** downloads the whole library as one ZIP (`library.json` plus one folder per
+state); **import** takes such an export or a single backup ZIP, verifies every checksum and
+merges without duplicates. The page asks the browser for persistent storage and shows
+whether it was granted; without it the browser may clear the backups, so export a copy.
+
+Privacy: serial numbers, chip names and backup data stay in your browser. The page never
+sends them anywhere; they only leave the browser in files you download.
 
 The catalog lists every hex of each ingested release with model number, MCU and name from the
 release's `MODELS` file. Lights with ISP-only MCUs (attiny85, attiny1634) are download-only;
@@ -66,11 +93,15 @@ npm run ingest -- --tag r2026-10-26   # ingest an Anduril release into public/
 
 During `npm run dev`, `?fake=attiny1616&model=0631&date=2025-01-01` replaces the serial port
 with an in-memory light (flags: `locked`, `absent`, `slow` to watch the progress bars,
-`failwrite` for an interrupted flash). This is not included in production builds.
+`failwrite` for an interrupted flash, `empty` for erased flash, `serial=<hex>` for the chip
+serial number, `serial2=<hex>` to alternate with a second chip on every connect,
+`eeprom=<hex>` for the EEPROM content). This is not included in production builds.
 
 Layout:
 
-- `src/lib/` – shared parsing: `MODELS`, hex name matching, version strings, Intel HEX, backups
+- `src/lib/` – shared parsing: `MODELS`, hex name matching, version strings, Intel HEX, backup
+  ZIPs, the backup library (`library.ts`, IndexedDB in `library-idb.ts`, export/import in
+  `library-transfer.ts`)
 - `src/workflow/` – workflow state machine, WebUPDI adapter, fake programmer
 - `src/ui/` – catalog and wizard views, front-panel parts (`panel.ts`), theme switch (`theme.ts`),
   styles with all colours as tokens (`styles.css`; `tests/contrast.test.ts` checks contrast)
@@ -83,6 +114,7 @@ daily for a new Anduril release (or ingests a given tag on manual dispatch), com
 `main` and starts a deploy.
 
 Planning documents: [`openspec/changes/archive/2026-12-07-add-anduril-web-flasher/`](openspec/changes/archive/2026-12-07-add-anduril-web-flasher/),
+[`openspec/changes/add-backup-library/`](openspec/changes/add-backup-library/) (backups in the browser),
 [`openspec/specs/appearance/`](openspec/specs/appearance/) (archived change: [`2026-12-07-adopt-instrument-design-language`](openspec/changes/archive/2026-12-07-adopt-instrument-design-language/)).
 
 ## License

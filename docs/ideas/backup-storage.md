@@ -1,8 +1,11 @@
 # Idea: keep backups in the browser, tied to the light's chip
 
-Status: notes for a later `openspec-explore`, not planned yet. Start it as its own
-OpenSpec change after `add-anduril-web-flasher` is archived (its `device-backup`
-capability is the base this would modify).
+Status: taken up by the OpenSpec change
+[`add-backup-library`](../../openspec/changes/add-backup-library/) (implemented
+2026-12-07; hardware check of task 5.2 pending). The notes below are the findings it
+builds on. Differences from the rough scope: no retention rule (nothing is deleted
+automatically, states are deduplicated by content instead), and empty-flash backups are
+stored like any other state, marked "empty".
 
 ## Question
 Can a backup be tied to one specific light, so the page can keep backups in browser
@@ -23,7 +26,8 @@ storage and offer them again when the same light reconnects?
   backups.
 - A locked chip does not let us read SIGROW, so there is no serial number, but then no
   backup is possible either.
-- Today the page reads neither the serial number nor stores it in `_backup.json`.
+- Before `add-backup-library` the page read neither the serial number nor stored it in
+  `_backup.json`.
 
 ## Hardware reads (2026-12-07, hosted WebUPDI 29b2be6, thefreeman pogo adapter)
 
