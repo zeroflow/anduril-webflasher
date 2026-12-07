@@ -24,7 +24,6 @@
 
 - [x] 4.1 Write the ingest script (download release zip, parse, cross-check embedded model numbers, write `public/releases/<tag>/manifest.json`, hex files, readmes, update `public/releases.json`); verify running it for `r2026-10-26` produces 89 hex entries, all `verified`
 - [x] 4.2 Make ingest fail with a clear error on missing `MODELS` or `hex/` without touching existing release data; verify with a broken fixture zip in tests
-- [ ] 4.3 Add the scheduled + manually dispatchable ingest workflow (optional tag input) that commits new release data to `main`; verify a manual run for `r2026-10-26` creates the data commit and triggers a Pages deploy
 - [x] 4.4 Copy upstream LICENSE into each release directory and link upstream tag + source in the manifest; verify presence in the generated output
 
 ## 5. Catalog UI
@@ -64,4 +63,5 @@
 - Propose the ISP/USBasp (WebUSB) flasher as a separate change once the classic Hank adapters (2x3 and 2+4 headers) and the D4S/D4v2 lights have been checked. The 4+2 kit is available from JLHawaii (https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit).
 - Offer the read-to-file backup feature upstream to WebUPDI.
 - Explore keeping backups in browser storage, tied to the chip's serial number (`openspec-explore`; notes in `docs/ideas/backup-storage.md`).
-- Archive this change after the end-to-end checks pass.
+- Task 4.3, moved here at archive time (2026-12-07), not verified yet: the scheduled + manually dispatchable ingest workflow (`.github/workflows/ingest.yml`, optional tag input) exists and is on `main`, but has not yet committed a new release on GitHub. Check on the first new upstream Anduril release after `r2026-10-26`: the daily run creates the data commit `data: ingest Anduril <tag>` on `main` and starts the Pages deploy; the release selector then appears on the page.
+- Archive this change after the end-to-end checks pass (done 2026-12-07).

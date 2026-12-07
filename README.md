@@ -82,7 +82,7 @@ GitHub Actions: `deploy.yml` builds and deploys Pages on push to `main`; `ingest
 daily for a new Anduril release (or ingests a given tag on manual dispatch), commits the data to
 `main` and starts a deploy.
 
-Planning documents: [`openspec/changes/add-anduril-web-flasher/`](openspec/changes/add-anduril-web-flasher/),
+Planning documents: [`openspec/changes/archive/2026-12-07-add-anduril-web-flasher/`](openspec/changes/archive/2026-12-07-add-anduril-web-flasher/),
 [`openspec/specs/appearance/`](openspec/specs/appearance/) (archived change: [`2026-12-07-adopt-instrument-design-language`](openspec/changes/archive/2026-12-07-adopt-instrument-design-language/)).
 
 ## License

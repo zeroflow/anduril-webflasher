@@ -1,7 +1,7 @@
 # Hardware log
 
 Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
-`openspec/changes/add-anduril-web-flasher`). One entry per light and test.
+`openspec/changes/archive/2026-12-07-add-anduril-web-flasher`). One entry per light and test.
 
 ## Template
 
