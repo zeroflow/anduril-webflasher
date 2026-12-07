@@ -1,10 +1,15 @@
 import '@fontsource-variable/archivo/wdth.css';
 import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
-import { Workflow } from './workflow/machine';
+import { Workflow, chipIdOf } from './workflow/machine';
+import { IdbLibrary } from './lib/library-idb';
+import { LibraryStore } from './lib/library-store';
+import { storagePersistence } from './lib/persistence';
 import { requestUpdiProgrammer, webSerialSupported } from './workflow/updi-programmer';
 import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
+import { OverviewModel } from './ui/overview-model';
+import { OverviewView } from './ui/overview-view';
 import { loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
 import { html } from './ui/dom';
 import { mountThemeControl } from './ui/theme';
@@ -15,7 +20,17 @@ mountThemeControl($('theme'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;
-const wf = new Workflow({ programmer: fake ?? (() => requestUpdiProgrammer()), loadHex: loadHexImage, autoBackup: true });
+// Backup library in IndexedDB, shared by the wizard and the overview (one store per page);
+// a rejected open is reported by each view when it uses the library.
+const library = new LibraryStore(IdbLibrary.open());
+const persistence = storagePersistence();
+const wf = new Workflow({
+  programmer: fake ?? (() => requestUpdiProgrammer()),
+  loadHex: loadHexImage,
+  autoBackup: true,
+  library,
+  persistence,
+});
 
 function showError(message: string): void {
   wf.notify(message);
@@ -23,13 +38,29 @@ function showError(message: string): void {
 
 new WizardView($('wizard'), wf, { serialSupported, onError: showError });
 
+// Overview of all stored lights: works without a connection and without Web Serial.
+const overview = new OverviewModel(library, persistence);
+// Restoring a stored state writes through the workflow; progress and result show in the
+// wizard frame, which brings them into view (rework-page-hierarchy D4/D7).
+new OverviewView($('overview'), overview, { onRestore: (contentId) => wf.restoreState(contentId).catch((e) => showError((e as Error).message)) });
+wf.subscribe((s) => {
+  if (!s.device) return overview.setConnected(null);
+  const id = s.identification;
+  const suggestedName = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}` : s.backup?.modelNumber ?? null;
+  overview.setConnected(chipIdOf(s.device), {
+    suggestedName,
+    canRestore: !wf.busy() && ['ready', 'failed', 'verified'].includes(s.phase.name),
+    current: s.library?.current ?? null,
+  });
+});
+
 const catalog = new CatalogView($('catalog'), {
   onFlash(row) {
     const wizard = $('wizard');
     wizard.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     if (!row.entry) return;
     if (!wf.state.device || (!wf.state.backup && !wf.state.lockedPath)) {
-      showError(`To flash ${row.modelNumber} ${row.name}: connect the light and read the backup first. The page then offers the matching hex.`);
+      wf.notify(`To flash ${row.modelNumber} ${row.name}: connect the light and read the backup first. The page then offers the matching hex.`, 'info');
       return;
     }
     wf.select(row.entry);

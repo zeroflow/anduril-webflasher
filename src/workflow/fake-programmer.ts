@@ -12,6 +12,25 @@ export interface FakeOptions {
   flash?: Uint8Array;
   eeprom?: Uint8Array;
   fuses?: Uint8Array;
+  /**
+   * Serial number in the signature row: hex string or bytes, padded with 0xFF to the
+   * MCU's SERNUM size. Defaults to a fixed serial per MCU (`DEFAULT_SERIAL`).
+   */
+  serial?: string | Uint8Array;
+}
+
+/** Default fake serial numbers (made up, not real chips). */
+export const DEFAULT_SERIAL: Record<UpdiMcu, string> = {
+  attiny1616: '46414B4531363136AA01',
+  avr32dd20: '46414B45333244443230AA0100000000',
+};
+
+/** Hex string (spaces allowed) to bytes. */
+export function serialBytes(serial: string | Uint8Array): Uint8Array {
+  if (serial instanceof Uint8Array) return serial;
+  const clean = serial.replace(/\s+/g, '');
+  if (!/^([0-9a-fA-F]{2})*$/.test(clean)) throw new Error(`Invalid serial hex: ${serial}`);
+  return new Uint8Array(clean.match(/../g)?.map((h) => parseInt(h, 16)) ?? []);
 }
 
 /**
@@ -30,6 +49,8 @@ export class FakeProgrammer implements Programmer {
   /** Throw (as if the cable was pulled) on the n-th read/write call from now. */
   failReadAfter: number | null = null;
   failWriteAfter: number | null = null;
+  /** Reads of the serial number region throw (connection stays up). */
+  failSerialRead = false;
   /** Flip a bit in every written page at this offset (simulates a bad write). */
   corruptWrites = false;
 
@@ -47,6 +68,14 @@ export class FakeProgrammer implements Programmer {
     fill(map.regions.fuses.address, map.regions.fuses.size, opts.fuses, 0x00);
     fill(map.regions.userrow.address, map.regions.userrow.size);
     for (let i = 0; i < 3; i++) this.mem.set(SIGROW_ADDRESS + i, this.signature[i]);
+    this.setSerial(opts.serial ?? DEFAULT_SERIAL[this.mcu]);
+  }
+
+  /** Write a serial number into the signature row (test helper: "another chip"). */
+  setSerial(serial: string | Uint8Array): void {
+    const r = MEMORY_MAPS[this.mcu].serial;
+    const b = serialBytes(serial);
+    for (let i = 0; i < r.size; i++) this.mem.set(r.address + i, i < b.length ? b[i] : 0xff);
   }
 
   private ensure(): void {
@@ -70,6 +99,7 @@ export class FakeProgrammer implements Programmer {
       throw new Error('Read timeout');
     }
     if (this.locked) throw new Error('Device is locked');
+    if (this.failSerialRead && address === MEMORY_MAPS[this.mcu].serial.address) throw new Error('Serial read failed');
     this.log.push(`read ${address.toString(16)} ${size}`);
     const out = new Uint8Array(size);
     for (let i = 0; i < size; i++) out[i] = this.mem.get(address + i) ?? 0xff;

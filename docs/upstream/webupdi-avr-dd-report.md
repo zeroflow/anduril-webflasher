@@ -1,6 +1,6 @@
 <!--
 DRAFT for https://github.com/manuelkasper/webupdi/issues — not posted yet.
-Tracks task 1.3 of openspec/changes/add-anduril-web-flasher. After posting, put the
+Tracks task 1.3 of openspec/changes/archive/2026-12-07-add-anduril-web-flasher. After posting, put the
 issue link into docs/hardware-log.md and tasks.md (1.3).
 -->
 

@@ -1,7 +1,7 @@
 <!--
 DRAFT for https://github.com/manuelkasper/webupdi/issues — not posted yet.
 Follow-up item "Offer the read-to-file backup feature upstream to WebUPDI" in
-openspec/changes/add-anduril-web-flasher/tasks.md. Post after (or link from) the AVR DD report.
+openspec/changes/archive/2026-12-07-add-anduril-web-flasher/tasks.md. Post after (or link from) the AVR DD report.
 -->
 
 # Title

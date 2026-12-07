@@ -12,11 +12,31 @@ export function blinkCounts(modelNumber: string): number[] {
   });
 }
 
+/**
+ * One digit over its flashes: dots in rows of five (countable like tally marks),
+ * 0 as a short bar (the quick flash). Every digit cell has the same width.
+ */
+function blinkDigit(ch: string, count: number): Raw {
+  return html`<span class="blink-digit"><span class="blink-char">${ch}</span><span class="blink-dots" aria-hidden="true">${
+    count === 0 ? html`<i class="dot zero"></i>` : Array.from({ length: count }, () => html`<i class="dot"></i>`)
+  }</span></span>`;
+}
+
+function blinkGroup(digits: string): Raw {
+  const counts = blinkCounts(digits);
+  return html`${[...digits].map((d, i) => blinkDigit(d, counts[i]))}`;
+}
+
 export function blinkReadout(modelNumber: string): Raw {
-  const digits = [...modelNumber];
-  const counts = blinkCounts(modelNumber);
-  return html`<span class="blink" role="img" aria-label="Version Check blinks for ${modelNumber}">${digits.map((d, i) =>
-    html`<span class="blink-digit"><span class="blink-char">${d}</span><span class="blink-dots" aria-hidden="true">${
-      counts[i] === 0 ? html`<i class="dot zero"></i>` : Array.from({ length: counts[i] }, () => html`<i class="dot"></i>`)
-    }</span></span>`)}</span>`;
+  return html`<span class="blink" role="img" aria-label="Version Check blinks for ${modelNumber}">${blinkGroup(modelNumber)}</span>`;
+}
+
+/**
+ * The build date as the Version Check blinks it after the model number, smaller:
+ * year, month and day as groups that stay whole (with their dash) when the row wraps.
+ */
+export function blinkDate(buildDate: string): Raw {
+  const groups = buildDate.split('-');
+  return html`<span class="blink small" role="img" aria-label="build date ${buildDate}">${groups.map((g, i) =>
+    html`<span class="blink-group">${i ? html`<span class="blink-sep" aria-hidden="true">-</span>` : ''}${blinkGroup(g)}</span>`)}</span>`;
 }
