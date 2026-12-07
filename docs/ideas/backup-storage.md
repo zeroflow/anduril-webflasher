@@ -2,7 +2,7 @@
 
 Status: taken up by the OpenSpec change
 [`add-backup-library`](../../openspec/changes/add-backup-library/) (implemented
-2026-12-07; hardware check of task 5.2 pending). The notes below are the findings it
+2026-12-07; hardware check of task 5.2 passed the same day, see below). The notes below are the findings it
 builds on. Differences from the rough scope: no retention rule (nothing is deleted
 automatically, states are deduplicated by content instead), and empty-flash backups are
 stored like any other state, marked "empty".
@@ -68,6 +68,15 @@ type anyway). A first read of the X4 went to `0x1400` by mistake: that is the EE
 **Conclusion:** both MCUs expose a readable serial number at the expected offsets
 (avr32dd20: 16 bytes at `0x1110`; attiny1616: 10 bytes at `0x1103`). Still open: stability
 over repeated reads and uniqueness across two chips of the same type.
+
+## Hardware check of `add-backup-library` (2026-12-07, dev server via port forward)
+
+Emisar DA1K (avr32dd20) and Fireflies Stellar X4 (attiny1616): each connected twice;
+reported successful for both. The second connect of the DA1K showed "already kept in this
+browser" with one stored state (model 0281, `0281.2026-10-26`, first seen 12:32, last seen
+12:34, flash `d1d84310…`, EEPROM `3d6876a0…`), the chip named "Hank DA1K Green XHP70.3
+5000K". So the serial read is stable over reconnects and deduplication works on hardware.
+Uniqueness between two chips of the same type is still unverified.
 
 ## Rough scope to explore
 1. Read the serial number at connect; show it in the device readout; write it to
