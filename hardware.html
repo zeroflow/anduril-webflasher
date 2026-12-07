@@ -48,7 +48,9 @@
         </tbody>
       </table>
       <p>Take the battery out first. Plug the adapter in, choose its serial port on the flasher page and hold the pins flat on the pads, matching + and R to the pad labels, while connecting, backing up and flashing.</p>
-      <p>A few Sofirn and Wurkkos drivers use a different pad layout. For those, the kit contains a 3-wire dupont cable with pogo pins for the R / − / + header next to the USB port.</p>
+      <h3>Pad layouts differ</h3>
+      <p>Not every driver uses the same pad order. The gchart layout <strong>+ − R</strong> is confirmed on the Emisar DA1K and the Fireflies Stellar X4 (both with Lume X1 drivers) and, according to the <a href="https://anduril.click/guides/d3aa.html">anduril.click D3AA guide</a>, on the Hank D3AA. A few Sofirn and Wurkkos drivers use a different layout; for those, thefreeman's kit contains a 3-wire dupont cable with pogo pins for the R / − / + header next to the USB port.</p>
+      <p><strong>Always match the pins to the labels on the driver's pads, not to their position.</strong></p>
 
       <h2>Option 2: USB-serial adapter with a resistor (DIY)</h2>
       <p>Any USB-serial adapter that runs at 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
@@ -60,9 +62,10 @@
       <p><strong>Remove the battery and power the driver from the adapter's VCC</strong> (3.3&nbsp;V or 5&nbsp;V). The programming pads usually sit on the driver in the head, so the battery tube is off anyway. Never connect the adapter's VCC while a battery is in the light.</p>
       <p>A diode (Schottky, cathode towards TX) instead of the resistor also works. If connecting fails, try a smaller resistor first.</p>
       <p>This works for a quick test with dupont wires, but a pogo fixture for the pads is the hard part: pogo pins are difficult to solder even for experienced hands. For regular use, a ready-made adapter is worth it.</p>
+      <p>A workable shortcut: trim a classic 4+2 pogo-pin kit (the D4v2-era ISP kit, see below) down to the three pins that land on the + − R pads, and wire it to the USB-serial adapter. The kit's silkscreen then no longer matches, so mark the pins yourself.</p>
 
       <h2>Not usable here: Hank / Emisar programming kits (USBasp)</h2>
-      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 2+4 pins on D4v2-era boards. They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
+      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
 <pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
 
       <h2>If connecting fails</h2>

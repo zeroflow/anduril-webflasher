@@ -60,7 +60,7 @@
 
 ## Workflow follow-up
 
-- Propose the ISP/USBasp (WebUSB) flasher as a separate change once the classic Hank adapters (2x3 and 2+4 headers) and the D4S/D4v2 lights have been checked.
+- Propose the ISP/USBasp (WebUSB) flasher as a separate change once the classic Hank adapters (2x3 and 2+4 headers) and the D4S/D4v2 lights have been checked. The 4+2 kit is available from JLHawaii (https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit).
 - Offer the read-to-file backup feature upstream to WebUPDI.
 - Explore keeping backups in browser storage, tied to the chip's serial number (`openspec-explore`; notes in `docs/ideas/backup-storage.md`).
 - Archive this change after the end-to-end checks pass.
