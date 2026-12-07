@@ -34,15 +34,16 @@
 
       <h2>Option 1: USB-serial adapter with a resistor</h2>
       <p>Any USB-serial adapter that runs at 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
-<pre>USB-serial            light
+<pre>USB-serial            driver
   TX ──[ 1k–4.7k ]──┬── UPDI
   RX ───────────────┘
+  VCC ───────────────── VCC
   GND ───────────────── GND</pre>
-      <p>Power the light from its battery. Do not connect the adapter's VCC to the light when a battery is inserted.</p>
+      <p><strong>Remove the battery and power the driver from the adapter's VCC</strong> (3.3&nbsp;V or 5&nbsp;V). The programming pads usually sit on the driver in the head, so the battery tube is off anyway. Never connect the adapter's VCC while a battery is in the light.</p>
       <p>A diode (Schottky, cathode towards TX) instead of the resistor also works. If connecting fails, try a smaller resistor first.</p>
 
       <h2>Option 2: thefreeman UPDI pogo adapter</h2>
-      <p>A USB adapter with the serial-UPDI circuit built in and spring pins that sit on the UPDI pads of lights such as the Fireflies and thefreeman drivers. Plug it in, choose its serial port on the flasher page and hold it flat on the pads while connecting, backing up and flashing.</p>
+      <p>A USB adapter with the serial-UPDI circuit built in and spring pins that sit on the UPDI pads of lights such as the Fireflies and thefreeman drivers. It also powers the driver through its VCC pin, so take the battery out first. Plug it in, choose its serial port on the flasher page and hold it flat on the pads while connecting, backing up and flashing.</p>
       <p class="notice warn" id="pogo-pinout-todo">Pin assignment and photo of the pogo adapter: to be added after the first hardware test (open question in the design). Until then, check the pad labels on the driver (UPDI, GND) against the adapter's markings.</p>
 
       <h2>Not usable here: Hank / Emisar programming kits (USBasp)</h2>
@@ -53,7 +54,7 @@
       <ul>
         <li>Use a browser with Web Serial (e.g. Chrome, Edge, recent Firefox). Safari has none.</li>
         <li>Close Arduino IDE, avrdude or serial monitors that may hold the port.</li>
-        <li>Make sure the light has a charged battery.</li>
+        <li>Check that the adapter's VCC reaches the driver: with the battery out, the adapter is its only power.</li>
         <li>Check that the pogo pins touch the pads and GND is connected.</li>
         <li>On Linux, your user needs access to the serial device (often the <code>dialout</code> group).</li>
       </ul>

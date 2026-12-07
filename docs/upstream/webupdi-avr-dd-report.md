@@ -17,7 +17,7 @@ plus one bug that shows up there.
 
 ## Setup
 
-- Target: AVR32DD20 on a flashlight driver (Emisar DA1K, Hank "Lume X1" driver), battery powered
+- Target: AVR32DD20 on a flashlight driver (Emisar DA1K, Hank "Lume X1" driver), battery removed, powered from the adapter's VCC
 - Adapter: serial UPDI pogo adapter with CH340 (USB 1A86:7523)
 - Hosted WebUPDI (commit 29b2be6) in Chrome, 230400 baud; plus my app, which uses
   `UpdiApplication` from the same commit (115200 baud)

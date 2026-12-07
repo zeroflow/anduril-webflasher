@@ -8,6 +8,7 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 ```
 ### <date> – <light> (<what was tested>)
 - Adapter:            thefreeman UPDI pogo adapter / USB-serial + <n> Ω
+- Power:              adapter VCC, battery removed / other (<how>)
 - Tool:               hosted WebUPDI <commit> / anduril-webflasher <commit or URL>
 - Connect:            ok / failed (<error>)
 - SIB family / NVM:   e.g. tinyAVR / P:0
@@ -21,6 +22,7 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 
 ### 2026-12-07 – Emisar DA1K, Lume X1 driver (connect, read, backup, flash; tasks 1.1–1.3 on avr32dd20)
 - Adapter:            thefreeman UPDI pogo adapter (CH340, USB 1A86:7523)
+- Power:              adapter VCC, battery removed (pads are in the head)
 - Tool:               hosted WebUPDI 29b2be6 (230400 baud); anduril-webflasher dev server, claude/main 36bec63
 - Connect:            ok in both tools
 - SIB family / NVM:   AVR / P:2 (`{"family":"AVR","NVM":"2","OCD":"1","OSC":"3M2","extra":"(A2.KV00R.0)"}`)

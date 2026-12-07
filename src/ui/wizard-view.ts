@@ -20,7 +20,7 @@ const STEP_TITLE: Record<StepId, string> = {
 const NO_DEVICE_CAUSES = [
   'The adapter is not a serial UPDI adapter (USBasp kits do not work here).',
   'UPDI, GND or the series resistor is not connected; check the wiring.',
-  'The light has no power: insert a charged battery, or power the board.',
+  'The driver has no power: with the battery out, the adapter supplies it through the VCC pin. Check that VCC touches its pad.',
   'The pogo pins do not touch the pads. Hold the adapter flat and steady.',
   'Another program (Arduino IDE, avrdude, a serial monitor) still has the port open.',
 ];
@@ -157,7 +157,7 @@ export class WizardView {
     switch (p.name) {
       case 'disconnected':
         return html`<h3>Connect the light</h3>
-          <p>Plug in the UPDI adapter and place it on the light's programming pads. Keep a battery in the light. ${HELP_LINK}</p>
+          <p>Remove the battery: the programming pads are usually on the driver in the head, and the adapter powers the driver through its VCC pin. Plug in the UPDI adapter and place it on the pads. ${HELP_LINK}</p>
           <p class="actions">${key('choose serial port and connect', 'connect', 'primary')}</p>`;
       case 'connecting':
         return html`<h3>Connecting…</h3><p>Choose the adapter's serial port in the browser dialog.</p>`;
