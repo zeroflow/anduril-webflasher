@@ -33,3 +33,15 @@ export function download(name: string, content: string | Uint8Array, mime = 'app
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/** True when an element's box is not fully inside the viewport (vertically). */
+export function outsideViewport(rect: { top: number; bottom: number }, viewportHeight: number): boolean {
+  return rect.top < 0 || rect.bottom > viewportHeight;
+}
+
+/** Scroll `el` into view if it is not fully visible; no animation with reduced motion. */
+export function revealIfHidden(el: Element | null): void {
+  if (!el || !outsideViewport(el.getBoundingClientRect(), window.innerHeight)) return;
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+}

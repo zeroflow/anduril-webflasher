@@ -5,7 +5,7 @@ import type { ManifestEntry } from '../lib/manifest';
 import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
 import { STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
-import { download, html, type Raw } from './dom';
+import { download, html, revealIfHidden, type Raw } from './dom';
 import { display, key, type DisplayData } from './panel';
 
 const STEP_TITLE: Record<StepId, string> = {
@@ -121,6 +121,8 @@ export class WizardView {
 
   // ------------------------------------------------------------------ render
 
+  private lastPhase: State['phase']['name'] | null = null;
+
   private render(s: State): void {
     const steps = this.wf.steps();
     const faulted = ['no-device', 'unsupported', 'backup-failed', 'failed'].includes(s.phase.name);
@@ -137,6 +139,13 @@ export class WizardView {
         ${s.notice ? html`<p class="notice warn" role="alert">${s.notice}</p>` : ''}
         ${this.body(s)}
       </div>`.html;
+    // A phase change can shrink the page (e.g. firmware choice -> flashing) and leave the
+    // new content above the viewport; bring its progress bar or heading back into view.
+    if (s.phase.name !== this.lastPhase) {
+      const first = this.lastPhase === null; // no jump on page load
+      this.lastPhase = s.phase.name;
+      if (!first) revealIfHidden(this.root.querySelector('.panel .progress') ?? this.root.querySelector('.panel h3'));
+    }
   }
 
   private body(s: State): Raw {
@@ -268,6 +277,9 @@ export class WizardView {
           <p class="caution">${entryLabel(id.entry)} in ${rel} is not offered for browser flashing (its embedded model number did not match MODELS).</p></div>`;
       case 'manual': {
         let why: Raw | string;
+        if (id.reason === 'empty') {
+          return html`<div class="ident"><p class="caution"><strong>The flash is empty:</strong> no firmware is installed (every byte reads 0xFF, for example after an interrupted update). Choose the light's model below.</p></div>`;
+        }
         if (id.reason === 'mcu-mismatch') {
           why = html`The flash says model <span class="num">${id.version.modelNumber}</span>, but the catalog lists it for ${id.catalogMcu}, not ${s.device?.mcu}. The identification was rejected.`;
         } else if (id.reason === 'ambiguous') {
@@ -287,7 +299,9 @@ export class WizardView {
     const needsManual = !s.identification || s.identification.kind !== 'identified';
     return html`<section class="block"><h3>Firmware</h3>
       ${this.identificationText(s.identification, s)}
-      ${needsManual ? html`<p class="hint">To read the model number from the light: from Off, click the button 15 or more times. The light blinks its model number, then the build date. Each digit is a group of blinks; 0 is one short blink.</p>` : ''}
+      ${s.identification?.kind === 'manual' && s.identification.reason === 'empty'
+        ? html`<p class="hint">An empty light cannot blink its model number. If you made a backup earlier, its file names start with the model number, e.g. <span class="num">0281</span>_avr32dd20_…_flash.hex. You can also restore that backup below.</p>`
+        : needsManual ? html`<p class="hint">To read the model number from the light: from Off, click the button 15 or more times. The light blinks its model number, then the build date. Each digit is a group of blinks; 0 is one short blink.</p>` : ''}
       <label class="field">${needsManual ? 'model' : 'flash a different model instead'} (only ${s.device.mcu} models are listed)
         <select id="manual-select">
           <option value="">${needsManual ? 'choose a model' : 'keep the identified model'}</option>

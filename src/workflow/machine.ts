@@ -275,6 +275,7 @@ export class Workflow {
       createdAt,
       modelNumber: version.status === 'found' ? version.version.modelNumber : null,
       versionString: version.status === 'found' ? version.version.raw : null,
+      flashEmpty: version.status === 'empty',
       sections,
     };
     const identification = this.s.manifest ? identify(device.mcu, version, this.s.manifest) : null;

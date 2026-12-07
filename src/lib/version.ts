@@ -25,6 +25,8 @@ export interface VersionInfo {
 export type VersionResult =
   | { status: 'found'; version: VersionInfo; candidates: VersionInfo[] }
   | { status: 'none'; candidates: [] }
+  /** Every byte is 0xFF: erased flash, no firmware. */
+  | { status: 'empty'; candidates: [] }
   | { status: 'ambiguous'; candidates: VersionInfo[] };
 
 const MODEL_CHARS = '0-9a-z:;<=>?';
@@ -54,7 +56,12 @@ function bytesToLatin1(bytes: Uint8Array): string {
   return s;
 }
 
+export function isErased(bytes: Uint8Array): boolean {
+  return bytes.every((b) => b === 0xff);
+}
+
 export function extractVersion(flash: Uint8Array): VersionResult {
+  if (flash.length > 0 && isErased(flash)) return { status: 'empty', candidates: [] };
   const text = bytesToLatin1(flash);
   const seen = new Map<string, VersionInfo>();
   for (const m of text.matchAll(VERSION_RE)) {

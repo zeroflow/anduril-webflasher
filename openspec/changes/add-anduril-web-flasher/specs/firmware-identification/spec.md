@@ -44,6 +44,10 @@ and SHALL report the model number and build date it contains.
 - **WHEN** no version string is found (for example older Anduril versions or non-Anduril firmware)
 - **THEN** the page states that the firmware could not be identified and falls back to manual model selection
 
+#### Scenario: Empty flash
+- **WHEN** every byte of the flash backup is `0xFF` (for example after an interrupted update)
+- **THEN** the page states that the flash is empty and no firmware is installed, does not report the firmware as unidentified, and falls back to manual model selection limited to the detected MCU; instead of the Version Check hint (an empty light cannot blink its model number) it points to the model number in the file name of an earlier backup
+
 ### Requirement: Identification is cross-checked with the MCU
 The system SHALL accept an identified model only if the catalog's MCU for that model
 matches the MCU detected from the signature.

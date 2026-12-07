@@ -38,13 +38,14 @@
 ## 6. Workflow engine
 
 - [x] 6.1 Implement the workflow state machine (design D6) with a fake programmer interface; verify Vitest covers ordering, backup-before-write, MCU mismatch refusal, other-model confirmation, locked path, verify failure and reconnect
-- [ ] 6.2 Implement the real programmer adapter over vendored WebUPDI (connect, signature, read section, chip erase, write flash, read back) with progress callbacks; verify against a light from the hardware spike
+- [x] 6.2 Implement the real programmer adapter over vendored WebUPDI (connect, signature, read section, chip erase, write flash, read back) with progress callbacks; verify against a light from the hardware spike
 
 ## 7. Backup and identification
 
-- [ ] 7.1 Implement full backup (flash, EEPROM, fuses, user row), downloads with file names and `_backup.json` per design D7; verify on a UPDI light that the flash backup re-reads to the same SHA-256
+- [x] 7.1 Implement full backup (flash, EEPROM, fuses, user row), downloads with file names and `_backup.json` per design D7; verify on a UPDI light that the flash backup re-reads to the same SHA-256
 - [x] 7.2 Detect locked devices and show the locked message instead of a backup; verify with the fake programmer (and on hardware if a locked light is available)
-- [ ] 7.3 Wire identification (signature -> MCU, backup -> version string -> catalog entry, MCU cross-check, update/up-to-date/not-in-release states, manual selection limited to MCU with Version Check hint); verify state tests and on a real light that the matching hex is offered
+- [x] 7.3 Wire identification (signature -> MCU, backup -> version string -> catalog entry, MCU cross-check, update/up-to-date/not-in-release states, manual selection limited to MCU with Version Check hint); verify state tests and on a real light that the matching hex is offered
+- [x] 7.4 Detect an empty flash (all `0xFF`) before the version search per design D5: "flash is empty" message, manual selection with the earlier-backup hint instead of Version Check, `empty` in backup file names; verify with Vitest using an all-`0xFF` 32 KiB avr32dd20 image (SHA-256 `2d864c0b…`, as read from the DA1K on 2026-12-07)
 
 ## 8. Flashing, verify and restore
 

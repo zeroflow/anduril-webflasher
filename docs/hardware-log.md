@@ -37,7 +37,9 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
                       2nd attempt (with diagnostic polling delaying enterProgmode) ok, verify ok.
                       Fixed by a local patch in vendored `unlock()` (wait for CHIPERASE to clear).
 - Re-read after flash: flash SHA-256 d1d84310… = original backup; identified as 0281 again
-- Fuses after flash:  4fe3707b… = backup (also unchanged after the failed attempt); user row unchanged
+- Fuses after flash:  after the failed attempt (erase only): 4fe3707b… = backup, user row af961376… = backup.
+                      After the successful flash: not yet compared (TODO for task 8.1).
+- Re-test (patched build, b952f07, no diagnostics): flash + verify ok.
 - Notes:              SYS_STATUS bits 1 and 7 (0x82) were set between erase end and NVMPROG; not named
-                      in WebUPDI's constants. Patched build not yet re-tested on hardware.
+                      in WebUPDI's constants.
                       Upstream report: TODO.

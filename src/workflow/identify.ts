@@ -9,11 +9,12 @@ export type Identification =
   /** Model number has no hex in the selected release. */
   | { kind: 'not-in-release'; version: VersionInfo }
   /** Fall back to manual selection. */
-  | { kind: 'manual'; reason: 'none' | 'ambiguous'; candidates: VersionInfo[] }
+  | { kind: 'manual'; reason: 'none' | 'empty' | 'ambiguous'; candidates: VersionInfo[] }
   | { kind: 'manual'; reason: 'mcu-mismatch'; version: VersionInfo; catalogMcu: string; candidates: VersionInfo[] };
 
 export function identify(detectedMcu: string, version: VersionResult, manifest: ReleaseManifest): Identification {
   if (version.status === 'none') return { kind: 'manual', reason: 'none', candidates: [] };
+  if (version.status === 'empty') return { kind: 'manual', reason: 'empty', candidates: [] };
   if (version.status === 'ambiguous') return { kind: 'manual', reason: 'ambiguous', candidates: version.candidates };
 
   const v = version.version;
