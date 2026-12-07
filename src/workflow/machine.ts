@@ -1,0 +1,450 @@
+/**
+ * Workflow state machine (design D6).
+ *
+ *   disconnected -> connected(signature) -> backedUp -> identified | manual
+ *                -> offered -> flashing -> verified | failed
+ *   locked -> eraseConfirmed -> manual
+ *
+ * The UI renders from `state` and calls the action methods; every action checks that
+ * it is allowed in the current state, so the spec's ordering and gating rules
+ * (backup before write, MCU check, confirmation for another model, locked path)
+ * hold no matter what the UI does.
+ */
+import type { UpdiMcu } from '../lib/mcu';
+import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import { isBrowserFlashable } from '../lib/manifest';
+import { extractVersion } from '../lib/version';
+import { sha256Hex } from '../lib/hash';
+import { mcuFromBackupFileName, type Backup, type BackupSection } from '../lib/backup';
+import { parseIntelHex } from '../lib/ihex';
+import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
+import { MEMORY_MAPS, formatSignature, knownDeviceName, mcuForSignature, SECTIONS } from './memory-map';
+import { NoDeviceError, type Programmer } from './programmer';
+
+export type StepId = 'connect' | 'backup' | 'identify' | 'offer' | 'flash' | 'verify';
+export const STEPS: readonly StepId[] = ['connect', 'backup', 'identify', 'offer', 'flash', 'verify'];
+export type StepStatus = 'done' | 'active' | 'pending';
+
+export interface Device {
+  mcu: UpdiMcu;
+  signature: string;
+}
+
+export interface Progress {
+  done: number;
+  total: number;
+}
+
+/** What is being written: a catalog entry or a flash backup. */
+export type FlashTarget =
+  | { kind: 'update'; entry: ManifestEntry; release: string }
+  | { kind: 'restore'; label: string; data: Uint8Array };
+
+export type Phase =
+  | { name: 'disconnected' }
+  | { name: 'connecting' }
+  | { name: 'no-device'; error: string }
+  | { name: 'unsupported'; signature: string; deviceName: string | null }
+  | { name: 'locked'; family: string; nvm: string }
+  | { name: 'erasing' }
+  | { name: 'connected' }
+  | { name: 'backing-up'; section: BackupSection; progress: Progress }
+  | { name: 'backup-failed'; error: string }
+  | { name: 'ready' }
+  | { name: 'flashing'; target: FlashTarget; stage: 'erase' | 'write' | 'verify' | 'fuses'; progress: Progress }
+  | { name: 'verified'; target: FlashTarget; fusesUnchanged: boolean | null }
+  | { name: 'failed'; target: FlashTarget; kind: 'verify' | 'connection'; error: string };
+
+export interface State {
+  phase: Phase;
+  /** Survives a reconnect to the same device. */
+  device: Device | null;
+  backup: Backup | null;
+  identification: Identification | null;
+  /** Device was erased through the locked path; flashing allowed without backup. */
+  lockedPath: boolean;
+  selected: ManifestEntry | null;
+  /** User confirmed flashing a model other than the identified one. */
+  otherModelConfirmed: boolean;
+  /** Last refusal or warning, shown to the user (e.g. MCU mismatch). */
+  notice: string | null;
+  manifest: ReleaseManifest | null;
+}
+
+export interface WorkflowDeps {
+  /** Creates a programmer for a newly chosen port (the UI asks the browser for it). */
+  programmer: () => Promise<Programmer>;
+  /** Loads the flash image (offset 0) of a catalog entry. */
+  loadHex: (entry: ManifestEntry, manifest: ReleaseManifest) => Promise<Uint8Array>;
+  now?: () => Date;
+}
+
+export class WorkflowError extends Error {}
+
+const READ_CHUNK = 256;
+
+const initialState = (): State => ({
+  phase: { name: 'disconnected' },
+  device: null,
+  backup: null,
+  identification: null,
+  lockedPath: false,
+  selected: null,
+  otherModelConfirmed: false,
+  notice: null,
+  manifest: null,
+});
+
+export class Workflow {
+  private s: State = initialState();
+  private prog: Programmer | null = null;
+  private listeners = new Set<(s: State) => void>();
+
+  constructor(private deps: WorkflowDeps) {}
+
+  get state(): State {
+    return this.s;
+  }
+
+  subscribe(fn: (s: State) => void): () => void {
+    this.listeners.add(fn);
+    fn(this.s);
+    return () => this.listeners.delete(fn);
+  }
+
+  private set(patch: Partial<State>): void {
+    this.s = { ...this.s, ...patch };
+    for (const fn of this.listeners) fn(this.s);
+  }
+
+  private require(cond: boolean, msg: string): void {
+    if (!cond) throw new WorkflowError(msg);
+  }
+
+  // ---------------------------------------------------------------- derived
+
+  /** Which steps are done / active (spec: show active and done steps). */
+  steps(): Record<StepId, StepStatus> {
+    const p = this.s.phase.name;
+    let active: StepId;
+    if (['disconnected', 'connecting', 'no-device', 'unsupported', 'locked', 'erasing'].includes(p)) active = 'connect';
+    else if (p === 'connected' || p === 'backing-up' || p === 'backup-failed') active = this.s.lockedPath ? 'offer' : 'backup';
+    else if (p === 'ready') active = this.s.selected ? 'flash' : this.s.identification || this.s.lockedPath ? 'offer' : 'identify';
+    else if (p === 'flashing') active = this.s.phase.stage === 'verify' || this.s.phase.stage === 'fuses' ? 'verify' : 'flash';
+    else if (p === 'failed') active = 'flash';
+    else active = 'verify';
+    const idx = STEPS.indexOf(active);
+    const out = {} as Record<StepId, StepStatus>;
+    STEPS.forEach((st, i) => {
+      out[st] = i < idx ? 'done' : i === idx ? 'active' : 'pending';
+    });
+    if (p === 'verified') out.verify = 'done';
+    return out;
+  }
+
+  /** Entries offered for manual selection (limited to the detected MCU). */
+  choices(): ManifestEntry[] {
+    if (!this.s.device || !this.s.manifest) return [];
+    return manualChoices(this.s.device.mcu, this.s.manifest);
+  }
+
+  /** Model number the confirmation must name, when the selection differs from it. */
+  otherModelPending(): { identified: string; selected: string } | null {
+    const id = identifiedModelNumber(this.s.identification);
+    const sel = this.s.selected;
+    if (!id || !sel || sel.modelNumber === id) return null;
+    return { identified: id, selected: sel.modelNumber };
+  }
+
+  /** Why flashing is not possible right now; null if it is. */
+  flashBlocker(): string | null {
+    const s = this.s;
+    if (!this.prog || !s.device) return 'Connect a light first.';
+    if (!s.backup && !s.lockedPath) return 'Make a backup first. Flashing is enabled once the backup is complete.';
+    if (!['ready', 'failed', 'verified'].includes(s.phase.name)) return 'Finish the current step first.';
+    if (!s.selected) return 'Choose the firmware to flash.';
+    if (s.selected.mcu !== s.device.mcu) return `This hex is for ${s.selected.mcu}, but the light has ${s.device.mcu}.`;
+    if (!isBrowserFlashable(s.selected)) return 'This hex is not offered for flashing in the browser.';
+    if (this.otherModelPending() && !s.otherModelConfirmed) return 'Confirm that you want to flash a different model.';
+    return null;
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  /** Show a message in the notice line (errors from loading data, catalog hints). */
+  notify(message: string | null): void {
+    this.set({ notice: message });
+  }
+
+  setManifest(manifest: ReleaseManifest): void {
+    const patch: Partial<State> = { manifest, selected: null, otherModelConfirmed: false };
+    if (this.s.device && this.s.backup) {
+      const id = identify(this.s.device.mcu, extractVersion(this.s.backup.sections.flash.data), manifest);
+      patch.identification = id;
+      patch.selected = id.kind === 'identified' ? id.entry : null;
+    }
+    this.set(patch);
+  }
+
+  async connect(): Promise<void> {
+    const p = this.s.phase.name;
+    this.require(!['connecting', 'backing-up', 'flashing', 'erasing'].includes(p), 'Busy');
+    const previous = this.s.device;
+    this.set({ phase: { name: 'connecting' }, notice: null });
+    if (this.prog) await this.prog.disconnect().catch(() => undefined);
+    this.prog = null;
+
+    let prog: Programmer;
+    try {
+      prog = await this.deps.programmer();
+    } catch (e) {
+      // User closed the port picker: back to where we were.
+      this.set({ phase: { name: 'disconnected' }, notice: (e as Error).message || null });
+      return;
+    }
+
+    try {
+      const info = await prog.connect();
+      this.prog = prog;
+      if (info.locked || !info.signature) {
+        this.set({ ...this.resetSession(), phase: { name: 'locked', family: info.family, nvm: info.nvm } });
+        return;
+      }
+      const mcu = mcuForSignature(info.signature);
+      const signature = formatSignature(info.signature);
+      if (!mcu) {
+        this.set({ ...this.resetSession(), phase: { name: 'unsupported', signature, deviceName: knownDeviceName(info.signature) } });
+        return;
+      }
+      if (previous && previous.mcu === mcu && previous.signature === signature && (this.s.backup || this.s.lockedPath)) {
+        // Reconnect to the same kind of device: keep backup and selected hex (spec: recoverable).
+        this.set({ phase: { name: 'ready' }, device: { mcu, signature } });
+        return;
+      }
+      this.set({ ...this.resetSession(), device: { mcu, signature }, phase: { name: 'connected' } });
+    } catch (e) {
+      await prog.disconnect().catch(() => undefined);
+      this.prog = null;
+      const error = e instanceof NoDeviceError ? e.message : `No device found: ${(e as Error).message}`;
+      this.set({ phase: { name: 'no-device', error } });
+    }
+  }
+
+  private resetSession(): Partial<State> {
+    return { device: null, backup: null, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false };
+  }
+
+  async disconnect(): Promise<void> {
+    if (this.prog) await this.prog.disconnect().catch(() => undefined);
+    this.prog = null;
+    this.set({ ...this.resetSession(), phase: { name: 'disconnected' }, notice: null });
+  }
+
+  async backup(): Promise<void> {
+    this.require(!!this.prog && !!this.s.device, 'Not connected');
+    this.require(['connected', 'backup-failed', 'ready'].includes(this.s.phase.name) && !this.s.lockedPath, 'Backup not possible now');
+    const prog = this.prog!;
+    const device = this.s.device!;
+    const map = MEMORY_MAPS[device.mcu];
+    const createdAt = (this.deps.now ?? (() => new Date()))();
+    const sections = {} as Backup['sections'];
+    const total = SECTIONS.reduce((n, s) => n + map.regions[s].size, 0);
+    let done = 0;
+    try {
+      for (const section of SECTIONS) {
+        const r = map.regions[section];
+        const data = new Uint8Array(r.size);
+        for (let off = 0; off < r.size; off += READ_CHUNK) {
+          this.set({ phase: { name: 'backing-up', section, progress: { done, total } } });
+          const n = Math.min(READ_CHUNK, r.size - off);
+          const chunk = await prog.read(r.address + off, n);
+          if (chunk.length !== n) throw new Error(`Short read at 0x${(r.address + off).toString(16)}`);
+          data.set(chunk, off);
+          done += n;
+        }
+        sections[section] = { address: r.address, data, sha256: await sha256Hex(data) };
+      }
+    } catch (e) {
+      this.set({ phase: { name: 'backup-failed', error: (e as Error).message }, backup: null });
+      return;
+    }
+    const version = extractVersion(sections.flash.data);
+    const backup: Backup = {
+      mcu: device.mcu,
+      signature: device.signature,
+      createdAt,
+      modelNumber: version.status === 'found' ? version.version.modelNumber : null,
+      versionString: version.status === 'found' ? version.version.raw : null,
+      sections,
+    };
+    const identification = this.s.manifest ? identify(device.mcu, version, this.s.manifest) : null;
+    this.set({
+      backup,
+      identification,
+      selected: identification?.kind === 'identified' ? identification.entry : null,
+      otherModelConfirmed: false,
+      phase: { name: 'ready' },
+    });
+  }
+
+  select(entry: ManifestEntry | null): void {
+    this.require(!!this.s.device, 'Not connected');
+    if (entry && entry.mcu !== this.s.device!.mcu) {
+      // Spec: refuse and show both MCU types.
+      this.set({ notice: `Refused: ${entry.modelNumber} ${entry.name} is built for ${entry.mcu}, but the connected light has ${this.s.device!.mcu}.` });
+      return;
+    }
+    this.set({ selected: entry, otherModelConfirmed: false, notice: null });
+  }
+
+  confirmOtherModel(): void {
+    this.require(!!this.otherModelPending(), 'Nothing to confirm');
+    this.set({ otherModelConfirmed: true });
+  }
+
+  /** Locked path: user confirmed erasing flash and EEPROM without a backup. */
+  async confirmEraseLocked(): Promise<void> {
+    this.require(this.s.phase.name === 'locked' && !!this.prog, 'Device is not locked');
+    const prog = this.prog!;
+    this.set({ phase: { name: 'erasing' } });
+    try {
+      await prog.chipErase();
+      const sig = await prog.readSignature();
+      const mcu = mcuForSignature(sig);
+      const signature = formatSignature(sig);
+      if (!mcu) {
+        this.set({ phase: { name: 'unsupported', signature, deviceName: knownDeviceName(sig) } });
+        return;
+      }
+      this.set({
+        device: { mcu, signature },
+        lockedPath: true,
+        backup: null,
+        identification: null,
+        selected: null,
+        phase: { name: 'ready' },
+      });
+    } catch (e) {
+      this.set({ phase: { name: 'no-device', error: `Erase failed: ${(e as Error).message}` } });
+    }
+  }
+
+  /** After a verified write: back to the firmware choice (backup and device stay). */
+  chooseAgain(): void {
+    this.require(this.s.phase.name === 'verified', 'Nothing to go back to');
+    this.set({ phase: { name: 'ready' }, otherModelConfirmed: false, notice: null });
+  }
+
+  /** Spec "user declines": nothing is written. */
+  declineEraseLocked(): void {
+    this.require(this.s.phase.name === 'locked', 'Device is not locked');
+    this.set({ notice: 'Nothing was written. The light is unchanged.' });
+  }
+
+  async flash(): Promise<void> {
+    const blocker = this.flashBlocker();
+    this.require(blocker === null, blocker ?? '');
+    const entry = this.s.selected!;
+    const manifest = this.s.manifest!;
+    const data = await this.deps.loadHex(entry, manifest);
+    await this.write({ kind: 'update', entry, release: manifest.tag }, data);
+  }
+
+  /** Restore the in-session backup's flash (e.g. after a failed verify). */
+  async restoreSessionBackup(): Promise<void> {
+    this.require(!!this.s.backup, 'No backup in this session');
+    this.requireCanWrite();
+    await this.write({ kind: 'restore', label: 'backup from this session', data: this.s.backup!.sections.flash.data }, this.s.backup!.sections.flash.data);
+  }
+
+  /** Restore a saved flash backup file (Intel HEX written by this page). */
+  async restoreFile(fileName: string, text: string): Promise<void> {
+    this.requireCanWrite();
+    const device = this.s.device!;
+    const fileMcu = mcuFromBackupFileName(fileName);
+    if (!fileMcu) {
+      this.set({ notice: `Refused: cannot tell the MCU of "${fileName}". Choose a flash backup saved by this page (…_<mcu>_<date>_flash.hex).` });
+      return;
+    }
+    if (fileMcu !== device.mcu) {
+      this.set({ notice: `Refused: the backup is for ${fileMcu}, but the connected light has ${device.mcu}.` });
+      return;
+    }
+    let img;
+    try {
+      img = parseIntelHex(text);
+    } catch (e) {
+      this.set({ notice: `Refused: ${fileName} is not a valid Intel HEX file (${(e as Error).message}).` });
+      return;
+    }
+    if (img.address !== 0 || img.data.length > MEMORY_MAPS[device.mcu].regions.flash.size) {
+      this.set({ notice: `Refused: ${fileName} does not fit the ${device.mcu} flash.` });
+      return;
+    }
+    await this.write({ kind: 'restore', label: fileName, data: img.data }, img.data);
+  }
+
+  private requireCanWrite(): void {
+    const s = this.s;
+    this.require(!!this.prog && !!s.device, 'Not connected');
+    this.require(!!s.backup || s.lockedPath, 'Make a backup first');
+    this.require(['ready', 'failed', 'verified'].includes(s.phase.name), 'Busy');
+  }
+
+  private async write(target: FlashTarget, image: Uint8Array): Promise<void> {
+    const prog = this.prog!;
+    const map = MEMORY_MAPS[this.s.device!.mcu];
+    const flash = map.regions.flash;
+    if (image.length > flash.size) {
+      this.set({ notice: `Refused: image is ${image.length} bytes, flash is ${flash.size} bytes.` });
+      return;
+    }
+    const pageSize = map.flashPageSize;
+    const padded = new Uint8Array(Math.ceil(image.length / pageSize) * pageSize).fill(0xff);
+    padded.set(image);
+    // After chip erase all pages are 0xFF; pages that stay 0xFF need no write.
+    const pages: number[] = [];
+    for (let off = 0; off < padded.length; off += pageSize) {
+      if (padded.subarray(off, off + pageSize).some((b) => b !== 0xff)) pages.push(off);
+    }
+    const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses', done: number, total: number) =>
+      this.set({ phase: { name: 'flashing', target, stage, progress: { done, total } }, notice: null });
+
+    try {
+      phase('erase', 0, 1);
+      await prog.chipErase();
+      for (let i = 0; i < pages.length; i++) {
+        phase('write', i, pages.length);
+        await prog.writeFlashPage(flash.address + pages[i], padded.subarray(pages[i], pages[i] + pageSize));
+      }
+      // Verify the whole image range (not only the written pages).
+      const readBack = new Uint8Array(padded.length);
+      for (let off = 0; off < padded.length; off += READ_CHUNK) {
+        phase('verify', off, padded.length);
+        const n = Math.min(READ_CHUNK, padded.length - off);
+        readBack.set(await prog.read(flash.address + off, n), off);
+      }
+      const bad = padded.findIndex((b, i) => readBack[i] !== b);
+      if (bad >= 0) {
+        this.set({
+          phase: {
+            name: 'failed', target, kind: 'verify',
+            error: `Verify failed at flash offset 0x${bad.toString(16)}: wrote 0x${padded[bad].toString(16).padStart(2, '0')}, read 0x${readBack[bad].toString(16).padStart(2, '0')}.`,
+          },
+        });
+        return;
+      }
+      let fusesUnchanged: boolean | null = null;
+      if (this.s.backup) {
+        phase('fuses', 0, 1);
+        const f = await prog.read(map.regions.fuses.address, map.regions.fuses.size);
+        const before = this.s.backup.sections.fuses.data;
+        fusesUnchanged = f.length === before.length && f.every((b, i) => b === before[i]);
+      }
+      this.set({ phase: { name: 'verified', target, fusesUnchanged } });
+    } catch (e) {
+      this.set({ phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });
+    }
+  }
+}
+

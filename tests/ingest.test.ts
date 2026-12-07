@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { zipSync, strToU8 } from 'fflate';
+import { IngestError, ingestZip } from '../scripts/ingest-lib';
+import type { ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
+import { fixture } from './helpers';
+
+const TAG = 'r2026-10-26';
+const ROOT = `anduril.${TAG}/`;
+const HEX = ['fireflies-lume10', 'thefreeman-avr32dd20-devkit', 'sofirn-sp10-pro'];
+
+function releaseZip(opts: { models?: boolean; hex?: boolean; license?: boolean; extraHex?: Record<string, string> } = {}) {
+  const files: Record<string, Uint8Array> = {};
+  if (opts.models !== false) files[`${ROOT}MODELS`] = strToU8(fixture(TAG, 'MODELS'));
+  if (opts.license !== false) files[`${ROOT}LICENSE`] = strToU8('GNU GENERAL PUBLIC LICENSE\nVersion 3\n');
+  files[`${ROOT}readme.fireflies-lume10.md`] = strToU8('# Lume10 notes\n');
+  if (opts.hex !== false) {
+    for (const n of HEX) files[`${ROOT}hex/anduril.${TAG}.${n}.hex`] = strToU8(fixture(TAG, `anduril.${TAG}.${n}.hex`));
+  }
+  for (const [name, text] of Object.entries(opts.extraHex ?? {})) files[`${ROOT}hex/${name}`] = strToU8(text);
+  return zipSync(files);
+}
+
+let out: string;
+beforeEach(() => { out = mkdtempSync(join(tmpdir(), 'ingest-')); });
+afterEach(() => rmSync(out, { recursive: true, force: true }));
+
+const read = <T>(...p: string[]) => JSON.parse(readFileSync(join(out, ...p), 'utf8')) as T;
+
+describe('ingestZip', () => {
+  it('writes manifest, hex files, readmes, LICENSE and index', async () => {
+    await ingestZip(releaseZip(), { tag: TAG, zipName: `anduril.${TAG}.zip`, outDir: out });
+    const m = read<ReleaseManifest>('releases', TAG, 'manifest.json');
+    expect(m.entries).toHaveLength(3);
+    expect(m.entries.every((e) => e.verified)).toBe(true);
+    const lume = m.entries.find((e) => e.name === 'fireflies-lume10')!;
+    expect(lume).toMatchObject({
+      modelNumber: '0453', mcu: 'avr32dd20', vendor: 'fireflies', flashable: 'updi',
+      embeddedVersion: '0453.2026-10-26', embeddedModelNumber: '0453', readme: 'readme/readme.fireflies-lume10.md',
+    });
+    expect(m.entries.find((e) => e.name === 'thefreeman-avr32dd20-devkit')).toMatchObject({
+      modelNumber: '1632dd20', embeddedVersion: '1632==20.2026-10-26', verified: true,
+    });
+    expect(m.modelsWithoutHex).toHaveLength(92 - 3);
+    expect(m.releaseDate).toBe('2026-10-26');
+
+    // hex files copied byte-for-byte under their original names
+    const hexDir = join(out, 'releases', TAG, 'hex');
+    expect(readdirSync(hexDir).sort()).toEqual(HEX.map((n) => `anduril.${TAG}.${n}.hex`).sort());
+    expect(readFileSync(join(hexDir, `anduril.${TAG}.fireflies-lume10.hex`), 'utf8'))
+      .toBe(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`));
+
+    // 4.4: upstream LICENSE + source links
+    expect(readFileSync(join(out, 'releases', TAG, 'LICENSE'), 'utf8')).toContain('GNU GENERAL PUBLIC LICENSE');
+    expect(m.source).toEqual({
+      release: `https://github.com/ToyKeeper/anduril/releases/tag/${TAG}`,
+      tree: `https://github.com/ToyKeeper/anduril/tree/${TAG}`,
+      license: 'LICENSE',
+    });
+
+    expect(read<ReleaseIndex>('releases.json').releases).toEqual([
+      { tag: TAG, releaseDate: '2026-10-26', hexCount: 3, manifest: `releases/${TAG}/manifest.json` },
+    ]);
+  });
+
+  it('marks a hex whose embedded model differs as not verified', async () => {
+    // lume10 content under the sp10-pro name -> embedded 0453, MODELS 0631
+    const zip = zipSync({
+      [`${ROOT}MODELS`]: strToU8(fixture(TAG, 'MODELS')),
+      [`${ROOT}LICENSE`]: strToU8('GPL'),
+      [`${ROOT}hex/anduril.${TAG}.sofirn-sp10-pro.hex`]: strToU8(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`)),
+    });
+    await ingestZip(zip, { tag: TAG, zipName: 'x.zip', outDir: out });
+    const e = read<ReleaseManifest>('releases', TAG, 'manifest.json').entries[0];
+    expect(e).toMatchObject({ modelNumber: '0631', embeddedModelNumber: '0453', verified: false });
+  });
+
+  it('lists hex files without a MODELS entry', async () => {
+    const zip = releaseZip({ extraHex: { [`anduril.${TAG}.mystery.hex`]: fixture(TAG, `anduril.${TAG}.sofirn-sp10-pro.hex`) } });
+    await ingestZip(zip, { tag: TAG, zipName: 'x.zip', outDir: out });
+    const m = read<ReleaseManifest>('releases', TAG, 'manifest.json');
+    expect(m.hexWithoutModel.map((h) => h.file)).toEqual([`anduril.${TAG}.mystery.hex`]);
+    expect(existsSync(join(out, 'releases', TAG, 'hex', `anduril.${TAG}.mystery.hex`))).toBe(true);
+  });
+
+  it('keeps several releases newest first', async () => {
+    await ingestZip(releaseZip(), { tag: TAG, zipName: 'a.zip', outDir: out });
+    await ingestZip(releaseZip(), { tag: 'r2026-09-12', zipName: 'b.zip', outDir: out });
+    await ingestZip(releaseZip(), { tag: 'r2026-11-01', zipName: 'c.zip', outDir: out });
+    expect(read<ReleaseIndex>('releases.json').releases.map((r) => r.tag)).toEqual(['r2026-11-01', TAG, 'r2026-09-12']);
+  });
+
+  describe('broken release zips (4.2)', () => {
+    function seedExisting() {
+      mkdirSync(join(out, 'releases', 'r2026-01-01'), { recursive: true });
+      writeFileSync(join(out, 'releases', 'r2026-01-01', 'manifest.json'), '{"old":true}');
+      writeFileSync(join(out, 'releases.json'), '{"schema":1,"releases":[{"tag":"r2026-01-01"}]}');
+    }
+    const snapshot = () => ({
+      index: readFileSync(join(out, 'releases.json'), 'utf8'),
+      dirs: readdirSync(join(out, 'releases')).sort(),
+    });
+
+    it.each([
+      ['MODELS', { models: false }, /missing: MODELS file/],
+      ['hex/', { hex: false }, /missing: hex\/ directory/],
+      ['both', { models: false, hex: false }, /missing: MODELS file, hex\/ directory/],
+      ['LICENSE', { license: false }, /missing: LICENSE/],
+    ] as const)('fails clearly when %s is missing and leaves existing data untouched', async (_n, opts, msg) => {
+      seedExisting();
+      const before = snapshot();
+      await expect(ingestZip(releaseZip(opts), { tag: TAG, zipName: 'x.zip', outDir: out })).rejects.toThrow(msg);
+      await expect(ingestZip(releaseZip(opts), { tag: TAG, zipName: 'x.zip', outDir: out })).rejects.toBeInstanceOf(IngestError);
+      expect(snapshot()).toEqual(before);
+    });
+
+    it('fails on a file that is not a zip', async () => {
+      seedExisting();
+      const before = snapshot();
+      await expect(ingestZip(strToU8('not a zip'), { tag: TAG, zipName: 'x.zip', outDir: out })).rejects.toThrow(/could not be read/);
+      expect(snapshot()).toEqual(before);
+    });
+
+    it('rejects unsafe tags', async () => {
+      await expect(ingestZip(releaseZip(), { tag: '../evil', zipName: 'x.zip', outDir: out })).rejects.toThrow(/Unsafe/);
+    });
+  });
+});

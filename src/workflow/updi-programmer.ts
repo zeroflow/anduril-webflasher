@@ -1,0 +1,116 @@
+/**
+ * Programmer over the vendored WebUPDI stack (serial UPDI via Web Serial).
+ * Uses only public UpdiApplication methods; see vendor/webupdi/UPSTREAM.md.
+ */
+import { UpdiApplication } from '../../vendor/webupdi/serialupdi/application';
+import { SIGROW_ADDRESS } from './memory-map';
+import { NoDeviceError, type ConnectResult, type Programmer } from './programmer';
+
+const NVMCTRL_ADDRESS = 0x1000;
+const SYSCFG_ADDRESS = 0x0f00;
+/** UPDI REPEAT can move at most 256 bytes per transfer. */
+const MAX_READ = 256;
+
+export interface UpdiOptions {
+  baud?: number;
+  /** Serial read timeout in ms. */
+  timeoutMs?: number;
+}
+
+export class UpdiProgrammer implements Programmer {
+  private app: UpdiApplication | null = null;
+
+  constructor(private port: SerialPort, private opts: UpdiOptions = {}) {}
+
+  private get a(): UpdiApplication {
+    if (!this.app) throw new Error('Not connected');
+    return this.app;
+  }
+
+  async connect(): Promise<ConnectResult> {
+    const app = new UpdiApplication(
+      this.port,
+      this.opts.baud ?? 115200,
+      { nvmctrlAddress: NVMCTRL_ADDRESS, sigrowAddress: SIGROW_ADDRESS, syscfgAddress: SYSCFG_ADDRESS },
+      this.opts.timeoutMs ?? 1000,
+    );
+    try {
+      await app.init();
+    } catch (e) {
+      await this.closePort();
+      throw new Error(`Could not open the serial port: ${(e as Error).message}`);
+    }
+    this.app = app;
+
+    let sib;
+    try {
+      sib = await app.readDeviceInfo();
+    } catch (e) {
+      throw new NoDeviceError(`No UPDI device answered (${(e as Error).message})`);
+    }
+    if (!sib) throw new NoDeviceError();
+
+    try {
+      await app.enterProgmode();
+    } catch (e) {
+      // A locked part refuses NVM programming mode and keeps LOCKSTATUS set.
+      const unlocked = await app.waitUnlocked(50).catch(() => true);
+      if (!unlocked) return { family: sib.family, nvm: sib.NVM, locked: true, signature: null };
+      throw e;
+    }
+    const signature = await app.readData(SIGROW_ADDRESS, 3);
+    return { family: sib.family, nvm: sib.NVM, locked: false, signature };
+  }
+
+  async read(address: number, size: number): Promise<Uint8Array> {
+    const out = new Uint8Array(size);
+    for (let off = 0; off < size; off += MAX_READ) {
+      const n = Math.min(MAX_READ, size - off);
+      const chunk = await this.a.readData(address + off, n);
+      if (chunk.length !== n) throw new Error(`Short read at 0x${(address + off).toString(16)} (${chunk.length}/${n} bytes)`);
+      out.set(chunk, off);
+    }
+    return out;
+  }
+
+  async chipErase(): Promise<void> {
+    // Chip erase by UPDI key (same as WebUPDI's "Unlock"); works on locked and unlocked parts.
+    await this.a.unlock();
+    await this.a.enterProgmode();
+  }
+
+  async readSignature(): Promise<Uint8Array> {
+    return this.a.readData(SIGROW_ADDRESS, 3);
+  }
+
+  async writeFlashPage(address: number, page: Uint8Array): Promise<void> {
+    await this.a.writeFlash(address, page);
+  }
+
+  async disconnect(): Promise<void> {
+    if (this.app) {
+      try {
+        await this.app.leaveProgmode();
+      } catch {
+        // connection may already be gone
+      }
+    }
+    this.app = null;
+    await this.closePort();
+  }
+
+  private async closePort(): Promise<void> {
+    try { await this.port.readable?.cancel(); } catch { /* already cancelled */ }
+    try { await this.port.writable?.abort(); } catch { /* already aborted */ }
+    try { await this.port.close(); } catch { /* already closed */ }
+  }
+}
+
+export function webSerialSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'serial' in navigator;
+}
+
+export async function requestUpdiProgrammer(opts?: UpdiOptions): Promise<UpdiProgrammer> {
+  const port = await navigator.serial.requestPort();
+  return new UpdiProgrammer(port, opts);
+}

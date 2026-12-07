@@ -42,7 +42,8 @@ Facts the design relies on:
   the catalog already classifies these models so that change only adds a flasher.
 - Building firmware from source or custom hex uploads beyond restoring one's own backup.
 - Migrating Anduril EEPROM settings between versions.
-- Firefox/Safari support for flashing.
+- Safari support for flashing (no Web Serial). Firefox is supported where it ships Web
+  Serial, with no Firefox-specific code.
 
 ## Decisions
 

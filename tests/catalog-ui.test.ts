@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { catalogRows, entryStatus, filterRows } from '../src/ui/catalog-model';
+import { sortReleasesNewestFirst, type ManifestEntry, type ReleaseManifest } from '../src/lib/manifest';
+import { blinkCounts } from '../src/ui/blink';
+
+const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'public/releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
+const rows = catalogRows(manifest);
+
+describe('catalog filter (5.2)', () => {
+  it('filtering 0453 leaves one entry', () => {
+    const r = filterRows(rows, { query: '0453', mcu: '' });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ modelNumber: '0453', mcu: 'avr32dd20', name: 'fireflies-lume10', vendor: 'fireflies' });
+  });
+
+  it('filters by name, vendor and MCU, case-insensitive, all terms must match', () => {
+    expect(filterRows(rows, { query: 'LUME10', mcu: '' }).map((r) => r.modelNumber)).toEqual(['0453']);
+    expect(filterRows(rows, { query: 'wurkkos', mcu: '' }).every((r) => r.vendor === 'wurkkos')).toBe(true);
+    expect(filterRows(rows, { query: 'wurkkos', mcu: '' })).toHaveLength(7);
+    expect(filterRows(rows, { query: '', mcu: 'avr32dd20' })).toHaveLength(10);
+    expect(filterRows(rows, { query: 'hank avr32dd20', mcu: '' })).toHaveLength(6);
+    expect(filterRows(rows, { query: 'sofirn', mcu: 'attiny85' }).map((r) => r.modelNumber)).toEqual(['0611', '0612', '0621']);
+    expect(filterRows(rows, { query: 'nothing-like-this', mcu: '' })).toEqual([]);
+  });
+
+  it('keeps 1632dd20 searchable by its full model number', () => {
+    expect(filterRows(rows, { query: '1632dd', mcu: '' }).map((r) => r.modelNumber)).toEqual(['1632dd20']);
+  });
+});
+
+describe('catalog states (5.3)', () => {
+  it('lists every hex plus models without hex', () => {
+    expect(rows).toHaveLength(89 + 3);
+    expect(rows.filter((r) => r.status === 'no-hex').map((r) => r.name).sort()).toEqual([
+      'noctigon-k9.3-tintramp-219', 'noctigon-k9.3-tintramp-fet', 'noctigon-k9.3-tintramp-nofet',
+    ]);
+  });
+
+  it('classifies UPDI, experimental and ISP entries', () => {
+    const st = (n: string) => rows.find((r) => r.modelNumber === n)!.status;
+    expect(st('0631')).toBe('flashable');      // attiny1616
+    expect(st('0453')).toBe('experimental');   // avr32dd20 until hardware spike 1.3 passes
+    expect(st('0111')).toBe('isp');            // attiny85
+    expect(st('0113')).toBe('isp');            // attiny1634
+  });
+
+  it('marks unverified entries and unknown models', () => {
+    const e = manifest.entries[0];
+    const bad: ManifestEntry = { ...e, verified: false, embeddedModelNumber: '9999' };
+    expect(entryStatus(bad)).toBe('not-verified');
+    const m: ReleaseManifest = {
+      ...manifest,
+      entries: [bad],
+      modelsWithoutHex: [],
+      hexWithoutModel: [{ file: 'anduril.r2026-10-26.mystery-x1.hex', embeddedVersion: '0999.2026-10-26', embeddedModelNumber: '0999', sha256: 'x' }],
+    };
+    const r = catalogRows(m);
+    expect(r).toHaveLength(2);
+    expect(r.find((x) => x.status === 'unknown-model')).toMatchObject({ name: 'mystery-x1', modelNumber: '0999', file: 'anduril.r2026-10-26.mystery-x1.hex' });
+    expect(r.find((x) => x.status === 'not-verified')).toBeDefined();
+  });
+
+  it('orders releases newest first (default = newest)', () => {
+    const list = sortReleasesNewestFirst([
+      { tag: 'r2026-08-12', releaseDate: '2026-08-12', hexCount: 1, manifest: 'a' },
+      { tag: 'r2026-10-26', releaseDate: '2026-10-26', hexCount: 1, manifest: 'b' },
+      { tag: 'r2026-09-12+1', releaseDate: '2026-09-12', hexCount: 1, manifest: 'c' },
+    ]);
+    expect(list.map((r) => r.tag)).toEqual(['r2026-10-26', 'r2026-09-12+1', 'r2026-08-12']);
+  });
+});
+
+describe('Version Check blinks', () => {
+  it('maps digits, zero and hex letters', () => {
+    expect(blinkCounts('0453')).toEqual([0, 4, 5, 3]);
+    expect(blinkCounts('1632dd20')).toEqual([1, 6, 3, 2, 13, 13, 2, 0]);
+  });
+});

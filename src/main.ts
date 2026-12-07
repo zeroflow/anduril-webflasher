@@ -1,0 +1,81 @@
+import '@fontsource-variable/archivo/wdth.css';
+import './ui/styles.css';
+import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
+import { Workflow } from './workflow/machine';
+import { requestUpdiProgrammer, webSerialSupported } from './workflow/updi-programmer';
+import { CatalogView } from './ui/catalog-view';
+import { WizardView } from './ui/wizard-view';
+import { loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
+import { html } from './ui/dom';
+import { mountThemeControl } from './ui/theme';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+mountThemeControl($('theme'));
+
+const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
+const serialSupported = webSerialSupported() || fake !== null;
+const wf = new Workflow({ programmer: fake ?? (() => requestUpdiProgrammer()), loadHex: loadHexImage });
+
+function showError(message: string): void {
+  wf.notify(message);
+}
+
+new WizardView($('wizard'), wf, { serialSupported, onError: showError });
+
+const catalog = new CatalogView($('catalog'), {
+  onFlash(row) {
+    const wizard = $('wizard');
+    wizard.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (!row.entry) return;
+    if (!wf.state.device || (!wf.state.backup && !wf.state.lockedPath)) {
+      showError(`To flash ${row.modelNumber} ${row.name}: connect the light and read the backup first. The page then offers the matching hex.`);
+      return;
+    }
+    wf.select(row.entry);
+  },
+});
+
+if (!serialSupported) {
+  const note = $('browser-note');
+  note.hidden = false;
+  note.textContent = 'In-browser flashing needs a browser with Web Serial (e.g. Chrome, Edge, recent Firefox). The catalog and downloads work in this browser.';
+}
+
+const manifests = new Map<string, ReleaseManifest>();
+
+async function selectRelease(index: ReleaseIndex, tag: string): Promise<void> {
+  const r = index.releases.find((x) => x.tag === tag)!;
+  let m = manifests.get(tag);
+  if (!m) {
+    m = await loadManifest(r.manifest);
+    manifests.set(tag, m);
+  }
+  catalog.setManifest(m);
+  wf.setManifest(m);
+  $('release-links').innerHTML = html`<a href="${m.source.release}">Release notes</a>
+    <a href="${m.source.tree}">Source</a>
+    <a href="${releaseDir(m)}/${m.source.license}">License (GPL-3.0)</a>`.html;
+}
+
+async function start(): Promise<void> {
+  let index: ReleaseIndex;
+  try {
+    index = await loadIndex();
+  } catch (e) {
+    $('catalog').textContent = `The firmware catalog could not be loaded (${(e as Error).message}). Reload the page to try again.`;
+    return;
+  }
+  if (index.releases.length === 0) {
+    $('catalog').textContent = 'No release has been ingested yet.';
+    return;
+  }
+  const sel = $<HTMLSelectElement>('release');
+  sel.innerHTML = index.releases
+    .map((r, i) => html`<option value="${r.tag}">${r.tag}${i === 0 ? ' (newest)' : ''}</option>`.html)
+    .join('');
+  sel.addEventListener('change', () => void selectRelease(index, sel.value).catch((e) => showError((e as Error).message)));
+  await selectRelease(index, index.releases[0].tag);
+}
+
+void start();

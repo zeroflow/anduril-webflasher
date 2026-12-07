@@ -48,7 +48,8 @@ local toolchain.
 - Dependency: WebUPDI `serialupdi/` and `devices.ts` (MIT), vendored or as a submodule.
 - Depends on the release layout of ToyKeeper/anduril (zip name, `MODELS` format, hex
   file naming). Changes upstream may break catalog generation.
-- Browser support limited to Chromium-based browsers (Web Serial API).
+- Flashing needs a browser with the Web Serial API: Chromium-based browsers and recent
+  Firefox versions. Safari has no Web Serial.
 - Hardware: works with simple serial-UPDI adapters (USB-serial + resistor), e.g. the
   thefreeman UPDI pogo adapter. Classic Hank/Emisar adapters are passive USBasp
   adapters for ISP lights and are out of scope here.
