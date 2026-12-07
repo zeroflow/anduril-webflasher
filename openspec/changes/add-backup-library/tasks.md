@@ -2,10 +2,10 @@
 
 ## 1. Chip identity
 
-- [ ] 1.1 Add the `serial` region per MCU to `MEMORY_MAPS` (design D1) and a helper that formats the SERNUM bytes as hex and returns `null` for all-`0xFF` / all-`0x00`. Verify with a unit test using the two hardware reads from `docs/ideas/backup-storage.md` (DA1K → `42225361610076140157015800000000`, Stellar X4 → `304F314D3243E1430B22`) and an all-`0xFF` row.
-- [ ] 1.2 Give `fake-programmer.ts` and `src/dev-fake.ts` a SIGROW image with a configurable serial (and a URL parameter `serial=` in dev fake mode). Verify that `tests/workflow.test.ts` still passes and that fake mode shows the configured serial.
-- [ ] 1.3 Read the serial in `connect()` after the signature is accepted, and after the chip erase on the locked path; store it on `state.device`; show it in the device readout. Verify with workflow tests: serial present after connect, `null` on read error or all-`0xFF` with a notice and the backup still read, `null` while locked and set after the locked-path erase.
-- [ ] 1.4 Change the reconnect check (`machine.ts:221`) to compare the serial, with `null` never matching, and set the "different light" notice on mismatch (design D2). Verify with workflow tests: interrupted write → reconnect same serial keeps backup and selection; different serial resets the session and runs a new backup; unreadable serial resets too.
+- [x] 1.1 Add the `serial` region per MCU to `MEMORY_MAPS` (design D1) and a helper that formats the SERNUM bytes as hex and returns `null` for all-`0xFF` / all-`0x00`. Verify with a unit test using the two hardware reads from `docs/ideas/backup-storage.md` (DA1K → `42225361610076140157015800000000`, Stellar X4 → `304F314D3243E1430B22`) and an all-`0xFF` row.
+- [x] 1.2 Give `fake-programmer.ts` and `src/dev-fake.ts` a SIGROW image with a configurable serial (and a URL parameter `serial=` in dev fake mode). Verify that `tests/workflow.test.ts` still passes and that fake mode shows the configured serial.
+- [x] 1.3 Read the serial in `connect()` after the signature is accepted, and after the chip erase on the locked path; store it on `state.device`; show it in the device readout. Verify with workflow tests: serial present after connect, `null` on read error or all-`0xFF` with a notice and the backup still read, `null` while locked and set after the locked-path erase.
+- [x] 1.4 Change the reconnect check (`machine.ts:221`) to compare the serial, with `null` never matching, and set the "different light" notice on mismatch (design D2). Verify with workflow tests: interrupted write → reconnect same serial keeps backup and selection; different serial resets the session and runs a new backup; unreadable serial resets too.
 
 ## 2. Backup ZIP
 

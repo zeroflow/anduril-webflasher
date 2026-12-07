@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Workflow, type State } from '../src/workflow/machine';
-import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
+import { DIFFERENT_LIGHT_NOTICE, SERIAL_UNREADABLE_NOTICE, Workflow, type State } from '../src/workflow/machine';
+import { DEFAULT_SERIAL, FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import { parseIntelHex, toIntelHex } from '../src/lib/ihex';
 import { backupFiles } from '../src/lib/backup';
 import type { ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
@@ -34,6 +34,8 @@ function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest, autoBackup
     get fake() { return next; },
     /** Simulate unplug/replug: the next connect uses a new programmer on the same device memory. */
     replug() { const old = next; next = new FakeProgrammer({ mcu: old.mcu }); (next as any).mem = old.mem; (next as any).locked = old.locked; },
+    /** Unplug and connect another chip of the same type with the same memory content but another serial. */
+    swapChip(serial: string | Uint8Array) { this.replug(); next.setSerial(serial); },
     get phase(): State['phase'] { return wf.state.phase; },
   };
 }
@@ -46,7 +48,7 @@ describe('workflow: normal update', () => {
 
     await t.wf.connect();
     expect(t.phase.name).toBe('connected');
-    expect(t.wf.state.device).toEqual({ mcu: 'attiny1616', signature: '1E 94 21' });
+    expect(t.wf.state.device).toEqual({ mcu: 'attiny1616', signature: '1E 94 21', serial: DEFAULT_SERIAL.attiny1616 });
     expect(t.wf.steps()).toMatchObject({ connect: 'done', backup: 'active' });
     expect(t.wf.flashBlocker()).toMatch(/backup first/);
 
@@ -340,5 +342,117 @@ describe('workflow: automatic backup after connect', () => {
     await t.wf.connect();
     expect(t.wf.state.backup).toBe(first);
     expect(t.phase.name).toBe('ready');
+  });
+});
+
+describe('workflow: chip serial number', () => {
+  it('reads the serial number at connect, before the backup', async () => {
+    const t = setup({ mcu: 'avr32dd20', serial: '42 22 53 61 61 00 76 14 01 57 01 58 00 00 00 00' }, manifest, true);
+    await t.wf.connect();
+    expect(t.wf.state.device?.serial).toBe('42225361610076140157015800000000');
+    expect(t.wf.state.notice).toBeNull();
+    const log = t.fake.log;
+    expect(log.indexOf('read 1110 16')).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf('read 1110 16')).toBeLessThan(log.findIndex((l) => l.startsWith('read 8000')));
+  });
+
+  it('reads the attiny1616 serial at 0x1103', async () => {
+    const t = setup({ mcu: 'attiny1616', serial: '304F314D3243E1430B22' });
+    await t.wf.connect();
+    expect(t.wf.state.device?.serial).toBe('304F314D3243E1430B22');
+    expect(t.fake.log).toContain('read 1103 10');
+  });
+
+  it('a failed serial read leaves the chip unidentified, with a notice, and the backup is still read', async () => {
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true);
+    t.fake.failSerialRead = true;
+    await t.wf.connect();
+    expect(t.wf.state.device?.serial).toBeNull();
+    expect(t.wf.state.notice).toBe(SERIAL_UNREADABLE_NOTICE);
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.flashBlocker()).toBeNull();
+  });
+
+  it('an all-0xFF serial leaves the chip unidentified, with a notice, and the backup is still read', async () => {
+    const t = setup({ serial: new Uint8Array(10).fill(0xff) }, manifest, true);
+    await t.wf.connect();
+    expect(t.wf.state.device?.serial).toBeNull();
+    expect(t.wf.state.notice).toMatch(/cannot be identified/);
+    expect(t.wf.state.backup).not.toBeNull();
+  });
+
+  it('no serial while locked; read after the locked-path erase', async () => {
+    const t = setup({ mcu: 'attiny1616', locked: true });
+    await t.wf.connect();
+    expect(t.phase.name).toBe('locked');
+    expect(t.wf.state.device).toBeNull();
+    await t.wf.confirmEraseLocked();
+    expect(t.wf.state.device?.serial).toBe(DEFAULT_SERIAL.attiny1616);
+    expect(t.fake.log.indexOf('read 1103 10')).toBeGreaterThan(t.fake.log.indexOf('chipErase'));
+  });
+});
+
+describe('workflow: reconnect compares the chip serial number', () => {
+  async function interrupted(autoBackup: boolean) {
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, autoBackup);
+    await t.wf.connect();
+    if (!autoBackup) await t.wf.backup();
+    t.fake.failWriteAfter = 3;
+    await t.wf.flash();
+    expect(t.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+    return t;
+  }
+
+  it('same serial: keeps backup and selection', async () => {
+    const t = await interrupted(true);
+    const backup = t.wf.state.backup;
+    t.replug();
+    await t.wf.connect();
+    expect(t.phase.name).toBe('ready');
+    expect(t.wf.state.backup).toBe(backup);
+    expect(t.wf.state.selected?.modelNumber).toBe('0631');
+    expect(t.wf.state.notice).toBeNull();
+  });
+
+  it('different serial: resets the session, says so, and reads a new backup', async () => {
+    const t = await interrupted(true);
+    const backup = t.wf.state.backup;
+    t.swapChip('0102030405060708090A');
+    await t.wf.connect();
+    expect(t.wf.state.notice).toBe(DIFFERENT_LIGHT_NOTICE);
+    expect(t.wf.state.device?.serial).toBe('0102030405060708090A');
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.state.backup).not.toBe(backup);
+    expect(t.fake.log.some((l) => l.startsWith('read 8000'))).toBe(true);
+  });
+
+  it('different serial without auto backup: flashing stays blocked until a new backup', async () => {
+    const t = await interrupted(false);
+    t.swapChip('0102030405060708090A');
+    await t.wf.connect();
+    expect(t.phase.name).toBe('connected');
+    expect(t.wf.state.backup).toBeNull();
+    expect(t.wf.state.selected).toBeNull();
+    expect(t.wf.flashBlocker()).toMatch(/backup first/);
+  });
+
+  it('unreadable serial on reconnect: treated as a different chip', async () => {
+    const t = await interrupted(false);
+    t.swapChip(new Uint8Array(10).fill(0xff));
+    await t.wf.connect();
+    expect(t.phase.name).toBe('connected');
+    expect(t.wf.state.backup).toBeNull();
+    expect(t.wf.state.notice).toContain(DIFFERENT_LIGHT_NOTICE);
+    expect(t.wf.state.notice).toContain(SERIAL_UNREADABLE_NOTICE);
+  });
+
+  it('unreadable serial on both connects never matches', async () => {
+    const t = setup({ serial: new Uint8Array(10).fill(0xff), flash: firmware('0631', '2025-01-01') });
+    await t.wf.connect();
+    await t.wf.backup();
+    t.replug();
+    await t.wf.connect();
+    expect(t.phase.name).toBe('connected');
+    expect(t.wf.state.backup).toBeNull();
   });
 });

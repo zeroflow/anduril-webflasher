@@ -227,6 +227,7 @@ export class WizardView {
     const d: DisplayData = {
       mcu: s.device.mcu,
       signature: s.device.signature,
+      serial: s.device.serial,
       flashBytes: MEMORY_MAPS[s.device.mcu].regions.flash.size,
       experimental: isExperimentalMcu(s.device.mcu),
     };

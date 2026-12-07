@@ -24,6 +24,13 @@ export interface DisplayData {
   buildDate?: string;
   devSuffix?: string;
   experimental?: boolean;
+  /** Chip serial number (hex); null = could not be read; undefined = not shown. */
+  serial?: string | null;
+}
+
+/** Serial number in groups of four hex digits, so it can be read and compared. */
+export function formatSerialGroups(serial: string): string {
+  return serial.match(/.{1,4}/g)!.join(' ');
 }
 
 const THIN = ' ';
@@ -57,6 +64,7 @@ export function display(d: DisplayData | null, reading = 'no device'): Raw {
       <dt>model</dt><dd>${d.modelNumber ?? 'not read'}</dd>
       <dt>mcu</dt><dd>${d.mcu}${d.experimental ? html` <span class="tag">experimental</span>` : ''}</dd>
       <dt>signature</dt><dd>${d.signature}</dd>
+      ${d.serial !== undefined ? html`<dt>serial</dt><dd class="serial">${d.serial ? formatSerialGroups(d.serial) : 'not identified'}</dd>` : ''}
       ${d.flashBytes ? html`<dt>flash</dt><dd>${formatBytes(d.flashBytes)}</dd>` : ''}
       ${d.buildDate ? html`<dt>build</dt><dd>${d.buildDate}${d.devSuffix ? ` ${d.devSuffix}` : ''}</dd>` : ''}
     </dl></div>`;

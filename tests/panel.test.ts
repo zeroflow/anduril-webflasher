@@ -53,3 +53,16 @@ describe('display reading', () => {
     expect(display({ mcu: 'avr32dd20', signature: '1E 95 3A', modelNumber: '0281' }).html).not.toContain('display-name');
   });
 });
+
+describe('display serial number', () => {
+  it('shows the serial in groups of four', () => {
+    const out = display({ mcu: 'avr32dd20', signature: '1E 95 3A', serial: '42225361610076140157015800000000' }).html;
+    expect(out).toContain('<dt>serial</dt>');
+    expect(out).toContain('4222 5361 6100 7614 0157 0158 0000 0000');
+  });
+
+  it('says "not identified" for an unreadable serial and omits the row when not given', () => {
+    expect(display({ mcu: 'attiny1616', signature: '1E 94 21', serial: null }).html).toContain('not identified');
+    expect(display({ mcu: 'attiny1616', signature: '1E 94 21' }).html).not.toContain('serial');
+  });
+});

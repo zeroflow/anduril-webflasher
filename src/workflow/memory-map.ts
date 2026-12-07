@@ -14,6 +14,8 @@ export interface MemoryMap {
   deviceId: number;
   flashPageSize: number;
   regions: Record<Section, Region>;
+  /** Factory serial number (SERNUM) in the signature row; read on hardware 2026-12-07. */
+  serial: Region;
 }
 
 /** Signature row address on both tinyAVR 1-series and AVR DD. */
@@ -26,6 +28,12 @@ export const SIGROW_ADDRESS = 0x1100;
 const FUSES: Record<UpdiMcu, Region> = {
   attiny1616: { address: 0x1280, size: 0x0a },
   avr32dd20: { address: 0x1050, size: 0x10 },
+};
+
+/** SERNUM in SIGROW: tinyAVR 1-series SERNUM0–9 at +0x03, AVR DD SERNUM0–15 at +0x10. */
+const SERIAL: Record<UpdiMcu, Region> = {
+  attiny1616: { address: SIGROW_ADDRESS + 0x03, size: 10 },
+  avr32dd20: { address: SIGROW_ADDRESS + 0x10, size: 16 },
 };
 
 function build(mcu: UpdiMcu): MemoryMap {
@@ -44,6 +52,7 @@ function build(mcu: UpdiMcu): MemoryMap {
       fuses: FUSES[mcu],
       userrow: { address: d.user_row_address, size: d.user_row_size },
     },
+    serial: SERIAL[mcu],
   };
 }
 
@@ -58,6 +67,15 @@ export function signatureToId(sig: Uint8Array): number {
 
 export function formatSignature(sig: Uint8Array): string {
   return [...sig.subarray(0, 3)].map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+}
+
+/**
+ * Serial number bytes as uppercase hex without spaces; null when the row is blank
+ * (all 0xFF or all 0x00), i.e. the chip cannot be identified.
+ */
+export function formatSerial(bytes: Uint8Array): string | null {
+  if (bytes.length === 0 || bytes.every((b) => b === 0xff) || bytes.every((b) => b === 0x00)) return null;
+  return [...bytes].map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('');
 }
 
 /** Supported MCU for a signature, or null. */

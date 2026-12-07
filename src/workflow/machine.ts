@@ -18,7 +18,7 @@ import { sha256Hex } from '../lib/hash';
 import { mcuFromBackupFileName, type Backup, type BackupSection } from '../lib/backup';
 import { parseIntelHex } from '../lib/ihex';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
-import { MEMORY_MAPS, formatSignature, knownDeviceName, mcuForSignature, SECTIONS } from './memory-map';
+import { MEMORY_MAPS, formatSerial, formatSignature, knownDeviceName, mcuForSignature, SECTIONS } from './memory-map';
 import { NoDeviceError, type Programmer } from './programmer';
 
 export type StepId = 'connect' | 'backup' | 'identify' | 'offer' | 'flash' | 'verify';
@@ -28,7 +28,20 @@ export type StepStatus = 'done' | 'active' | 'pending';
 export interface Device {
   mcu: UpdiMcu;
   signature: string;
+  /** Factory serial number as uppercase hex; null when it could not be read (chip not identified). */
+  serial: string | null;
 }
+
+/** Library key of a chip: MCU plus serial number. */
+export function chipIdOf(device: Pick<Device, 'mcu' | 'serial'>): string | null {
+  return device.serial ? `${device.mcu}:${device.serial}` : null;
+}
+
+export const DIFFERENT_LIGHT_NOTICE =
+  'A different light is connected. The backup and firmware choice of the previous light were discarded; a new backup of this light is read before flashing.';
+
+export const SERIAL_UNREADABLE_NOTICE =
+  'This chip cannot be identified: its serial number could not be read. The backup is still read and can be downloaded, but it is not kept in this browser.';
 
 export interface Progress {
   done: number;
@@ -218,18 +231,34 @@ export class Workflow {
         this.set({ ...this.resetSession(), phase: { name: 'unsupported', signature, deviceName: knownDeviceName(info.signature) } });
         return;
       }
-      if (previous && previous.mcu === mcu && previous.signature === signature && (this.s.backup || this.s.lockedPath)) {
-        // Reconnect to the same kind of device: keep backup and selected hex (spec: recoverable).
-        this.set({ phase: { name: 'ready' }, device: { mcu, signature } });
+      const serial = await this.readSerial(prog, mcu);
+      const device: Device = { mcu, signature, serial };
+      const hadSession = !!previous && (!!this.s.backup || this.s.lockedPath);
+      if (hadSession && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
+        // Reconnect to the same chip: keep backup and selected hex (spec: recoverable).
+        this.set({ phase: { name: 'ready' }, device });
         return;
       }
-      this.set({ ...this.resetSession(), device: { mcu, signature }, phase: { name: 'connected' } });
+      // A different chip, or one whose identity cannot be confirmed, starts a new session.
+      const notice = [hadSession ? DIFFERENT_LIGHT_NOTICE : null, serial ? null : SERIAL_UNREADABLE_NOTICE]
+        .filter(Boolean).join(' ') || null;
+      this.set({ ...this.resetSession(), device, notice, phase: { name: 'connected' } });
       if (this.deps.autoBackup) await this.backup();
     } catch (e) {
       await prog.disconnect().catch(() => undefined);
       this.prog = null;
       const error = e instanceof NoDeviceError ? e.message : `No device found: ${(e as Error).message}`;
       this.set({ phase: { name: 'no-device', error } });
+    }
+  }
+
+  /** Serial number from the signature row; null on a read error or a blank row. */
+  private async readSerial(prog: Programmer, mcu: UpdiMcu): Promise<string | null> {
+    const r = MEMORY_MAPS[mcu].serial;
+    try {
+      return formatSerial(await prog.read(r.address, r.size));
+    } catch {
+      return null;
     }
   }
 
@@ -320,8 +349,10 @@ export class Workflow {
         this.set({ phase: { name: 'unsupported', signature, deviceName: knownDeviceName(sig) } });
         return;
       }
+      const serial = await this.readSerial(prog, mcu);
       this.set({
-        device: { mcu, signature },
+        device: { mcu, signature, serial },
+        notice: serial ? null : SERIAL_UNREADABLE_NOTICE,
         lockedPath: true,
         backup: null,
         identification: null,
