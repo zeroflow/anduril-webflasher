@@ -78,6 +78,15 @@ browser" with one stored state (model 0281, `0281.2026-10-26`, first seen 12:32,
 5000K". So the serial read is stable over reconnects and deduplication works on hardware.
 Uniqueness between two chips of the same type is still unverified.
 
+## Hardware check of `add-backup-overview` (2026-12-07)
+
+DA1K (avr32dd20) connected with the overview open: the overview listed it at once, marked
+"connected", next to the Stellar X4 (attiny1616) stored earlier. A ZIP downloaded from the
+overview restored successfully. Restoring the Stellar X4's ZIP (attiny1616) onto the DA1K was
+refused ("the backup is for attiny1616, but the connected light has avr32dd20"), but the refusal
+was easy to miss: the page did not scroll to it and the notice looks like any other grey notice.
+Noted for the styling change.
+
 ## Rough scope to explore
 1. Read the serial number at connect; show it in the device readout; write it to
    `_backup.json`.
