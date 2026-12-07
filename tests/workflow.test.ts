@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DIFFERENT_LIGHT_NOTICE, SERIAL_UNREADABLE_NOTICE, Workflow, type State } from '../src/workflow/machine';
+import { DIFFERENT_LIGHT_NOTICE, SERIAL_UNREADABLE_NOTICE, Workflow, type State, type WorkflowDeps } from '../src/workflow/machine';
+import { MemoryLibrary } from '../src/lib/library';
+import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { DEFAULT_SERIAL, FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import { parseIntelHex, toIntelHex } from '../src/lib/ihex';
 import { backupMeta, backupZipName, buildBackupZip } from '../src/lib/backup';
@@ -20,14 +22,16 @@ function firmware(model: string, date: string, mcuFill = 0x5a): Uint8Array {
   return img;
 }
 
-function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest, autoBackup = false) {
+function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest, autoBackup = false, extra: Partial<WorkflowDeps> = {}) {
   const fakes: FakeProgrammer[] = [];
   let next: FakeProgrammer = new FakeProgrammer(opts);
+  let clock = new Date(2026, 11, 6, 21, 5, 9);
   const wf = new Workflow({
     programmer: async () => { fakes.push(next); return next; },
     loadHex: async (e) => hexOf(e),
-    now: () => new Date(2026, 11, 6, 21, 5, 9),
+    now: () => clock,
     autoBackup,
+    ...extra,
   });
   wf.setManifest(m);
   return {
@@ -38,6 +42,7 @@ function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest, autoBackup
     /** Unplug and connect another chip of the same type with the same memory content but another serial. */
     swapChip(serial: string | Uint8Array) { this.replug(); next.setSerial(serial); },
     get phase(): State['phase'] { return wf.state.phase; },
+    setClock(d: Date) { clock = d; },
   };
 }
 
@@ -538,5 +543,143 @@ describe('workflow: restore from a backup ZIP', () => {
     await t.wf.restoreFile('0631_attiny1616_20261206-210509_flash.hex', hex);
     expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore', label: '0631_attiny1616_20261206-210509_flash.hex' } });
     expect(t.fake.flashImage()).toEqual(t.wf.state.backup!.sections.flash.data);
+  });
+});
+
+describe('workflow: backup library', () => {
+  const chipId = `attiny1616:${DEFAULT_SERIAL.attiny1616}`;
+
+  it('stores the backup of an identified chip and lists it', async () => {
+    const library = new MemoryLibrary();
+    let asked = 0;
+    let granted = false;
+    const persistence = {
+      status: async () => (granted ? 'persistent' as const : 'may-be-cleared' as const),
+      request: async () => { asked++; granted = true; return 'persistent' as const; },
+    };
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library, persistence });
+    await t.wf.connect();
+    expect(t.wf.state.library).toMatchObject({ stored: 'added', error: null, chip: { chipId, name: null } });
+    expect(t.wf.state.library!.states).toHaveLength(1);
+    expect(t.wf.state.library!.states[0]).toMatchObject({ modelNumber: '0631', flashEmpty: false });
+    expect(asked).toBe(1);
+    expect(t.wf.state.library!.persistence).toBe('persistent');
+  });
+
+  it('an unknown chip shows no list before its first backup', async () => {
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, false, { library: new MemoryLibrary() });
+    await t.wf.connect();
+    expect(t.wf.state.library).toEqual({ chip: null, states: [], stored: null, error: null, persistence: null });
+  });
+
+  it('a known chip lists its states at connect, before the new backup', async () => {
+    const library = new MemoryLibrary();
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library });
+    await t.wf.connect();
+    await t.wf.disconnect();
+    expect(t.wf.state.library).toBeNull();
+    const t2 = setup({ flash: firmware('0631', '2025-01-01') }, manifest, false, { library });
+    await t2.wf.connect();
+    expect(t2.wf.state.library!.states).toHaveLength(1);
+    expect(t2.wf.state.library!.stored).toBeNull();
+  });
+
+  it('unchanged light: no new state, last seen raised; changed EEPROM: new state', async () => {
+    const library = new MemoryLibrary();
+    const t = setup({ flash: firmware('0631', '2025-01-01'), eeprom: new Uint8Array([1]) }, manifest, true, { library });
+    await t.wf.connect();
+    await t.wf.disconnect();
+    t.setClock(new Date(2026, 11, 8, 8, 0, 0));
+    t.replug();
+    await t.wf.connect();
+    expect(t.wf.state.library).toMatchObject({ stored: 'updated' });
+    expect(t.wf.state.library!.states).toHaveLength(1);
+    expect(t.wf.state.library!.states[0].lastSeen).toEqual(new Date(2026, 11, 8, 8, 0, 0));
+    expect(t.wf.state.library!.states[0].firstSeen).toEqual(new Date(2026, 11, 6, 21, 5, 9));
+
+    await t.wf.disconnect();
+    t.fake.mem.set(MEMORY_MAPS.attiny1616.regions.eeprom.address, 0x42);
+    t.replug();
+    await t.wf.connect();
+    expect(t.wf.state.library).toMatchObject({ stored: 'added' });
+    expect(t.wf.state.library!.states).toHaveLength(2);
+  });
+
+  it('skips an unidentified chip', async () => {
+    const library = new MemoryLibrary();
+    const t = setup({ serial: new Uint8Array(10).fill(0xff) }, manifest, true, { library });
+    await t.wf.connect();
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.state.library).toBeNull();
+    expect(library.chipsById.size).toBe(0);
+  });
+
+  it('a locked device stores nothing', async () => {
+    const library = new MemoryLibrary();
+    const t = setup({ locked: true }, manifest, true, { library });
+    await t.wf.connect();
+    await t.wf.confirmEraseLocked();
+    expect(library.chipsById.size).toBe(0);
+  });
+
+  it('a failing put is a library error; the backup stays and flashing is enabled', async () => {
+    const library = new MemoryLibrary();
+    library.put = async () => { throw new Error('QuotaExceededError'); };
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library });
+    await t.wf.connect();
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.state.library!.error).toMatch(/not kept in this browser: QuotaExceededError/);
+    expect(t.wf.state.library!.stored).toBeNull();
+    expect(t.wf.flashBlocker()).toBeNull();
+    await t.wf.flash();
+    expect(t.phase.name).toBe('verified');
+  });
+
+  it('storage that cannot be opened: reported, flashing not blocked', async () => {
+    const library = Promise.reject(new Error('IndexedDB is disabled'));
+    library.catch(() => undefined);
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library });
+    await t.wf.connect();
+    expect(t.wf.state.library!.error).toMatch(/IndexedDB is disabled/);
+    expect(t.wf.flashBlocker()).toBeNull();
+  });
+
+  it('renames, restores and deletes through the workflow', async () => {
+    const library = new MemoryLibrary();
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library });
+    await t.wf.connect();
+    const original = t.wf.state.backup!.sections.flash.data;
+    await t.wf.renameChip('Stellar X4 kitchen');
+    expect(t.wf.state.library!.chip!.name).toBe('Stellar X4 kitchen');
+
+    await t.wf.flash();
+    expect(t.fake.flashImage()).not.toEqual(original);
+    const contentId = t.wf.state.library!.states[0].contentId;
+    const zip = await t.wf.stateZip(contentId);
+    expect(zip.name).toBe('Stellar_X4_kitchen_attiny1616_20261206-210509.zip');
+    await t.wf.restoreState(contentId);
+    expect(t.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(original);
+    expect(t.fake.region('eeprom').every((b) => b === 0xff)).toBe(true); // EEPROM not restored
+
+    await t.wf.deleteState(contentId);
+    expect(t.wf.state.library!.states).toEqual([]);
+    expect(t.wf.state.library!.chip).not.toBeNull();
+    await t.wf.deleteChip();
+    expect(t.wf.state.library!.chip).toBeNull();
+  });
+
+  it('restoring a backup ZIP of an identified chip also keeps it in the library', async () => {
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, false);
+    await t.wf.connect();
+    await t.wf.backup();
+    const zip = buildBackupZip(t.wf.state.backup!, { chipName: 'from file' });
+    const library = new MemoryLibrary();
+    const t2 = setup({ flash: firmware('0451', '2025-01-01') }, manifest, true, { library });
+    await t2.wf.connect();
+    await t2.wf.restoreFile(zip.name, zip.bytes);
+    expect(t2.phase.name).toBe('verified');
+    expect(t2.wf.state.library!.states).toHaveLength(2);
+    expect(t2.wf.state.library!.chip!.name).toBe('from file');
   });
 });

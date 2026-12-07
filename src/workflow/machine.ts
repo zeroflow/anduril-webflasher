@@ -15,7 +15,9 @@ import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
-import { isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
+import { buildBackupZip, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
+import type { Persistence, PersistenceStatus } from '../lib/persistence';
+import { chipIdFor, loadBackup, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
 import { parseIntelHex } from '../lib/ihex';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
 import { MEMORY_MAPS, formatSerial, formatSignature, knownDeviceName, mcuForSignature, SECTIONS } from './memory-map';
@@ -79,11 +81,26 @@ export interface State {
   selected: ManifestEntry | null;
   /** User confirmed flashing a model other than the identified one. */
   otherModelConfirmed: boolean;
+  /** The connected chip in the backup library; null without a library or an identified chip. */
+  library: LibraryView | null;
   /** A restore of another chip's backup waiting for the user's confirmation. */
   restorePending: RestorePending | null;
   /** Last refusal or warning, shown to the user (e.g. MCU mismatch). */
   notice: string | null;
   manifest: ReleaseManifest | null;
+}
+
+export interface LibraryView {
+  /** The stored chip; null until its first backup is stored. */
+  chip: StoredChip | null;
+  /** Its stored states, newest first. */
+  states: StoredState[];
+  /** What storing this session's backup did; null before (or when it was not stored). */
+  stored: 'added' | 'updated' | null;
+  /** Why the library could not be read or written; flashing is not affected. */
+  error: string | null;
+  /** Whether the browser keeps the library until the user deletes it; null if unknown. */
+  persistence: PersistenceStatus | null;
 }
 
 export interface RestorePending {
@@ -107,6 +124,13 @@ export interface WorkflowDeps {
   now?: () => Date;
   /** Start the backup right after a supported, unlocked device connects (it only reads). */
   autoBackup?: boolean;
+  /**
+   * Backup library (browser storage). A rejected promise means storage could not be
+   * opened: every use then reports that the backup was not kept. Without it nothing is stored.
+   */
+  library?: BackupLibrary | Promise<BackupLibrary>;
+  /** Persistent-storage handling; asked after the first stored backup (design D7). */
+  persistence?: Persistence;
 }
 
 export class WorkflowError extends Error {}
@@ -122,6 +146,7 @@ const initialState = (): State => ({
   selected: null,
   otherModelConfirmed: false,
   restorePending: null,
+  library: null,
   notice: null,
   manifest: null,
 });
@@ -255,12 +280,14 @@ export class Workflow {
       if (hadSession && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
         // Reconnect to the same chip: keep backup and selected hex (spec: recoverable).
         this.set({ phase: { name: 'ready' }, device });
+        await this.refreshLibrary();
         return;
       }
       // A different chip, or one whose identity cannot be confirmed, starts a new session.
       const notice = [hadSession ? DIFFERENT_LIGHT_NOTICE : null, serial ? null : SERIAL_UNREADABLE_NOTICE]
         .filter(Boolean).join(' ') || null;
       this.set({ ...this.resetSession(), device, notice, phase: { name: 'connected' } });
+      await this.refreshLibrary();
       if (this.deps.autoBackup) await this.backup();
     } catch (e) {
       await prog.disconnect().catch(() => undefined);
@@ -282,7 +309,7 @@ export class Workflow {
 
   private resetSession(): Partial<State> {
     this.pendingImage = null;
-    return { device: null, backup: null, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null };
+    return { device: null, backup: null, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null };
   }
 
   async disconnect(): Promise<void> {
@@ -338,6 +365,114 @@ export class Workflow {
       otherModelConfirmed: false,
       phase: { name: 'ready' },
     });
+    await this.store({ backup });
+  }
+
+  // ---------------------------------------------------------------- library
+
+  private async lib(): Promise<BackupLibrary | null> {
+    return this.deps.library ? await this.deps.library : null;
+  }
+
+  private chipId(): string | null {
+    const d = this.s.device;
+    return d?.serial ? chipIdFor(d.mcu, d.serial) : null;
+  }
+
+  private libraryView(patch: Partial<LibraryView>): LibraryView {
+    return { chip: null, states: [], stored: null, error: null, persistence: null, ...this.s.library, ...patch };
+  }
+
+  /** Reload the connected chip's entry and states (null view without library or serial). */
+  async refreshLibrary(): Promise<void> {
+    const chipId = this.chipId();
+    if (!this.deps.library || !chipId) {
+      if (this.s.library) this.set({ library: null });
+      return;
+    }
+    try {
+      const lib = (await this.lib())!;
+      const [chip, states, persistence] = await Promise.all([
+        lib.chip(chipId), lib.states(chipId), this.deps.persistence?.status() ?? Promise.resolve(null),
+      ]);
+      if (this.chipId() !== chipId) return; // another chip connected meanwhile
+      this.set({ library: this.libraryView({ chip, states, persistence }) });
+    } catch (e) {
+      this.set({ library: this.libraryView({ error: `The backups in this browser could not be read: ${(e as Error).message}` }) });
+    }
+  }
+
+  /**
+   * Keep a backup in the library. Never throws: a storage failure is reported in
+   * `library.error` and does not change the backup or the flash gating.
+   */
+  private async store(input: PutInput): Promise<void> {
+    if (!this.deps.library || !input.backup.serial) return;
+    const own = input.backup.serial === this.s.device?.serial && input.backup.mcu === this.s.device?.mcu;
+    try {
+      const lib = (await this.lib())!;
+      const r = await lib.put(input);
+      const persistence = (await this.deps.persistence?.request()) ?? null;
+      if (own) {
+        this.set({ library: this.libraryView({ stored: r.result, error: null, persistence }) });
+        await this.refreshLibrary();
+      }
+    } catch (e) {
+      if (own) {
+        this.set({ library: this.libraryView({ stored: null, error: `The backup was not kept in this browser: ${(e as Error).message}. Download it to keep it.` }) });
+      }
+    }
+  }
+
+  /** Run a library change for the connected chip; failures go to `library.error`. */
+  private async libraryChange(what: string, fn: (lib: BackupLibrary, chipId: string) => Promise<void>): Promise<void> {
+    const chipId = this.chipId();
+    this.require(!!this.deps.library && !!chipId, 'No identified chip connected');
+    try {
+      await fn((await this.lib())!, chipId!);
+      this.set({ library: this.libraryView({ error: null }) });
+    } catch (e) {
+      this.set({ library: this.libraryView({ error: `${what} failed: ${(e as Error).message}` }) });
+    }
+    await this.refreshLibrary();
+  }
+
+  renameChip(name: string | null): Promise<void> {
+    return this.libraryChange('Renaming the light', (lib, chipId) => lib.rename(chipId, name));
+  }
+
+  deleteState(contentId: string): Promise<void> {
+    return this.libraryChange('Deleting the backup', (lib, chipId) => lib.deleteState(chipId, contentId));
+  }
+
+  deleteChip(): Promise<void> {
+    return this.libraryChange('Deleting the light', (lib, chipId) => lib.deleteChip(chipId));
+  }
+
+  /** A stored state of the connected chip as a backup ZIP. */
+  async stateZip(contentId: string): Promise<{ name: string; bytes: Uint8Array }> {
+    const { lib, chip, state } = await this.storedState(contentId);
+    const backup = await loadBackup(lib, chip, state);
+    return buildBackupZip(backup, { chipName: chip.name, firstSeen: state.firstSeen, lastSeen: state.lastSeen, contentId: state.contentId });
+  }
+
+  /** Restore the flash of a stored state of the connected chip (flash only). */
+  async restoreState(contentId: string): Promise<void> {
+    this.requireCanWrite();
+    const { lib, chip, state } = await this.storedState(contentId);
+    const backup = await loadBackup(lib, chip, state);
+    const label = `stored backup of ${state.lastSeen.toLocaleString()}`;
+    await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name);
+  }
+
+  private async storedState(contentId: string): Promise<{ lib: BackupLibrary; chip: StoredChip; state: StoredState }> {
+    const chipId = this.chipId();
+    this.require(!!this.deps.library && !!chipId, 'No identified chip connected');
+    const lib = (await this.lib())!;
+    const chip = await lib.chip(chipId!);
+    const state = (await lib.states(chipId!)).find((st) => st.contentId === contentId);
+    this.require(!!chip && !!state, 'This backup is no longer stored.');
+    return { lib, chip: chip!, state: state! };
   }
 
   select(entry: ManifestEntry | null): void {
@@ -379,6 +514,7 @@ export class Workflow {
         selected: null,
         phase: { name: 'ready' },
       });
+      await this.refreshLibrary();
     } catch (e) {
       this.set({ phase: { name: 'no-device', error: `Erase failed: ${(e as Error).message}` } });
     }
@@ -458,6 +594,8 @@ export class Workflow {
       this.set({ notice: `Refused: the backup is for ${b.mcu}, but the connected light has ${device.mcu}.` });
       return;
     }
+    // A valid backup ZIP of an identified chip is kept in the library too (design D6).
+    await this.store({ backup: b, firstSeen: read.firstSeen, lastSeen: read.lastSeen, chipName: read.chipName });
     const flash = b.sections.flash.data;
     if (flash.length > MEMORY_MAPS[device.mcu].regions.flash.size) {
       this.set({ notice: `Refused: ${fileName} does not fit the ${device.mcu} flash.` });
@@ -486,7 +624,7 @@ export class Workflow {
 
   /** Name of the connected chip, for messages (set by the library, see `backup-library`). */
   private connectedChipName(): string | null {
-    return null;
+    return this.s.library?.chip?.name ?? null;
   }
 
   /** User confirmed restoring another chip's backup. */

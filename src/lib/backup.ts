@@ -47,6 +47,8 @@ export interface BackupContext {
   firstSeen?: Date;
   /** Default: `createdAt`. Also the time in the file name. */
   lastSeen?: Date;
+  /** Recorded so an import can check it; known for states from the library. */
+  contentId?: string;
 }
 
 export interface BackupMeta {
@@ -62,6 +64,8 @@ export interface BackupMeta {
   modelNumber: string | null;
   versionString: string | null;
   flashEmpty: boolean;
+  /** Content identity (see `contentId`), when known. */
+  contentId?: string;
   sections: Record<BackupSection, { file: string; deviceAddress: string; size: number; sha256: string }>;
 }
 
@@ -113,6 +117,7 @@ export function backupMeta(b: Backup, ctx: BackupContext = {}): BackupMeta {
     modelNumber: b.modelNumber,
     versionString: b.versionString,
     flashEmpty: b.flashEmpty,
+    ...(ctx.contentId ? { contentId: ctx.contentId } : {}),
     sections: Object.fromEntries(
       BACKUP_SECTIONS.map((s) => [s, {
         file: `${s}.hex`,
@@ -209,12 +214,14 @@ export async function readBackupEntries(files: Record<string, Uint8Array>, prefi
     flashEmpty: !!meta.flashEmpty,
     sections,
   };
+  const id = await contentId({ flash: sections.flash.sha256, eeprom: sections.eeprom.sha256, fuses: sections.fuses.sha256, userrow: sections.userrow.sha256 });
+  if (meta.contentId !== undefined && meta.contentId !== id) throw new BackupFormatError('the recorded content id does not match the sections');
   return {
     backup,
     chipName: meta.chipName?.trim() || null,
     firstSeen: meta.firstSeen ? date(meta.firstSeen, 'firstSeen') : createdAt,
     lastSeen: meta.lastSeen ? date(meta.lastSeen, 'lastSeen') : createdAt,
-    contentId: await contentId({ flash: sections.flash.sha256, eeprom: sections.eeprom.sha256, fuses: sections.fuses.sha256, userrow: sections.userrow.sha256 }),
+    contentId: id,
   };
 }
 
