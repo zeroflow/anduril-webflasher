@@ -124,7 +124,7 @@ daily for a new Anduril release (or ingests a given tag on manual dispatch), com
 `main` and starts a deploy.
 
 Planning documents: [`openspec/changes/archive/2026-12-07-add-anduril-web-flasher/`](openspec/changes/archive/2026-12-07-add-anduril-web-flasher/),
-[`openspec/specs/backup-library/`](openspec/specs/backup-library/) (backups in the browser; archived change: [`2026-12-07-add-backup-library`](openspec/changes/archive/2026-12-07-add-backup-library/)),
+[`openspec/specs/backup-library/`](openspec/specs/backup-library/) (backups in the browser; archived changes: [`2026-12-07-add-backup-library`](openspec/changes/archive/2026-12-07-add-backup-library/), [`2026-12-07-add-backup-overview`](openspec/changes/archive/2026-12-07-add-backup-overview/)),
 [`openspec/specs/appearance/`](openspec/specs/appearance/) (archived change: [`2026-12-07-adopt-instrument-design-language`](openspec/changes/archive/2026-12-07-adopt-instrument-design-language/)).
 
 ## License
