@@ -132,19 +132,20 @@ describe('overview model', () => {
     const { m } = await model(new MemoryLibrary(), per.p);
     expect(m.state.chips).toEqual([]);
     await m.importFile('export.zip', exp.bytes);
-    expect(m.state.message).toBe('export.zip: Imported 3 new backups.');
+    expect(m.state.message).toEqual({ level: 'info', text: 'export.zip: Imported 3 new backups.' });
     expect(m.state.chips).toHaveLength(2);
     expect(per.asked).toBe(1);
     expect(m.state.persistence).toBe('persistent');
 
     await m.importFile('export.zip', exp.bytes);
-    expect(m.state.message).toBe('export.zip: Imported 0 new backups (3 already stored).');
+    expect(m.state.message).toEqual({ level: 'info', text: 'export.zip: Imported 0 new backups (3 already stored).' });
   });
 
   it('a file that is no backup is refused and named', async () => {
     const { m } = await model(new MemoryLibrary());
     await m.importFile('notes.zip', new Uint8Array([1, 2, 3]));
-    expect(m.state.message).toMatch(/^Refused: notes.zip could not be imported: .*Nothing was imported\.$/);
+    expect(m.state.message?.level).toBe('fault');
+    expect(m.state.message?.text).toMatch(/^Refused: notes.zip could not be imported: .*Nothing was imported\.$/);
   });
 
   it('reloads after a change elsewhere on the page (e.g. the wizard stores a backup)', async () => {
@@ -158,6 +159,31 @@ describe('overview model', () => {
     expect(m.state.chips[0].lastSeen).toEqual(day(4));
   });
 
+  it('opens the connected light once per connection, also when it is stored only after connecting', async () => {
+    const { m, store } = await model(await seeded());
+    m.setConnected(T16, { suggestedName: null, canRestore: false, current: null });
+    await settle();
+    expect(m.state.expanded.get(T16)).toHaveLength(2);
+    m.collapse(T16);
+    m.setConnected(T16, { suggestedName: 'x', canRestore: true, current: null }); // same connection, new details
+    await settle();
+    expect(m.state.expanded.has(T16)).toBe(false);
+    expect(m.state.connectedInfo?.canRestore).toBe(true);
+    m.setConnected(null);
+    m.setConnected(T16, null);
+    await settle();
+    expect(m.state.expanded.has(T16)).toBe(true); // a new connection opens it again
+
+    // a light that is not stored yet opens once its first backup is stored
+    const NEW = { ...DD, serial: '0102030405060708090A0B0C0D0E0F10' };
+    m.setConnected(`avr32dd20:${NEW.serial}`, null);
+    await settle();
+    expect(m.state.expanded.has(`avr32dd20:${NEW.serial}`)).toBe(false);
+    await store.put({ backup: await makeBackup({ ...NEW, createdAt: day(6) }) });
+    await settle(); await settle();
+    expect(m.state.expanded.get(`avr32dd20:${NEW.serial}`)).toHaveLength(1);
+  });
+
   it('drops a pending delete whose light was deleted elsewhere', async () => {
     const { m, store } = await model(await seeded());
     m.askDelete({ kind: 'chip', chipId: DD_ID });
@@ -168,7 +194,7 @@ describe('overview model', () => {
 });
 
 const base = (over: Partial<OverviewState> = {}): OverviewState => ({
-  status: 'ready', error: null, connected: null, pendingDelete: null, persistence: 'persistent', message: null,
+  status: 'ready', error: null, connected: null, connectedInfo: null, pendingDelete: null, persistence: 'persistent', message: null,
   chips: [
     { chipId: DD_ID, mcu: 'avr32dd20', serial: DD.serial, name: 'DA1K living room', firstSeen: day(5), lastSeen: day(5), stateCount: 1 },
     { chipId: T16, mcu: 'attiny1616', serial: '304F314D3243E1430B22', name: null, firstSeen: day(1), lastSeen: day(3), stateCount: 2 },
@@ -177,19 +203,21 @@ const base = (over: Partial<OverviewState> = {}): OverviewState => ({
 });
 
 describe('overview template', () => {
-  it('summary lines: name or MCU, MCU, grouped serial, state count, last seen; connected marked', () => {
+  it('rows: name (or MCU) as heading, then MCU, grouped serial, state count, last seen in fixed facts; connected marked', () => {
     const out = overviewSection(base({ connected: T16 })).html;
     const items = out.split('<li>').slice(1);
     expect(items).toHaveLength(2);
-    expect(items[0]).toMatch(/<span class="chip-name">DA1K living room<\/span>/);
-    expect(items[0]).toContain('avr32dd20');
-    expect(items[0]).toContain('serial <span class="num">4222 5361 6100 7614 0157 0158 0000 0000</span>');
+    const facts = (item: string) => [...item.matchAll(/<span class="fact fact-(\w+)">/g)].map((m) => m[1]);
+    expect(items[0]).toMatch(/<h3 class="chip-name">DA1K living room<\/h3>/);
+    expect(facts(items[0])).toEqual(['mcu', 'serial', 'states', 'seen']);
+    expect(facts(items[1])).toEqual(['mcu', 'serial', 'states', 'seen']); // same columns whatever the name
+    expect(items[0]).toContain('<span class="fact-value">avr32dd20</span>');
+    expect(items[0]).toContain('<span class="num">4222 5361 6100 7614 0157 0158 0000 0000</span>');
     expect(items[0]).toContain('1 state<');
-    expect(items[0]).toContain('last seen <span class="num">2026-12-05 12:00</span>');
+    expect(items[0]).toContain('<span class="num">2026-12-05 12:00</span>');
     expect(items[0]).not.toContain('connected</span>');
-    expect(items[1]).toMatch(/<span class="chip-name">attiny1616<\/span> <span class="tag">connected<\/span>/);
-    expect(items[1]).toContain('serial <span class="num">304F 314D 3243 E143 0B22</span>');
-    expect(items[1].match(/attiny1616/g)).toHaveLength(2); // name stand-in and data-chip, not a second MCU fact
+    expect(items[1]).toMatch(/<h3 class="chip-name">attiny1616<\/h3> <span class="tag mark">connected<\/span>/);
+    expect(items[1]).toContain('<span class="num">304F 314D 3243 E143 0B22</span>');
     expect(items[1]).toContain('2 states');
     expect(out).toContain('2 lights, most recently seen first');
     expect(out).toContain('library-export');
@@ -210,6 +238,29 @@ describe('overview template', () => {
     expect(out).toContain('class="name-form overview-name"');
     expect(out).toContain('data-action="chip-delete"');
     expect(out).toContain('Connect this light to restore');
+  });
+
+  it('the connected light: restore (disabled until the backup is read), "this backup" and the suggested name', async () => {
+    const lib = await seeded();
+    const states = await lib.states(T16);
+    const info = { suggestedName: '0631 sofirn-sp10-pro', canRestore: false, current: states[0].contentId };
+    const off = overviewSection(base({ connected: T16, connectedInfo: info, expanded: new Map([[T16, states]]) })).html;
+    expect(off.match(/data-action="state-restore" data-content="\w+" data-chip="[^"]+" disabled/g)).toHaveLength(2);
+    expect(off).toContain('<span class="tag mark">this backup</span>');
+    expect(off).toContain('placeholder="0631 sofirn-sp10-pro" data-suggested="0631 sofirn-sp10-pro"');
+    expect(off).toContain('available once the backup of this session has been read');
+    const on = overviewSection(base({ connected: T16, connectedInfo: { ...info, canRestore: true }, expanded: new Map([[T16, states]]) })).html;
+    expect(on.match(/data-action="state-restore" data-content="\w+" data-chip="[^"]+"\s*>/g)).toHaveLength(2);
+    // another light in the same overview gets no restore
+    const other = overviewSection(base({ connected: T16, connectedInfo: { ...info, canRestore: true }, expanded: new Map([[DD_ID, await lib.states(DD_ID)]]) })).html;
+    expect(other).not.toContain('state-restore');
+  });
+
+  it('import refusal and storage errors are faults; an import summary is information', () => {
+    const refused = overviewSection(base({ message: { level: 'fault', text: 'Refused: x.zip could not be imported: bad. Nothing was imported.' } })).html;
+    expect(refused).toContain('<strong class="notice-word">refused</strong> x.zip could not be imported');
+    expect(overviewSection(base({ error: 'Deleting the light failed: x' })).html).toContain('<strong class="notice-word">error</strong> Deleting the light failed');
+    expect(overviewSection(base({ status: 'unavailable', error: 'off', chips: [] })).html).toContain('class="notice fault"');
   });
 
   it('confirmations name what is deleted', async () => {
@@ -239,8 +290,11 @@ describe('overview template', () => {
   });
 
   it('persistence denied recommends export all; import results are shown', () => {
-    const out = overviewSection(base({ persistence: 'may-be-cleared', message: 'x.zip: Imported 1 new backup.' })).html;
-    expect(out).toMatch(/may clear these backups.*export all/);
+    const out = overviewSection(base({ persistence: 'may-be-cleared', message: { level: 'info', text: 'x.zip: Imported 1 new backup.' } })).html;
+    expect(out).toMatch(/<span class="lamp " aria-hidden="true"><\/span><span>This browser may clear these backups[\s\S]*export all/);
     expect(out).toContain('role="status">x.zip: Imported 1 new backup.');
+    const kept = overviewSection(base({ persistence: 'persistent' })).html;
+    expect(kept).toMatch(/<span class="lamp ok" aria-hidden="true"><\/span><span>The browser keeps these backups until you delete them/);
+    expect(overviewSection(base({ persistence: 'unsupported' })).html).toContain('may clear these backups');
   });
 });

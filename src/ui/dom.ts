@@ -39,9 +39,22 @@ export function outsideViewport(rect: { top: number; bottom: number }, viewportH
   return rect.top < 0 || rect.bottom > viewportHeight;
 }
 
-/** Scroll `el` into view if it is not fully visible; no animation with reduced motion. */
-export function revealIfHidden(el: Element | null): void {
-  if (!el || !outsideViewport(el.getBoundingClientRect(), window.innerHeight)) return;
+/** True when the top edge of an element is above the viewport or in its last `margin` px. */
+export function topOutsideViewport(rect: { top: number }, viewportHeight: number, margin = 80): boolean {
+  return rect.top < 0 || rect.top > viewportHeight - margin;
+}
+
+/**
+ * Bring `el` into view when it is hidden; no animation with reduced motion.
+ * `whole` (faults): when not fully visible, scroll the least needed to show it.
+ * `top` (the active step's content, which may be taller than the screen): when its top
+ * edge is out of view, scroll so that it starts at the top.
+ */
+export function revealIfHidden(el: Element | null, mode: 'whole' | 'top' = 'whole'): void {
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const hidden = mode === 'whole' ? outsideViewport(rect, window.innerHeight) : topOutsideViewport(rect, window.innerHeight);
+  if (!hidden) return;
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+  el.scrollIntoView({ block: mode === 'whole' ? 'nearest' : 'start', behavior: reduce ? 'auto' : 'smooth' });
 }

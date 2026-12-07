@@ -2,7 +2,7 @@
  * Front-panel parts: keys and the display readout. Pure string templates,
  * tested in tests/panel.test.ts.
  */
-import { blinkReadout } from './blink';
+import { blinkDate, blinkReadout } from './blink';
 import { html, type Raw } from './dom';
 
 export type KeyKind = 'primary' | 'danger' | 'plain';
@@ -23,6 +23,9 @@ export interface DisplayData {
   vendor?: string;
   buildDate?: string;
   devSuffix?: string;
+  /** How the installed build compares with the release: a lamp and a word. */
+  /** `up`: an amber up arrow, for an update waiting to be flashed (a lamp here would read as a blink dot). */
+  buildStatus?: { lamp: LampKind | 'up'; word: string };
   experimental?: boolean;
   /** Name the user gave this chip in the backup library. */
   chipName?: string;
@@ -43,11 +46,9 @@ export function formatBytes(n: number): string {
 }
 
 /** `hank-lume-x1` -> vendor `hank` set apart, then `lume-x1`. */
-function modelNameLine(name: string, vendor?: string): Raw {
+function modelName(name: string, vendor?: string): Raw {
   const rest = vendor && name.startsWith(`${vendor}-`) ? name.slice(vendor.length + 1) : null;
-  return rest
-    ? html`<p class="display-name"><span class="display-vendor">${vendor}</span> ${rest}</p>`
-    : html`<p class="display-name">${name}</p>`;
+  return rest ? html`<span class="display-vendor">${vendor}</span> ${rest}` : html`${name}`;
 }
 
 /**
@@ -61,14 +62,119 @@ export function display(d: DisplayData | null, reading = 'no device'): Raw {
       <span class="display-empty">${reading}</span></div>`;
   }
   return html`<div class="display" role="group" aria-label="device readout">
-    <div>${d.modelNumber ? blinkReadout(d.modelNumber) : html`<span class="display-model-none" aria-hidden="true">----</span><span class="visually-hidden">model not read yet</span>`}${d.modelName ? modelNameLine(d.modelName, d.vendor) : ''}</div>
+    <div class="display-blinks">
+      <p class="display-caption">model</p>
+      ${d.modelNumber ? blinkReadout(d.modelNumber) : html`<span class="display-model-none" aria-hidden="true">----</span><span class="visually-hidden">model not read yet</span>`}
+      ${d.buildDate ? html`<p class="display-caption">build</p>${blinkDate(d.buildDate)}` : ''}
+    </div>
     <dl class="readout">
       ${d.chipName ? html`<dt>name</dt><dd>${d.chipName}</dd>` : ''}
-      <dt>model</dt><dd>${d.modelNumber ?? 'not read'}</dd>
+      ${d.modelNumber ? html`<dt>model</dt><dd>${d.modelName ? modelName(d.modelName, d.vendor) : 'not in catalog'}</dd>` : ''}
       <dt>mcu</dt><dd>${d.mcu}${d.experimental ? html` <span class="tag">experimental</span>` : ''}</dd>
       <dt>signature</dt><dd>${d.signature}</dd>
       ${d.serial !== undefined ? html`<dt>serial</dt><dd class="serial">${d.serial ? formatSerialGroups(d.serial) : 'not identified'}</dd>` : ''}
       ${d.flashBytes ? html`<dt>flash</dt><dd>${formatBytes(d.flashBytes)}</dd>` : ''}
-      ${d.buildDate ? html`<dt>build</dt><dd>${d.buildDate}${d.devSuffix ? ` ${d.devSuffix}` : ''}</dd>` : ''}
+      ${d.buildDate ? html`<dt>build</dt><dd>${d.buildStatus ? buildStatusWord(d.buildStatus.lamp, d.buildStatus.word) : d.buildDate}${d.devSuffix ? html` <span class="tag">development build ${d.devSuffix}</span>` : ''}</dd>` : ''}
     </dl></div>`;
+}
+
+// ---------------------------------------------------------------- lamps with words
+
+export type LampKind = 'ok' | 'active' | 'fault' | 'off';
+
+/** A lamp in its bezel plus the status word: status never by colour alone. */
+export function lampWord(kind: LampKind, word: string | Raw): Raw {
+  return html`<span class="lamp-word"><span class="lamp ${kind === 'off' ? '' : kind}" aria-hidden="true"></span><span>${word}</span></span>`;
+}
+
+function buildStatusWord(lamp: LampKind | 'up', word: string): Raw {
+  return lamp === 'up'
+    ? html`<span class="lamp-word"><span class="up-arrow" aria-hidden="true"></span><span>${word}</span></span>`
+    : lampWord(lamp, word);
+}
+
+// ---------------------------------------------------------------- status line
+
+export type LinkState = 'connecting' | 'connected' | 'lost' | 'no-light' | 'unsupported' | 'locked';
+
+export interface StatusLineInput {
+  link: LinkState;
+  /** Backup of this session: absent before it is read. */
+  backup?: { kept: true; unchanged: boolean } | { kept: false; word: string };
+  /** Whether the session backup was saved as a ZIP; absent without a backup. */
+  zipSaved?: boolean;
+  /** "start over" disabled (while the light is read, written or the port is chosen). */
+  busy: boolean;
+}
+
+const LINK: Record<LinkState, [LampKind, string]> = {
+  connecting: ['active', 'connecting'],
+  connected: ['ok', 'UPDI connected'],
+  lost: ['off', 'connection lost'],
+  'no-light': ['off', 'no light found'],
+  unsupported: ['off', 'chip not supported'],
+  locked: ['off', 'light locked'],
+};
+
+/**
+ * Fixed line under the readout (design D2): link, backup kept, ZIP saved, and the
+ * standing keys "save ZIP" and "start over".
+ */
+export function statusLine(i: StatusLineInput): Raw {
+  const [lamp, word] = LINK[i.link];
+  const b = i.backup;
+  return html`<div class="status-line" role="group" aria-label="status of this session">
+    <p class="status-lamps">${lampWord(lamp, word)}
+      ${b ? (b.kept
+        ? lampWord('ok', html`kept in this browser${b.unchanged ? ' (unchanged)' : ''} <a href="#backups" class="status-link">backups of this light</a>`)
+        : lampWord('off', b.word)) : ''}
+      ${i.zipSaved !== undefined ? lampWord(i.zipSaved ? 'ok' : 'off', i.zipSaved ? 'ZIP saved' : 'ZIP not saved') : ''}</p>
+    <p class="status-keys">${i.zipSaved !== undefined ? key('save ZIP', 'download-backup') : ''}
+      ${key('start over', 'start-over', 'plain', i.busy)}</p>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- checksums
+
+/**
+ * Fingerprint mark (design D8): the first 16 bits of a SHA-256 as a 2 × 8 strip of
+ * filled and empty cells, in the text colour only. Helps to tell rows apart at a glance;
+ * the hex digits next to it stay the identifier.
+ */
+export function fingerprint(sha256Hex: string): Raw {
+  const bits = parseInt(sha256Hex.slice(0, 4), 16);
+  const cells = Array.from({ length: 16 }, (_, i) => ((bits >> (15 - i)) & 1 ? html`<i class="on"></i>` : html`<i></i>`));
+  return html`<span class="fp" role="img" aria-label="fingerprint">${cells}</span>`;
+}
+
+/** Short checksum: fingerprint mark plus the first 8 hex digits. */
+export function shortSum(label: string, sha256Hex: string): Raw {
+  return html`<span class="sum">${label} ${fingerprint(sha256Hex)}<span class="num">${sha256Hex.slice(0, 8)}</span></span>`;
+}
+
+/** Full SHA-256 per section, collapsed until opened (design D9). */
+export function checksumDetails(sections: Record<string, { sha256: string }>, summary = 'checksums', note?: string): Raw {
+  return html`<details class="sums"><summary>${summary}</summary>
+    ${note ? html`<p class="hint">${note}</p>` : ''}
+    <dl class="sums-list">${Object.entries(sections).map(([name, s]) => html`<dt>${name}.hex</dt><dd class="sha">SHA-256 ${s.sha256}</dd>`)}</dl></details>`;
+}
+
+// ---------------------------------------------------------------- notices
+
+export interface NoticeInput {
+  level: 'fault' | 'info';
+  text: string;
+}
+
+/**
+ * A notice by level (design D3): faults in a fault frame with lamp and status word
+ * ("refused" lifted from a "Refused:" prefix, else "error"); information quiet.
+ */
+export function notice(n: NoticeInput): Raw {
+  if (n.level === 'info') return html`<p class="notice info" role="status">${n.text}</p>`;
+  const refused = /^Refused:\s*/.exec(n.text);
+  const word = refused ? 'refused' : 'error';
+  const text = refused ? n.text.slice(refused[0].length) : n.text;
+  return html`<div class="notice fault" role="alert"><span class="lamp fault" aria-hidden="true"></span>
+    <p><strong class="notice-word">${word}</strong> ${text}</p></div>`;
 }

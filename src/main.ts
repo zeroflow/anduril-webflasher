@@ -40,8 +40,19 @@ new WizardView($('wizard'), wf, { serialSupported, onError: showError });
 
 // Overview of all stored lights: works without a connection and without Web Serial.
 const overview = new OverviewModel(library, persistence);
-new OverviewView($('overview'), overview);
-wf.subscribe((s) => overview.setConnected(s.device ? chipIdOf(s.device) : null));
+// Restoring a stored state writes through the workflow; progress and result show in the
+// wizard frame, which brings them into view (rework-page-hierarchy D4/D7).
+new OverviewView($('overview'), overview, { onRestore: (contentId) => wf.restoreState(contentId).catch((e) => showError((e as Error).message)) });
+wf.subscribe((s) => {
+  if (!s.device) return overview.setConnected(null);
+  const id = s.identification;
+  const suggestedName = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}` : s.backup?.modelNumber ?? null;
+  overview.setConnected(chipIdOf(s.device), {
+    suggestedName,
+    canRestore: !wf.busy() && ['ready', 'failed', 'verified'].includes(s.phase.name),
+    current: s.library?.current ?? null,
+  });
+});
 
 const catalog = new CatalogView($('catalog'), {
   onFlash(row) {
@@ -49,7 +60,7 @@ const catalog = new CatalogView($('catalog'), {
     wizard.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     if (!row.entry) return;
     if (!wf.state.device || (!wf.state.backup && !wf.state.lockedPath)) {
-      showError(`To flash ${row.modelNumber} ${row.name}: connect the light and read the backup first. The page then offers the matching hex.`);
+      wf.notify(`To flash ${row.modelNumber} ${row.name}: connect the light and read the backup first. The page then offers the matching hex.`, 'info');
       return;
     }
     wf.select(row.entry);

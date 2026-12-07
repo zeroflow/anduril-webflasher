@@ -6,18 +6,20 @@
 import { formatSeen } from '../lib/backup';
 import type { ChipSummary } from '../lib/library-store';
 import type { PersistenceStatus } from '../lib/persistence';
-import { download, html, type Raw } from './dom';
+import { download, html, revealIfHidden, type Raw } from './dom';
 import { cancelKey, confirmKey, stateTable } from './library-view';
 import type { OverviewModel, OverviewState } from './overview-model';
-import { formatSerialGroups, key } from './panel';
+import { formatSerialGroups, key, lampWord, notice } from './panel';
 
+/** Persistence as a status-lamp line (spec backup-library "Persistent storage is requested"). */
 function persistenceLine(p: PersistenceStatus | null): Raw {
   switch (p) {
     case 'persistent':
-      return html`<p class="muted">The browser keeps these backups until you delete them.</p>`;
+      return html`<p class="persist">${lampWord('ok', 'The browser keeps these backups until you delete them.')}</p>`;
     case 'may-be-cleared':
     case 'unsupported':
-      return html`<p class="caution">This browser may clear these backups when it runs short of space or when site data is cleared. Use “export all” to keep a copy.</p>`;
+      return html`<p class="persist">${lampWord('off', 'This browser may clear these backups when it runs short of space or when site data is cleared.')}
+        <span class="hint">Use “export all” to keep a copy.</span></p>`;
     default:
       return html``;
   }
@@ -29,10 +31,13 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
   const states = s.expanded.get(c.chipId);
   const p = s.pendingDelete?.chipId === c.chipId ? s.pendingDelete : null;
   const label = c.name ?? `this ${c.mcu} light`;
+  // The connected light (design D7): name suggestion, restore and "this backup".
+  const conn = c.chipId === s.connected ? s.connectedInfo : null;
+  const suggested = conn?.suggestedName ?? '';
   return html`<div class="chip-body">
     <form class="name-form overview-name" data-chip="${c.chipId}">
       <label class="field">name of this light
-        <input type="text" name="chip-name" maxlength="60" autocomplete="off" value="${c.name ?? ''}" placeholder="e.g. DA1K living room"></label>
+        <input type="text" name="chip-name" maxlength="60" autocomplete="off" value="${c.name ?? ''}" placeholder="${suggested || 'e.g. DA1K living room'}" data-suggested="${suggested}"></label>
       <button type="submit">${c.name ? 'rename' : 'save name'}</button>
     </form>
     ${states === null || states === undefined
@@ -42,11 +47,12 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
           chipId: c.chipId,
           pendingDelete: p?.kind === 'state' ? p.contentId : null,
           caption: `Stored states of ${label}`,
+          ...(conn ? { restore: conn.canRestore ? 'enabled' as const : 'disabled' as const, current: conn.current } : {}),
         })
         : html`<p class="muted">No backups of this light are stored.</p>`}
-    ${c.chipId === s.connected
-      ? html`<p class="muted">This light is connected: restore its backups in “Update a light” above.</p>`
-      : html`<p class="muted">Connect this light to restore one of its backups.</p>`}
+    ${conn
+      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}</p>`
+      : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
     <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">delete this light</button></p>
     ${p?.kind === 'chip' ? html`<div class="confirm" role="alert">
       <p>Delete ${label} with its name and ${c.stateCount === 1 ? 'its stored backup' : `all ${c.stateCount} stored backups`} from this browser? They cannot be recovered unless you downloaded or exported them.</p>
@@ -54,16 +60,21 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
   </div>`;
 }
 
+/** One fact of a light: label and value in a fixed column (design D6). */
+function fact(name: string, label: string, value: Raw | string): Raw {
+  return html`<span class="fact fact-${name}"><span class="fact-label">${label}</span> <span class="fact-value">${value}</span></span>`;
+}
+
 function chipItem(c: ChipSummary, s: OverviewState): Raw {
   const open = s.expanded.has(c.chipId);
   return html`<li><details class="chip" data-chip="${c.chipId}" ${open ? 'open' : ''}>
     <summary>
-      <span class="chip-name">${c.name ?? c.mcu}</span>${c.chipId === s.connected ? html` <span class="tag">connected</span>` : ''}
+      <span class="chip-head"><h3 class="chip-name">${c.name ?? c.mcu}</h3>${c.chipId === s.connected ? html` <span class="tag mark">connected</span>` : ''}</span>
       <span class="chip-facts">
-        ${c.name ? html`<span><span class="visually-hidden">MCU </span>${c.mcu}</span>` : ''}
-        <span>serial <span class="num">${formatSerialGroups(c.serial)}</span></span>
-        <span>${plural(c.stateCount, 'state', 'states')}</span>
-        <span>last seen <span class="num">${formatSeen(c.lastSeen)}</span></span>
+        ${fact('mcu', 'mcu', c.mcu)}
+        ${fact('serial', 'serial', html`<span class="num">${formatSerialGroups(c.serial)}</span>`)}
+        ${fact('states', 'stored', plural(c.stateCount, 'state', 'states'))}
+        ${fact('seen', 'last seen', html`<span class="num">${formatSeen(c.lastSeen)}</span>`)}
       </span>
     </summary>
     ${open ? chipBody(c, s) : ''}
@@ -74,23 +85,31 @@ function chipItem(c: ChipSummary, s: OverviewState): Raw {
 export function overviewSection(s: OverviewState): Raw {
   if (s.status === 'loading') return html`<p class="muted">Reading the backups in this browser…</p>`;
   if (s.status === 'unavailable') {
-    return html`<p class="caution" role="alert">Backups cannot be kept or shown in this browser: its storage could not be opened (${s.error}). Download each backup as ZIP to keep it; the rest of the page works.</p>`;
+    return notice({ level: 'fault', text: `Backups cannot be kept or shown in this browser: its storage could not be opened (${s.error}). Download each backup as ZIP to keep it; the rest of the page works.` });
   }
   const empty = s.chips.length === 0;
   return html`
     ${empty ? '' : persistenceLine(s.persistence)}
     <p class="actions">${empty ? '' : key('export all', 'library-export')}
       <label class="file-key">import<input type="file" id="overview-import" accept=".zip"></label></p>
-    ${s.message ? html`<p class="notice" role="status">${s.message}</p>` : ''}
-    ${s.error ? html`<p class="caution" role="alert">${s.error}</p>` : ''}
+    ${s.message ? notice(s.message) : ''}
+    ${s.error ? notice({ level: 'fault', text: s.error }) : ''}
     ${empty
       ? html`<p class="muted">No backups are stored in this browser. A backup is kept here when a light is connected and read; “import” adds an export or a backup ZIP.</p>`
       : html`<p class="muted">${plural(s.chips.length, 'light', 'lights')}, most recently seen first. Open a light to see its stored states.</p>
         <ul class="chip-list">${s.chips.map((c) => chipItem(c, s))}</ul>`}`;
 }
 
+export interface OverviewOptions {
+  /** Restore a stored state onto the connected light (the workflow writes; design D7). */
+  onRestore?(contentId: string): Promise<void>;
+}
+
 export class OverviewView {
-  constructor(private root: HTMLElement, private model: OverviewModel) {
+  private rendered = false;
+  private lastFault: string | null = null;
+
+  constructor(private root: HTMLElement, private model: OverviewModel, private opts: OverviewOptions = {}) {
     root.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
       if (btn && !btn.disabled) void this.act(btn.dataset.action!, btn.dataset.chip, btn.dataset.content);
@@ -107,7 +126,10 @@ export class OverviewView {
       if (!form.classList.contains('overview-name')) return;
       ev.preventDefault();
       const input = form.querySelector<HTMLInputElement>('input[name="chip-name"]')!;
-      void this.run(() => this.model.rename(form.dataset.chip!, input.value.trim() || null));
+      // With no name stored yet, an empty field confirms the suggested name (the identified
+      // model of the connected light); emptying an existing name clears it.
+      const name = input.value.trim() || (input.defaultValue === '' ? input.dataset.suggested ?? '' : '');
+      void this.run(() => this.model.rename(form.dataset.chip!, name || null));
     });
     root.addEventListener('change', (ev) => {
       const t = ev.target as HTMLElement;
@@ -133,6 +155,7 @@ export class OverviewView {
     const m = this.model;
     switch (action) {
       case 'state-download': return this.run(async () => { const z = await m.download(chipId!, contentId!); download(z.name, z.bytes, 'application/zip'); });
+      case 'state-restore': return this.opts.onRestore ? this.opts.onRestore(contentId!) : Promise.resolve();
       case 'state-delete': return this.run(() => m.askDelete({ kind: 'state', chipId: chipId!, contentId: contentId! }));
       case 'chip-delete': return this.run(() => m.askDelete({ kind: 'chip', chipId: chipId! }));
       case 'cancel-delete': return this.run(() => m.askDelete(null));
@@ -149,6 +172,11 @@ export class OverviewView {
       .filter((i) => i.value !== i.defaultValue || i === active)
       .map((i) => ({ chip: i.closest<HTMLFormElement>('form')!.dataset.chip!, value: i.value, focused: i === active }));
     this.root.innerHTML = overviewSection(s).html;
+    // A new refusal or error is brought into view (spec appearance "New faults are brought into view").
+    const fault = s.message?.level === 'fault' ? s.message.text : s.error;
+    if (this.rendered && fault && fault !== this.lastFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
+    this.lastFault = fault ?? null;
+    this.rendered = true;
     for (const t of typed) {
       const input = this.root.querySelector<HTMLInputElement>(`.overview-name[data-chip="${CSS.escape(t.chip)}"] input`);
       if (!input) continue;

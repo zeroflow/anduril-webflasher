@@ -1,4 +1,4 @@
-import { BACKUP_SECTIONS, backupZipName, buildBackupZip, type Backup } from '../lib/backup';
+import { BACKUP_SECTIONS, buildBackupZip, type Backup } from '../lib/backup';
 import { isExperimentalMcu } from '../lib/mcu';
 import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
@@ -6,8 +6,7 @@ import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
 import { STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
 import { download, html, revealIfHidden, type Raw } from './dom';
-import { librarySection, type PendingDelete } from './library-view';
-import { display, key, type DisplayData } from './panel';
+import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
 
 const STEP_TITLE: Record<StepId, string> = {
   connect: 'connect',
@@ -34,7 +33,7 @@ function pct(done: number, total: number): number {
 
 function progressBar(label: string, done: number, total: number): Raw {
   const p = pct(done, total);
-  return html`<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-label="${label}">
+  return html`<div class="progress" data-focus role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-label="${label}">
     <div class="progress-fill" style="width:${p}%"></div></div><p class="progress-text">${label}: ${p}\u2009%</p>`;
 }
 
@@ -48,23 +47,38 @@ export interface WizardOptions {
   onError(message: string): void;
 }
 
+/** Whether the session backup is kept in this browser (its state is stored). */
+function keptInBrowser(s: State): boolean {
+  const l = s.library;
+  return !!l && !!l.current && l.states.some((st) => st.contentId === l.current);
+}
+
+/** Start over would lose the only copy of the session backup (design D5). */
+function startOverLosesBackup(s: State): boolean {
+  return !!s.backup && !s.zipSaved && !keptInBrowser(s);
+}
+
 export class WizardView {
-  private pendingDelete: PendingDelete = null;
+  /** "start over" waits for confirmation because the backup would be lost. */
+  private confirmStartOver = false;
+  private lastPhase: State['phase']['name'] | null = null;
+  private lastFault: State['notice'] = null;
+  /** The user opened "Restore a saved backup": keep it open across re-renders. */
+  private restoreOpen = false;
+  /** Open state of "flash a different model", kept across renders. */
+  private otherOpen = false;
+
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
     root.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
-      if (btn && !btn.disabled) void this.act(btn.dataset.action!, btn.dataset.content);
+      if (btn && !btn.disabled) void this.act(btn.dataset.action!);
     });
-    root.addEventListener('submit', (ev) => {
-      const form = ev.target as HTMLFormElement;
-      if (form.id !== 'chip-name-form') return;
-      ev.preventDefault();
-      const input = form.querySelector<HTMLInputElement>('#chip-name')!;
-      // With no name stored yet, an empty field confirms the suggested name (the identified
-      // model); emptying an existing name clears it.
-      const name = input.value.trim() || (input.defaultValue === '' ? input.dataset.suggested ?? '' : '');
-      void this.run(() => this.wf.renameChip(name || null));
-    });
+    // `toggle` does not bubble.
+    root.addEventListener('toggle', (ev) => {
+      const d = ev.target as HTMLElement;
+      if (d.id === 'restore-details') this.restoreOpen = (d as HTMLDetailsElement).open;
+      if (d.id === 'other-model-details') this.otherOpen = (d as HTMLDetailsElement).open;
+    }, true);
     root.addEventListener('change', (ev) => {
       const t = ev.target as HTMLElement;
       if (t instanceof HTMLSelectElement && t.id === 'manual-select') {
@@ -88,17 +102,13 @@ export class WizardView {
     }
   }
 
-  private act(action: string, content?: string): Promise<void> {
+  private act(action: string): Promise<void> {
     const wf = this.wf;
     switch (action) {
-      case 'state-download': return this.run(async () => { const z = await wf.stateZip(content!); download(z.name, z.bytes, 'application/zip'); });
-      case 'state-restore': return this.run(() => wf.restoreState(content!));
-      case 'state-delete': return this.askDelete({ kind: 'state', contentId: content! });
-      case 'chip-delete': return this.askDelete({ kind: 'chip' });
-      case 'cancel-delete': return this.askDelete(null);
-      case 'confirm-delete': return this.run(() => this.confirmDelete());
       case 'connect': return this.run(() => wf.connect());
-      case 'disconnect': return this.run(() => wf.disconnect());
+      case 'start-over': return this.run(() => this.startOver());
+      case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; return wf.startOver(); });
+      case 'cancel-start-over': return this.run(() => { this.confirmStartOver = false; this.render(wf.state); });
       case 'backup': return this.run(() => wf.backup());
       case 'download-backup': return this.run(() => this.downloadZip());
       case 'erase-locked': return this.run(() => wf.confirmEraseLocked());
@@ -118,39 +128,34 @@ export class WizardView {
     if (!b) return;
     const zip = buildBackupZip(b, { chipName: this.wf.state.library?.chip?.name });
     download(zip.name, zip.bytes, 'application/zip');
+    this.wf.markZipSaved();
   }
 
-  private askDelete(p: PendingDelete): Promise<void> {
-    this.pendingDelete = p;
-    this.render(this.wf.state);
-    return Promise.resolve();
+  private async startOver(): Promise<void> {
+    if (startOverLosesBackup(this.wf.state)) {
+      this.confirmStartOver = true;
+      this.render(this.wf.state);
+      return;
+    }
+    this.restoreOpen = false;
+    this.otherOpen = false;
+    await this.wf.startOver();
   }
 
-  private async confirmDelete(): Promise<void> {
-    const p = this.pendingDelete;
-    this.pendingDelete = null;
-    if (p?.kind === 'state') await this.wf.deleteState(p.contentId);
-    else if (p?.kind === 'chip') await this.wf.deleteChip();
-    else this.render(this.wf.state);
-  }
-
-  /** Per-section checksums of a backup, to compare with a later read. */
+  /** Per-section checksums of the session backup, collapsed (design D9). */
   private checksums(b: Backup): Raw {
-    return html`<ul class="files-list">${BACKUP_SECTIONS.map((sec) =>
-      html`<li><span>${sec}.hex</span><span class="sha" title="SHA-256">SHA-256 ${b.sections[sec].sha256}</span></li>`)}</ul>`;
+    const sections = Object.fromEntries(BACKUP_SECTIONS.map((sec) => [sec, b.sections[sec]]));
+    return checksumDetails(sections, 'checksums of this backup', 'SHA-256 of each file in the backup ZIP; compare them with a later read.');
   }
 
   // ------------------------------------------------------------------ render
 
-  private lastPhase: State['phase']['name'] | null = null;
-
-  private render(s: State): void {
-    if (!s.library?.chip) this.pendingDelete = null;
-    const typing = this.root.querySelector<HTMLInputElement>('#chip-name');
-    const typed = typing && typing.value !== typing.defaultValue ? { value: typing.value, focused: document.activeElement === typing } : null;
+  /** The frame's markup for a state; `render` puts it into the page. */
+  markup(s: State): string {
+    if (this.confirmStartOver && !startOverLosesBackup(s)) this.confirmStartOver = false;
     const steps = this.wf.steps();
     const faulted = ['no-device', 'unsupported', 'backup-failed', 'failed'].includes(s.phase.name);
-    this.root.innerHTML = html`
+    return html`
       <ol class="steps">${STEPS.map((id, i) => {
         const st = steps[id];
         const failed = st === 'active' && faulted;
@@ -160,21 +165,56 @@ export class WizardView {
       })}</ol>
       <div class="panel">
         ${this.opts.serialSupported ? display(this.displayData(s), this.reading(s)) : ''}
-        ${s.notice ? html`<p class="notice warn" role="alert">${s.notice}</p>` : ''}
+        ${this.opts.serialSupported ? this.status(s) : ''}
+        ${this.confirmStartOver ? this.startOverConfirm() : ''}
+        ${s.notice ? notice(s.notice) : ''}
         ${this.body(s)}
       </div>`.html;
-    // A phase change can shrink the page (e.g. firmware choice -> flashing) and leave the
-    // new content above the viewport; bring its progress bar or heading back into view.
-    if (s.phase.name !== this.lastPhase) {
-      const first = this.lastPhase === null; // no jump on page load
-      this.lastPhase = s.phase.name;
-      if (!first) revealIfHidden(this.root.querySelector('.panel .progress') ?? this.root.querySelector('.panel h3'));
+  }
+
+  private render(s: State): void {
+    this.root.innerHTML = this.markup(s);
+    // Scroll rules (design D4): a new fault is brought into view; otherwise a phase change
+    // brings the active step's content (its data-focus anchor) into view. Never on page load.
+    const first = this.lastPhase === null;
+    const phaseChanged = s.phase.name !== this.lastPhase;
+    const newFault = s.notice?.level === 'fault' && s.notice !== this.lastFault;
+    this.lastPhase = s.phase.name;
+    this.lastFault = s.notice?.level === 'fault' ? s.notice : null;
+    if (first) return;
+    if (newFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
+    else if (phaseChanged) revealIfHidden(this.root.querySelector('.panel [data-focus]'), 'top');
+  }
+
+  /** Status line under the readout (design D2); absent before anything happened. */
+  private status(s: State): Raw {
+    const p = s.phase;
+    if (p.name === 'disconnected') return html``;
+    const link: StatusLineInput['link'] =
+      p.name === 'connecting' ? 'connecting'
+        : p.name === 'no-device' ? 'no-light'
+          : p.name === 'unsupported' ? 'unsupported'
+            : p.name === 'locked' ? 'locked'
+              : p.name === 'failed' && p.kind === 'connection' ? 'lost'
+                : 'connected';
+    const i: StatusLineInput = { link, busy: this.wf.busy() };
+    if (s.backup) {
+      i.zipSaved = s.zipSaved;
+      i.backup = keptInBrowser(s)
+        ? { kept: true, unchanged: s.library?.stored === 'updated' }
+        : { kept: false, word: s.device?.serial === null ? 'not kept in this browser (no serial number)' : 'not kept in this browser' };
+    } else if (s.lockedPath) {
+      i.backup = { kept: false, word: 'no backup: the locked light was erased' };
     }
-    const input = this.root.querySelector<HTMLInputElement>('#chip-name');
-    if (typed && input) {
-      input.value = typed.value;
-      if (typed.focused) input.focus();
-    }
+    return html`${statusLine(i)}${s.library?.error ? html`<p class="status-note hint">${s.library.error}</p>` : ''}`;
+  }
+
+  private startOverConfirm(): Raw {
+    return html`<div class="confirm" role="alert">
+      <p>The backup of this light is not kept in this browser and has not been saved as a ZIP. Starting over loses it.</p>
+      <p class="actions">${key('save ZIP', 'download-backup')}
+        ${key('start over without the backup', 'confirm-start-over', 'danger')}
+        ${key('cancel', 'cancel-start-over')}</p></div>`;
   }
 
   private body(s: State): Raw {
@@ -185,60 +225,52 @@ export class WizardView {
     }
     switch (p.name) {
       case 'disconnected':
-        return html`<h3>Connect the light</h3>
+        return html`<h3 data-focus>Connect the light</h3>
           <p>Remove the battery: the programming pads are usually on the driver in the head, and the adapter powers the driver through its VCC pin. Plug in the UPDI adapter and place it on the pads. ${HELP_LINK}</p>
           <p class="actions">${key('choose serial port and connect', 'connect', 'primary')}</p>`;
       case 'connecting':
-        return html`<h3>Connecting…</h3><p>Choose the adapter's serial port in the browser dialog.</p>`;
+        return html`<h3 data-focus>Connecting…</h3><p>Choose the adapter's serial port in the browser dialog.</p>`;
       case 'no-device':
-        return html`<h3>No light found</h3><p>${p.error}</p><p>Likely causes:</p>
+        return html`<h3 data-focus>No light found</h3><p>${p.error}</p><p>Likely causes:</p>
           <ul>${NO_DEVICE_CAUSES.map((c) => html`<li>${c}</li>`)}</ul>
           <p>${HELP_LINK}</p>
           <p class="actions">${key('try again', 'connect', 'primary')}</p>`;
       case 'unsupported':
-        return html`<h3>This chip is not supported</h3>
-          <p>Signature <span class="num">${p.signature}</span>${p.deviceName ? html` (${p.deviceName})` : ''} does not belong to any light in the catalog. Nothing will be written.</p>
-          <p class="actions">${key('disconnect', 'disconnect')}</p>`;
+        return html`<h3 data-focus>This chip is not supported</h3>
+          <p>Signature <span class="num">${p.signature}</span>${p.deviceName ? html` (${p.deviceName})` : ''} does not belong to any light in the catalog. Nothing will be written.</p>`;
       case 'locked':
-        return html`<h3>The light is locked</h3>
+        return html`<h3 data-focus>The light is locked</h3>
           <p>Its lock bits prevent reading memory (${p.family}, NVM P:${p.nvm}), so <strong>no backup can be made</strong>.
           Unlocking erases flash and EEPROM. After that you choose the model by hand and flash it.</p>
           <p class="actions">${key('erase flash and EEPROM without backup', 'erase-locked', 'danger')}
-          ${key('leave the light unchanged', 'decline-erase')}
-          ${key('disconnect', 'disconnect')}</p>`;
+          ${key('leave the light unchanged', 'decline-erase')}</p>`;
       case 'erasing':
-        return html`<h3>Erasing…</h3><p>Do not remove the adapter.</p>`;
+        return html`<h3 data-focus>Erasing…</h3><p>Do not remove the adapter.</p>`;
       case 'connected':
-        return html`${this.deviceLine(s)}<h3>Back up the light</h3>
-          <p>The page reads flash, EEPROM, fuses and user row and offers them as files. Flashing is enabled once the backup is complete.</p>
+        return html`<h3 data-focus>Back up the light</h3>
+          <p class="hint">The page reads flash, EEPROM, fuses and user row and offers them as a ZIP. Flashing is enabled once the backup is complete.</p>
           <p class="actions">${key('read backup', 'backup', 'primary')}</p>`;
       case 'backing-up':
-        return html`${this.deviceLine(s)}<h3>Reading backup…</h3>${progressBar(`reading ${p.section}`, p.progress.done, p.progress.total)}`;
+        return html`<h3>Reading backup…</h3>${progressBar(`reading ${p.section}`, p.progress.done, p.progress.total)}`;
       case 'backup-failed':
-        return html`${this.deviceLine(s)}<h3>Backup failed</h3><p>${p.error}</p>
+        return html`<h3 data-focus>Backup failed</h3><p>${p.error}</p>
           <p>No backup was saved. Check the adapter contact, then try again.</p>
           <p class="actions">${key('read backup again', 'backup', 'primary')}
           ${key('reconnect', 'connect')}</p>`;
       case 'flashing':
-        return html`${this.deviceLine(s)}<h3>${p.target.kind === 'update' ? `Flashing ${entryLabel(p.target.entry)}` : 'Restoring backup'}…</h3>
+        return html`<h3>${p.target.kind === 'update' ? `Flashing ${entryLabel(p.target.entry)}` : 'Restoring backup'}…</h3>
           <p>Do not remove the adapter.</p>${this.stageBar(p)}`;
       case 'verified':
-        return html`${this.deviceLine(s)}${this.result(s)}${this.backupBlock(s)}${this.restoreBlock(s)}`;
+        return html`${this.result(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
       case 'ready':
       case 'failed':
-        return html`${this.deviceLine(s)}${this.result(s)}${this.backupBlock(s)}${this.offer(s)}${this.flashBlock(s)}${this.restoreBlock(s)}`;
+        return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
     }
   }
 
   private stageBar(p: Extract<Phase, { name: 'flashing' }>): Raw {
     const names = { erase: 'chip erase', write: 'writing', verify: 'verifying', fuses: 'checking fuses' };
     return progressBar(names[p.stage], p.progress.done, p.progress.total);
-  }
-
-  private deviceLine(s: State): Raw {
-    if (!s.device) return html``;
-    return html`<p class="device-actions"><span>connected over UPDI</span>
-      <button type="button" class="link-btn" data-action="disconnect">disconnect</button></p>`;
   }
 
   /** Display text while there is no device data. */
@@ -268,6 +300,7 @@ export class WizardView {
       d.modelName = p.target.entry.name;
       d.vendor = p.target.entry.vendor;
       d.buildDate = releaseDate(p.target.release) ?? undefined;
+      d.buildStatus = { lamp: 'ok', word: `flashed ${p.target.release}` };
       return d;
     }
     const id = s.identification;
@@ -275,6 +308,12 @@ export class WizardView {
       d.modelNumber = id.version.modelNumber;
       d.buildDate = id.version.buildDate;
       if (id.version.isDevBuild) d.devSuffix = id.version.devSuffix;
+      const rel = s.manifest?.tag;
+      if (id.kind === 'identified') {
+        d.buildStatus = id.status === 'update' ? { lamp: 'up', word: `${rel} available` } : { lamp: 'ok', word: 'latest' };
+      } else if (id.kind === 'not-in-release') {
+        d.buildStatus = { lamp: 'off', word: `not in ${rel}` };
+      }
       if (id.kind !== 'not-in-release') {
         d.modelName = id.entry.name;
         d.vendor = id.entry.vendor;
@@ -283,29 +322,10 @@ export class WizardView {
     return d;
   }
 
+  /** The session backup's checksums, collapsed; the ZIP itself is on the status line. */
   private backupBlock(s: State): Raw {
-    if (s.lockedPath) {
-      return html`<section class="block"><h3>Back up</h3><p>Skipped: the light was locked and has been erased.</p></section>`;
-    }
     if (!s.backup) return html``;
-    return html`<section class="block"><h3>Backup</h3>
-      <p>One ZIP with flash, EEPROM, fuses and user row as Intel HEX plus <code>backup.json</code>. The flash can be restored with this page or avrdude; compare the checksums with a later read.</p>
-      ${this.checksums(s.backup)}
-      <p class="actions">${key('save backup (ZIP)', 'download-backup')} <span class="muted">${backupZipName(s.backup, { chipName: s.library?.chip?.name })}</span></p></section>
-      ${this.library(s)}`;
-  }
-
-  private library(s: State): Raw {
-    if (!s.library) return html``;
-    const id = s.identification;
-    const suggested = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}`
-      : s.backup?.modelNumber ?? null;
-    return librarySection({
-      view: s.library,
-      suggestedName: suggested,
-      pendingDelete: this.pendingDelete,
-      canRestore: !!this.wf.state.device && ['ready', 'failed', 'verified'].includes(s.phase.name),
-    });
+    return html`<div class="block quiet">${this.checksums(s.backup)}</div>`;
   }
 
   private identificationText(id: Identification | null, s: State): Raw {
@@ -314,11 +334,8 @@ export class WizardView {
     const dev = (v: { isDevBuild: boolean; devSuffix?: string }) => (v.isDevBuild ? html` <span class="tag">development build ${v.devSuffix}</span>` : '');
     switch (id.kind) {
       case 'identified':
-        return html`<div class="ident">
-          <p><strong>${entryLabel(id.entry)}</strong>, installed build ${id.version.buildDate}${dev(id.version)}</p>
-          ${id.status === 'update'
-            ? html`<p><strong>Update available.</strong> The light runs the build from ${id.version.buildDate}; release ${rel} is from ${s.manifest?.releaseDate}.</p>`
-            : html`<p><strong>Up to date</strong> with ${rel}. You can still reflash the same hex.</p>`}</div>`;
+        // Model, build and release status are on the display; nothing to restate.
+        return html``;
       case 'not-in-release':
         return html`<div class="ident">
           <p>Installed: model <span class="num">${id.version.modelNumber}</span>, build ${id.version.buildDate}${dev(id.version)}.</p>
@@ -343,21 +360,19 @@ export class WizardView {
     }
   }
 
-  private offer(s: State): Raw {
+  private offer(s: State, focus = false): Raw {
     if (!s.device) return html``;
     const choices = this.wf.choices();
     const other = this.wf.otherModelPending();
     const needsManual = !s.identification || s.identification.kind !== 'identified';
-    return html`<section class="block"><h3>Firmware</h3>
+    return html`<section class="block" ${focus ? html`data-focus` : ''}><h3>Firmware</h3>
       ${this.identificationText(s.identification, s)}
       ${s.identification?.kind === 'manual' && s.identification.reason === 'empty'
         ? html`<p class="hint">An empty light cannot blink its model number. If you made a backup earlier, its file names start with the model number, e.g. <span class="num">0281</span>_avr32dd20_…_flash.hex. You can also restore that backup below.</p>`
         : needsManual ? html`<p class="hint">To read the model number from the light: from Off, click the button 15 or more times. The light blinks its model number, then the build date. Each digit is a group of blinks; 0 is one short blink.</p>` : ''}
-      <label class="field">${needsManual ? 'model' : 'flash a different model instead'} (only ${s.device.mcu} models are listed)
-        <select id="manual-select">
-          <option value="">${needsManual ? 'choose a model' : 'keep the identified model'}</option>
-          ${choices.map((e) => html`<option value="${e.file}" ${s.selected?.file === e.file ? 'selected' : ''}>${entryLabel(e)}</option>`)}
-        </select></label>
+      ${needsManual ? this.modelSelect(s, choices, 'model', 'choose a model')
+        : html`<details class="other-model" id="other-model-details" ${other || this.otherOpen ? 'open' : ''}><summary>flash a different model</summary>
+          ${this.modelSelect(s, choices, 'model', 'keep the identified model')}</details>`}
       ${other && !s.otherModelConfirmed ? html`<div class="confirm" role="alert">
         <p>The light identified itself as model <span class="num">${other.identified}</span>, but you chose <span class="num">${other.selected}</span>. Flashing firmware for another light can make it misbehave or not turn on.</p>
         <p class="actions">${key(`flash ${other.selected} instead of ${other.identified}`, 'confirm-other', 'danger')}</p></div>` : ''}
@@ -365,20 +380,44 @@ export class WizardView {
     </section>`;
   }
 
+  private modelSelect(s: State, choices: ManifestEntry[], label: string, none: string): Raw {
+    return html`<label class="field">${label} (only ${s.device!.mcu} models are listed)
+        <select id="manual-select">
+          <option value="">${none}</option>
+          ${choices.map((e) => html`<option value="${e.file}" ${s.selected?.file === e.file ? 'selected' : ''}>${entryLabel(e)}</option>`)}
+        </select></label>`;
+  }
+
+  /**
+   * Flash key label: the release, which is what changes. The model only when it
+   * is not the identified one (chosen by hand, or a different model).
+   */
+  private flashLabel(s: State): string {
+    const sel = s.selected;
+    if (!sel) return 'flash';
+    const id = s.identification;
+    const rel = s.manifest?.tag;
+    if (id?.kind === 'identified' && sel.file === id.entry.file && rel) {
+      return id.status === 'up-to-date' ? `flash ${rel} again` : `flash ${rel}`;
+    }
+    const other = this.wf.otherModelPending();
+    return other ? `flash ${entryLabel(sel)} (different model)` : `flash ${entryLabel(sel)}`;
+  }
+
   private flashBlock(s: State): Raw {
     const blocker = this.wf.flashBlocker();
     const sel = s.selected;
     return html`<section class="block"><h3>Flash</h3>
-      <p class="notice">Flashing starts with a chip erase. The light's settings (EEPROM) are reset to the firmware defaults and are not restored from the backup, because the settings layout can change between versions. Fuses are not changed.</p>
+      <p class="hint">Flashing starts with a chip erase. The light's settings (EEPROM) are reset to the firmware defaults and are not restored from the backup, because the settings layout can change between versions. Fuses are not changed.</p>
       ${sel && isExperimentalMcu(sel.mcu) ? html`<p class="caution"><span class="tag">experimental</span> Flashing ${sel.mcu} with this page has not yet been confirmed on real hardware. Keep your backup.</p>` : ''}
-      <p class="actions">${key(sel ? `flash ${entryLabel(sel)}` : 'flash', 'flash', s.phase.name === 'failed' ? 'plain' : 'primary', !!blocker)}</p>
+      <p class="actions">${key(this.flashLabel(s), 'flash', s.phase.name === 'failed' ? 'plain' : 'primary', !!blocker)}</p>
       ${blocker ? html`<p class="muted">${blocker}</p>` : ''}</section>`;
   }
 
   private restoreBlock(s: State): Raw {
     if (!s.backup && !s.lockedPath) return html``;
     const p = s.restorePending;
-    return html`<details class="block" ${p ? 'open' : ''}><summary>Restore a saved backup</summary>
+    return html`<details class="block quiet" id="restore-details" ${p || this.restoreOpen ? 'open' : ''}><summary>Restore a saved backup</summary>
       <p>Choose a backup ZIP saved by this page, or a <code>…_flash.hex</code> from an older backup. Only the flash is written, and only backups for ${s.device?.mcu} are accepted.</p>
       <input type="file" id="restore-file" accept=".zip,.hex">
       ${p ? html`<div class="confirm" role="alert">
@@ -390,15 +429,14 @@ export class WizardView {
     const p = s.phase;
     if (p.name === 'verified') {
       const what = p.target.kind === 'update' ? `${entryLabel(p.target.entry)} from ${p.target.release}` : `the backup (${p.target.label})`;
-      return html`<div class="result ok" role="status"><h3><span class="lamp ok" aria-hidden="true"></span>Done: flashed and verified</h3>
+      return html`<div class="result ok" role="status" data-focus><h3><span class="lamp ok" aria-hidden="true"></span>Done: flashed and verified</h3>
         <p>The light now runs ${what}. The flash was read back and matches.</p>
         <p>${p.fusesUnchanged === true ? 'Fuses are unchanged.' : p.fusesUnchanged === false ? html`<strong>Fuses differ from the backup.</strong> The page never writes fuses; compare the fuse backup with avrdude.` : 'Fuses were not compared (no backup of this light).'}</p>
         <p>Settings are reset to defaults.</p>
-        <p class="actions">${key('flash something else', 'choose-again')}
-        ${key('disconnect', 'disconnect')}</p></div>`;
+        <p class="actions">${key('flash something else', 'choose-again')}</p></div>`;
     }
     if (p.name === 'failed') {
-      return html`<div class="result bad" role="alert"><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Verify failed' : 'Flashing was interrupted'}</h3>
+      return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Verify failed' : 'Flashing was interrupted'}</h3>
         <p>${p.error}</p>
         <p>The light can still be reached over UPDI. ${p.kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>
         <p class="actions">${p.kind === 'connection' ? html`${key('reconnect', 'connect', 'primary')}` : ''}

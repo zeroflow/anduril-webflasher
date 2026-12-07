@@ -7,7 +7,7 @@
  * Roles, one meaning each:
  *   accent       primary key and keyboard focus only (set C, instrument blue)
  *   lamp-ok      verified / done
- *   lamp-active  working, and the Version Check blink dots
+ *   lamp-active  working, the up arrow of an update waiting to be flashed, and the Version Check blink dots
  *   lamp-fault   error, destructive action
  */
 
@@ -164,6 +164,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .lamp.ok { background: var(--lamp-ok); }
 .lamp.active { background: var(--lamp-active); }
 .lamp.fault { background: var(--lamp-fault); }
+.lamp-word { display: inline-flex; align-items: center; gap: 0.45rem; }
 
 /* ---------------------------------------------------------------- wizard */
 
@@ -183,16 +184,36 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .panel { min-width: 0; }
 .panel > h3 { margin-top: 1.25rem; }
+.panel [data-focus] { scroll-margin-top: 1rem; }
 .block { border-top: 1px solid var(--frame); padding-top: 1rem; margin-top: 1.25rem; }
-details.block summary { cursor: pointer; font-weight: 640; }
+details.block summary, details.sums summary { cursor: pointer; font-weight: 640; }
 details.block[open] summary { margin-bottom: 0.5rem; }
+/* Optional extras at the end of a step: lighter rule, smaller summary. */
+.block.quiet { border-top-style: dashed; padding-top: 0.6rem; margin-top: 1rem; font-size: 0.9375rem; }
+.block.quiet summary { font-weight: 560; }
 
-.notice { border: 1px solid var(--frame); padding: 0.6rem 0.8rem; }
-.notice.warn { border: 2px solid var(--housing-ink); }
+/* Status line under the readout (rework-page-hierarchy D2): link, backup, ZIP, standing keys. */
+.status-line {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem;
+  border: 1px solid var(--frame); border-top: 0; padding: 0.55rem 0.9rem; background: var(--housing);
+}
+.status-line p { margin: 0; max-width: none; }
+.status-lamps { display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; font-size: 0.9375rem; font-weight: 560; }
+.status-link { font-weight: 400; margin-left: 0.25rem; }
+.status-keys { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.status-keys button { min-height: 2.25rem; padding: 0.3rem 0.85rem; }
+.status-note { margin: 0.4rem 0 0; font-size: 0.9375rem; }
+
+/* Notices: faults framed in the fault colour with lamp and word; information stays quiet. */
+.notice { padding: 0.6rem 0.8rem; margin-top: 1rem; }
+.notice.info { border: 1px solid var(--frame); }
+.notice.fault { display: flex; align-items: flex-start; gap: 0.7rem; border: 2px solid var(--lamp-fault); scroll-margin: 1rem; }
+.notice.fault .lamp { margin-top: 0.3rem; }
+.notice.fault p { margin: 0; }
+.notice-word { color: var(--fault-ink); margin-right: 0.3rem; }
 .confirm { border: 2px solid var(--lamp-fault); padding: 0.75rem 0.9rem; margin-top: 0.75rem; }
 .caution { font-weight: 640; }
-.hint { color: var(--housing-muted); }
-.device-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: baseline; margin: 0.6rem 0 0; font-size: 0.9375rem; }
+.hint { color: var(--housing-muted); font-size: 0.9375rem; }
 
 /* Backup library: name field, stored states, file picker styled as a key. */
 .name-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; margin-top: 0.75rem; }
@@ -207,8 +228,11 @@ table.states { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
 .states td[data-label="date"], .states td[data-label="model"], .states td[data-label="version"] { white-space: nowrap; }
 .states .state-first { display: block; font-size: 0.875rem; }
 .states td[data-label="date"] .tag { display: table; margin-top: 0.2rem; }
-.states .state-sums { font-size: 0.875rem; }
-.states .sum { white-space: nowrap; }
+.states .state-sums { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.875rem; }
+.states .sum { white-space: nowrap; display: inline-flex; align-items: center; }
+.states details.sums { margin-top: 0.2rem; }
+.states details.sums summary { font-size: 0.8125rem; font-weight: 400; color: var(--housing-muted); }
+.states .sums-list { grid-template-columns: auto minmax(0, 1fr); }
 .states .keys { display: flex; gap: 0.25rem 0.9rem; white-space: nowrap; }
 .states .confirm-row td { padding-top: 0; }
 .states .confirm-row .confirm { margin-top: 0.25rem; }
@@ -221,21 +245,38 @@ table.states { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
   .states td::before { content: attr(data-label); color: var(--housing-muted); font-size: 0.875rem; }
   .states td > * { grid-column: 2; justify-self: start; }
   .states .keys { flex-wrap: wrap; white-space: normal; }
+  .states .sums-list { grid-template-columns: minmax(0, 1fr); gap: 0 0; }
+  .states .sums-list dd { margin-bottom: 0.3rem; }
   .states .confirm-row { padding-top: 0; }
   .states .confirm-row td { display: block; }
   .states .confirm-row td::before { content: none; }
 }
-/* Overview of all stored lights: one expandable row per light. */
-.overview { background: var(--panel); border: 1px solid var(--frame); padding: 1rem 1.5rem; }
+/* Overview of all stored lights: one expandable row per light. The name is the row's
+   heading; the facts sit below it in fixed columns that align across rows (D6). */
+.overview { background: var(--panel); border: 1px solid var(--frame); padding: 1rem 1.5rem; container-type: inline-size; }
 .overview > .actions:first-child, .overview > p:first-child { margin-top: 0; }
+.persist { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.75rem; font-weight: 560; max-width: none; }
+.persist .hint { font-weight: 400; }
 .chip-list { list-style: none; padding: 0; margin: 0.75rem 0 0; max-width: none; border-top: 1px solid var(--frame); }
 .chip-list > li { border-bottom: 1px solid var(--frame); }
-details.chip > summary { cursor: pointer; padding: 0.6rem 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; }
+details.chip > summary { cursor: pointer; padding: 0.7rem 0 0.7rem 1.4rem; position: relative; list-style: none; }
 details.chip > summary::marker, details.chip > summary::-webkit-details-marker { display: none; }
-details.chip > summary::before { content: '▸'; display: inline-block; width: 0.8rem; color: var(--housing-muted); }
+details.chip > summary::before { content: '▸'; position: absolute; left: 0.1rem; top: 0.75rem; color: var(--housing-muted); }
 details.chip[open] > summary::before { content: '▾'; }
-.chip-name { font-weight: 640; }
-.chip-facts { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; color: var(--housing-muted); font-size: 0.9375rem; margin-left: auto; }
+.chip-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; }
+.chip-name { font-size: 1.125rem; font-weight: 640; margin: 0; overflow-wrap: anywhere; }
+.chip-facts {
+  display: grid; grid-template-columns: 8rem minmax(0, 21rem) 7rem 11rem; gap: 0.15rem 1.5rem;
+  margin-top: 0.3rem; font-size: 0.9375rem;
+}
+.fact { display: flex; flex-direction: column; min-width: 0; }
+.fact-label { font-size: 0.8125rem; color: var(--housing-muted); }
+.fact-value { overflow-wrap: anywhere; }
+@container (max-width: 40rem) {
+  .chip-facts { grid-template-columns: 1fr; gap: 0.1rem; }
+  .fact { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0 0.75rem; }
+  .fact-label { font-size: 0.875rem; }
+}
 .chip-body { padding: 0 0 1rem 1.4rem; }
 .chip-body .name-form { margin-top: 0; }
 .file-key {
@@ -247,8 +288,10 @@ details.chip[open] > summary::before { content: '▾'; }
 .file-key:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 .tag { display: inline-block; font-size: 0.8125rem; font-weight: 600; padding: 0 0.4rem; border: 1px solid currentColor; }
+/* Marker tags for the current item ("connected", "this backup"): set in reverse, like the active step. */
+.tag.mark { background: var(--housing-ink); color: var(--housing); border-color: var(--housing-ink); }
 
-.result { padding: 1rem 1.1rem; margin-bottom: 0.5rem; border: 2px solid var(--frame); }
+.result { padding: 1rem 1.1rem; margin: 1rem 0 0.5rem; border: 2px solid var(--frame); }
 .result.ok { border-color: var(--lamp-ok); }
 .result.bad { border-color: var(--lamp-fault); }
 .result h3 { display: flex; align-items: center; gap: 0.6rem; margin-top: 0; }
@@ -264,9 +307,18 @@ details.chip[open] > summary::before { content: '▾'; }
 }
 .progress-text { font-size: 0.9375rem; color: var(--housing-muted); margin-top: 0.35rem; }
 
-.files-list { list-style: none; padding: 0; margin: 0.5rem 0; }
-.files-list li { padding: 0.3rem 0; border-bottom: 1px solid var(--frame); overflow-wrap: anywhere; }
-.sha { display: block; font-size: 0.8125rem; color: var(--housing-muted); overflow-wrap: anywhere; }
+/* Checksums: collapsed full values, short ones with a fingerprint mark (D8/D9). */
+details.sums summary { font-size: 0.9375rem; }
+.sums-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.2rem 0.9rem; margin: 0.4rem 0 0; }
+.sums-list dt { font-size: 0.875rem; }
+.sums-list dd { margin: 0; }
+.sha { font-size: 0.8125rem; color: var(--housing-muted); overflow-wrap: anywhere; }
+.fp {
+  display: inline-grid; grid-template-columns: repeat(8, 0.3rem); grid-auto-rows: 0.3rem; gap: 1px;
+  padding: 1px; border: 1px solid currentColor; vertical-align: middle; margin: 0 0.3rem 0 0.25rem;
+}
+.fp i { display: block; }
+.fp i.on { background: currentColor; }
 
 /* ---------------------------------------------------------------- display */
 
@@ -281,17 +333,30 @@ details.chip[open] > summary::before { content: '▾'; }
 .readout dt { color: var(--display-muted); }
 .readout dd { margin: 0; font-weight: 560; letter-spacing: 0.02em; }
 .display .tag { color: var(--display-muted); }
-.display-name { margin: 0.6rem 0 0; font-size: 1.0625rem; font-weight: 560; letter-spacing: 0.03em; }
-.display-vendor { color: var(--display-muted); font-weight: 400; margin-right: 0.15em; }
+.display-vendor { color: var(--display-muted); font-weight: 400; }
 .display-model-none { font-size: 3.25rem; font-stretch: 75%; color: var(--display-muted); line-height: 1; letter-spacing: 0.2em; }
 
-.blink { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 1rem; align-items: start; }
-/* equal columns: a digit with many blink dots (e.g. 8) must not widen only its own column */
-.blink-digit { display: inline-flex; flex-direction: column; align-items: center; gap: 0.35rem; }
+/* Version Check: model in large digits, the build date small below it. Each digit
+   has a fixed-width cell; its flashes are dots in rows of five, 0 a short bar. */
+.display-blinks { --dot: 0.5rem; --dot-gap: 3px; }
+.display-caption { margin: 0 0 0.3rem; font-size: 0.75rem; letter-spacing: 0.08em; color: var(--display-muted); }
+.display-caption:not(:first-child) { margin-top: 0.75rem; }
+.blink { display: inline-flex; flex-wrap: wrap; align-items: start; gap: 0.5rem 1rem; --cell: calc(5 * var(--dot) + 4 * var(--dot-gap)); }
+.blink-digit { display: inline-flex; flex-direction: column; align-items: center; gap: 0.35rem; width: var(--cell); }
 .blink-char { font-size: 3.25rem; font-weight: 600; font-stretch: 75%; line-height: 1; font-variant-numeric: tabular-nums; }
-.blink-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; max-width: 4.4rem; min-height: calc(1.1rem + 3px); align-content: flex-start; }
-.dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--lamp-active); }
-.dot.zero { width: 0.28rem; height: 0.28rem; margin-top: 0.11rem; }
+.blink-dots { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: var(--dot-gap); width: var(--cell); min-height: calc(2 * var(--dot) + var(--dot-gap)); }
+.dot { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--lamp-active); }
+.dot.zero { width: calc(1.4 * var(--dot)); height: max(2px, calc(0.4 * var(--dot))); border-radius: 1px; margin-top: calc(0.3 * var(--dot)); }
+.blink.small { --dot: 0.25rem; --dot-gap: 2px; gap: 0.35rem 0.3rem; }
+.blink.small .blink-char { font-size: 1.25rem; font-stretch: 85%; }
+.blink.small .blink-digit { gap: 0.2rem; }
+.blink-group { display: inline-flex; gap: 0.3rem; }
+.blink-sep { font-size: 1.25rem; line-height: 1; color: var(--display-muted); }
+.display .lamp-word { gap: 0.4rem; }
+/* "update available": an amber up arrow, distinct from lamps and blink dots. */
+.up-arrow { width: 0.75rem; height: 0.65rem; background: var(--lamp-active); clip-path: polygon(50% 0, 100% 100%, 0 100%); flex: none; }
+.other-model { margin-top: 0.5rem; }
+.other-model > summary { cursor: pointer; color: var(--housing-muted); font-size: 0.9375rem; }
 
 /* ---------------------------------------------------------------- catalog */
 

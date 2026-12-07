@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { librarySection, stateTable } from '../src/ui/library-view';
+import { stateTable } from '../src/ui/library-view';
 import { formatSeen } from '../src/lib/backup';
 import type { LibraryView } from '../src/workflow/machine';
 import type { StoredState } from '../src/lib/library';
@@ -20,48 +20,7 @@ const view = (over: Partial<LibraryView> = {}): LibraryView => ({
   stored: 'added', current: 'c', error: null, persistence: 'persistent', ...over,
 });
 
-describe('library section', () => {
-  it('lists states in the table in the given (newest first) order, with the wizard\'s extras', () => {
-    const out = librarySection({ view: view(), suggestedName: '0631 sofirn-sp10-pro', pendingDelete: null, canRestore: true }).html;
-    expect(out.indexOf('2026-12-07 10:55')).toBeLessThan(out.indexOf('2026-06-01 09:00'));
-    expect(out).toContain('3 stored states');
-    expect(out).toContain('this backup');
-    expect(out).toContain('placeholder="0631 sofirn-sp10-pro"');
-    expect(out).toContain('kept in this browser');
-    expect(out.match(/data-action="state-restore"/g)).toHaveLength(3);
-    expect(out).toContain('<table class="states">');
-  });
-
-  it('drops the "kept in this browser" line once the session\'s state is gone', () => {
-    const out = librarySection({ view: view({ current: 'gone' }), suggestedName: null, pendingDelete: null, canRestore: true }).html;
-    expect(out).not.toContain('kept in this browser');
-  });
-
-  it('asks before deleting, naming what is deleted', () => {
-    const one = librarySection({ view: view(), suggestedName: null, pendingDelete: { kind: 'state', contentId: 'b' }, canRestore: true }).html;
-    expect(one.match(/class="confirm"/g)).toHaveLength(1);
-    expect(one).toContain('delete this backup');
-    const chip = librarySection({ view: view({ chip: { ...view().chip!, name: 'DA1K living room' } }), suggestedName: null, pendingDelete: { kind: 'chip' }, canRestore: true }).html;
-    expect(chip).toContain('Delete DA1K living room with its name and all 3 stored backups');
-  });
-
-  it('shows storage errors and disabled restores; export, import and persistence live in the overview', () => {
-    const out = librarySection({ view: view({ persistence: 'may-be-cleared', error: 'The backup was not kept in this browser: x.' }), suggestedName: null, pendingDelete: null, canRestore: false }).html;
-    expect(out).toContain('role="alert">The backup was not kept');
-    expect(out).toMatch(/data-action="state-restore" data-content="c" disabled/);
-    expect(out).not.toContain('library-export');
-    expect(out).not.toContain('library-import');
-    expect(out).not.toContain('may clear these backups');
-    expect(out).toContain('<a href="#backups">all backups in this browser</a>');
-  });
-
-  it('shows no list for a chip without stored states', () => {
-    const out = librarySection({ view: view({ chip: null, states: [], stored: null }), suggestedName: null, pendingDelete: null, canRestore: true }).html;
-    expect(out).not.toContain('states-list');
-    expect(out).not.toContain('chip-name');
-    expect(out).toContain('href="#backups"');
-  });
-
+describe('seen times', () => {
   it('formats seen times as local date and minute', () => {
     expect(formatSeen(new Date(2026, 11, 7, 9, 5, 59))).toBe('2026-12-07 09:05');
   });
@@ -93,9 +52,28 @@ describe('state table', () => {
     const r = rows(stateTable(states).html);
     expect(cells(r[1])[3][1]).toMatch(/<span class="tag">empty<\/span>/);
     expect(cells(r[0])[3][1]).not.toContain('empty');
-    const text = (h: string) => h.replace(/<[^>]+>/g, '');
-    expect(text(cells(r[0])[3][1])).toBe('flash f1c00000, EEPROM eec00000');
+    const sums = (h: string) => h.slice(0, h.indexOf('<details')).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    expect(sums(cells(r[0])[3][1])).toBe('flash f1c00000EEPROM eec00000');
     expect(cells(r[2])[3][1]).toContain('f1a00000');
+    expect(cells(r[0])[3][1].match(/class="fp"/g)).toHaveLength(2);
+  });
+
+  it('two states that differ only in EEPROM: equal flash marks, different EEPROM marks (task 5.2)', () => {
+    const flash = 'ab12'.padEnd(64, '0');
+    const a = st('a', new Date(2026, 0, 1), { sections: { flash: { address: 0, size: 1, sha256: flash }, eeprom: { address: 0, size: 1, sha256: '1111'.padEnd(64, '0') } } as StoredState['sections'] });
+    const b = st('b', new Date(2026, 0, 2), { sections: { flash: { address: 0, size: 1, sha256: flash }, eeprom: { address: 0, size: 1, sha256: '2222'.padEnd(64, '0') } } as StoredState['sections'] });
+    const marks = (row: string) => [...row.matchAll(/<span class="fp"[^>]*>[\s\S]*?<\/span>/g)].map((m) => m[0]);
+    const [ra, rb] = rows(stateTable([b, a]).html);
+    expect(marks(ra)[0]).toBe(marks(rb)[0]);
+    expect(marks(ra)[1]).not.toBe(marks(rb)[1]);
+  });
+
+  it('keeps the full checksums of each state collapsed', () => {
+    const r = rows(stateTable(states).html);
+    const cell = cells(r[0])[3][1];
+    expect(cell).toMatch(/<details class="sums"><summary>checksums<\/summary>/);
+    expect(cell).toContain('f1c'.padEnd(64, '0'));
+    expect(cell).toContain('eec'.padEnd(64, '0'));
   });
 
   it('offers restore only when asked to, enabled or disabled', () => {
@@ -106,7 +84,7 @@ describe('state table', () => {
 
   it('marks the current state and adds the chip to actions for the overview', () => {
     const out = stateTable(states, { current: 'b', chipId: 'attiny1616:AA' }).html;
-    expect(out.match(/this backup/g)).toHaveLength(1);
+    expect(out.match(/<span class="tag mark">this backup<\/span>/g)).toHaveLength(1);
     expect(out).toMatch(/<tr class="current">\s*<td data-label="date"><span class="num">2026-06-01 09:00/);
     expect(out).toContain('data-action="state-download" data-content="a" data-chip="attiny1616:AA"');
   });

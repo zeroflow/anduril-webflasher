@@ -1,25 +1,16 @@
 /**
- * Backup library section of the backup step (design D8). Pure string templates; the
- * wizard handles the actions (`data-action`, `data-content`).
+ * Stored-state table, shared by every light in the overview (change add-backup-overview D3,
+ * rework-page-hierarchy D7–D9). Pure string templates; the overview handles the actions
+ * (`data-action`, `data-content`, `data-chip`).
  */
-import { formatSeen } from '../lib/backup';
+import { BACKUP_SECTIONS, formatSeen } from '../lib/backup';
 import type { StoredState } from '../lib/library';
-import type { LibraryView } from '../workflow/machine';
 import { html, type Raw } from './dom';
-import { key } from './panel';
+import { checksumDetails, shortSum } from './panel';
 
 /** What the UI holds besides the workflow state: a delete waiting for confirmation. */
 /** In the overview it names the chip (`chipId`); in the wizard it is the connected one. */
 export type PendingDelete = { kind: 'state'; contentId: string; chipId?: string } | { kind: 'chip'; chipId?: string } | null;
-
-export interface LibrarySectionInput {
-  view: LibraryView;
-  /** Suggested name (the identified model), shown as placeholder. */
-  suggestedName: string | null;
-  pendingDelete: PendingDelete;
-  /** Restores possible now (workflow in a state that allows writing). */
-  canRestore: boolean;
-}
 
 export interface StateTableOptions {
   /** Restore action: offered (enabled or disabled) only for the connected light; absent: none. */
@@ -43,8 +34,11 @@ function seenCell(st: StoredState): Raw {
 }
 
 function contentCell(st: StoredState): Raw {
-  const sums = html`<span class="state-sums" title="first digits of the SHA-256 of flash and EEPROM, to tell states apart"><span class="sum">flash <span class="num">${st.sections.flash.sha256.slice(0, 8)}</span></span>, <span class="sum">EEPROM <span class="num">${st.sections.eeprom.sha256.slice(0, 8)}</span></span></span>`;
-  return st.flashEmpty ? html`<span class="tag">empty</span> ${sums}` : sums;
+  // Fingerprint marks plus the first hex digits tell states apart; the full SHA-256 of
+  // every section is collapsed below (design D8/D9).
+  const sums = html`<span class="state-sums" title="first digits of the SHA-256 of flash and EEPROM, to tell states apart">${shortSum('flash', st.sections.flash.sha256)}${shortSum('EEPROM', st.sections.eeprom.sha256)}</span>`;
+  const full = Object.fromEntries(BACKUP_SECTIONS.filter((sec) => st.sections[sec]).map((sec) => [sec, st.sections[sec]]));
+  return html`${st.flashEmpty ? html`<span class="tag">empty</span> ` : ''}${sums}${checksumDetails(full)}`;
 }
 
 function stateRow(st: StoredState, o: StateTableOptions): Raw {
@@ -54,7 +48,7 @@ function stateRow(st: StoredState, o: StateTableOptions): Raw {
   const model = st.flashEmpty ? html`<span class="muted">no firmware</span>` : st.modelNumber ? html`<span class="num">${st.modelNumber}</span>` : html`<span class="muted">unknown</span>`;
   const version = st.versionString ? html`<span class="num">${st.versionString}</span>` : html`<span class="muted">–</span>`;
   const row = html`<tr${st.contentId === o.current ? html` class="current"` : ''}>
-    <td data-label="date">${seenCell(st)}${st.contentId === o.current ? html` <span class="tag">this backup</span>` : ''}</td>
+    <td data-label="date">${seenCell(st)}${st.contentId === o.current ? html` <span class="tag mark">this backup</span>` : ''}</td>
     <td data-label="model">${model}</td>
     <td data-label="version">${version}</td>
     <td data-label="content">${contentCell(st)}</td>
@@ -82,41 +76,4 @@ export function stateTable(states: StoredState[], o: StateTableOptions = {}): Ra
     ${o.caption ? html`<caption class="visually-hidden">${o.caption}</caption>` : ''}
     <thead><tr>${COLUMNS.map((c) => html`<th scope="col">${c}</th>`)}</tr></thead>
     <tbody>${states.map((st) => stateRow(st, o))}</tbody></table></div>`;
-}
-
-function storedLine(v: LibraryView): Raw {
-  // The session's state may have been deleted since (here or in the overview).
-  if (!v.states.some((st) => st.contentId === v.current)) return html``;
-  if (v.stored === 'added') return html`<p>This backup is kept in this browser.</p>`;
-  if (v.stored === 'updated') return html`<p>This backup is already kept in this browser: the light has not changed since an earlier backup.</p>`;
-  return html``;
-}
-
-export function librarySection(i: LibrarySectionInput): Raw {
-  const v = i.view;
-  const chip = v.chip;
-  return html`<section class="block library" aria-labelledby="library-title"><h3 id="library-title">Backups of this light in this browser</h3>
-    ${v.error ? html`<p class="caution" role="alert">${v.error}</p>` : ''}
-    ${storedLine(v)}
-    ${chip ? html`
-      <form id="chip-name-form" class="name-form">
-        <label class="field">name of this light
-          <input type="text" id="chip-name" maxlength="60" autocomplete="off" value="${chip.name ?? ''}" placeholder="${i.suggestedName ?? 'e.g. DA1K living room'}" data-suggested="${i.suggestedName ?? ''}"></label>
-        <button type="submit">${chip.name ? 'rename' : 'save name'}</button>
-      </form>
-      ${v.states.length
-        ? html`<p class="muted">${v.states.length} stored ${v.states.length === 1 ? 'state' : 'states'} of this light, newest first. Restoring writes the flash only.</p>
-          ${stateTable(v.states, {
-            restore: i.canRestore ? 'enabled' : 'disabled',
-            current: v.current,
-            pendingDelete: i.pendingDelete?.kind === 'state' ? i.pendingDelete.contentId : null,
-            caption: 'Stored states of this light',
-          })}`
-        : html`<p class="muted">No backups of this light are stored.</p>`}` : ''}
-    <p class="actions">${chip ? key('delete this light', 'chip-delete') : ''}
-      <a href="#backups">all backups in this browser</a></p>
-    ${i.pendingDelete?.kind === 'chip' && chip ? html`<div class="confirm" role="alert">
-      <p>Delete ${chip.name ?? 'this light'} with its name and all ${v.states.length} stored ${v.states.length === 1 ? 'backup' : 'backups'} from this browser?</p>
-      <p class="actions">${confirmKey('delete this light and its backups')} ${cancelKey()}</p></div>` : ''}
-  </section>`;
 }

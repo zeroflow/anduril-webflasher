@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Workflow, type WorkflowDeps } from '../src/workflow/machine';
+import { WizardView } from '../src/ui/wizard-view';
+import { MemoryLibrary } from '../src/lib/library';
+import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
+import { parseIntelHex } from '../src/lib/ihex';
+import type { ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
+
+const ROOT = join(__dirname, '..', 'public');
+const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
+const hexOf = (e: ManifestEntry) => parseIntelHex(readFileSync(join(ROOT, 'releases', manifest.tag, 'hex', e.file), 'utf8')).data;
+
+function firmware(model: string, date: string): Uint8Array {
+  const img = new Uint8Array(0x1000).fill(0x5a);
+  img.set(new TextEncoder().encode(`${model}.${date}\0`), 0x80);
+  return img;
+}
+
+/** A wizard on a stub root: only `markup()` is used, no DOM needed. */
+function setup(opts: FakeOptions = {}, extra: Partial<WorkflowDeps> = {}) {
+  const wf = new Workflow({
+    programmer: async () => new FakeProgrammer({ flash: firmware('0631', '2025-01-01'), ...opts }),
+    loadHex: async (e) => hexOf(e),
+    ...extra,
+  });
+  wf.setManifest(manifest);
+  const root = { addEventListener() {}, innerHTML: '', querySelector: () => null } as unknown as HTMLElement;
+  const view = new WizardView(root, wf, { serialSupported: true, onError: () => {} });
+  return { wf, view, out: () => view.markup(wf.state) };
+}
+
+describe('wizard frame: status line', () => {
+  it('is absent before connecting; then shows the link, and after the backup the kept state, the ZIP state and both keys', async () => {
+    const t = setup({}, { library: new MemoryLibrary() });
+    expect(t.out()).not.toContain('status-line');
+    await t.wf.connect();
+    expect(t.out()).toContain('UPDI connected');
+    expect(t.out()).not.toContain('data-action="download-backup"');
+    await t.wf.backup();
+    const out = t.out();
+    expect(out).toContain('kept in this browser');
+    expect(out).toContain('ZIP not saved');
+    expect(out).toContain('data-action="download-backup"');
+    expect(out).toMatch(/data-action="start-over"\s*>/);
+    t.wf.markZipSaved();
+    expect(t.out()).toContain('ZIP saved');
+  });
+
+  it('says the backup is not kept without a library, and has no disconnect link', async () => {
+    const t = setup();
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.out()).toContain('not kept in this browser');
+    expect(t.out()).not.toContain('disconnect');
+  });
+
+  it('shows only the link and start over when no light was found', async () => {
+    const t = setup({ absent: true });
+    await t.wf.connect();
+    expect(t.wf.state.phase.name).toBe('no-device');
+    expect(t.out()).toContain('no light found');
+    expect(t.out()).toContain('data-action="start-over"');
+  });
+});
+
+describe('wizard frame: notices', () => {
+  it('renders a refusal as a fault with lamp and word, and information quietly', async () => {
+    const t = setup({ mcu: 'avr32dd20', flash: firmware('0281', '2025-01-01') });
+    await t.wf.connect();
+    await t.wf.backup();
+    await t.wf.restoreFile('x_attiny1616_20261206-210509_flash.hex', new TextEncoder().encode(':00000001FF\n'));
+    const out = t.out();
+    expect(out).toContain('class="notice fault" role="alert"');
+    expect(out).toContain('<strong class="notice-word">refused</strong> the backup is for attiny1616, but the connected light has avr32dd20.');
+    expect(out).toContain('class="lamp fault"');
+    t.wf.notify('connect first', 'info');
+    expect(t.out()).toContain('<p class="notice info" role="status">connect first</p>');
+  });
+
+  it('an error without "Refused:" is labelled "error"', () => {
+    const t = setup();
+    t.wf.notify('The serial port could not be opened.');
+    expect(t.out()).toContain('<strong class="notice-word">error</strong> The serial port could not be opened.');
+  });
+});
+
+describe('wizard frame: expected path only (task 3.1)', () => {
+  it('in "ready" has no library block, the checksums are collapsed and the firmware choice is the focus anchor', async () => {
+    const t = setup({}, { library: new MemoryLibrary() });
+    await t.wf.connect();
+    await t.wf.backup();
+    const out = t.out();
+    expect(out).not.toContain('library-title');
+    expect(out).not.toContain('<table class="states">');
+    expect(out).not.toContain('chip-name');
+    const sums = out.slice(out.indexOf('<details class="sums">'));
+    expect(sums).toContain('checksums of this backup');
+    for (const sec of ['flash', 'eeprom', 'fuses', 'userrow']) expect(sums).toContain(t.wf.state.backup!.sections[sec as 'flash'].sha256);
+    expect(out.slice(0, out.indexOf('<details class="sums">'))).not.toContain('SHA-256');
+    expect(out).toMatch(/<section class="block" data-focus><h3>Firmware<\/h3>/);
+  });
+});
+
+describe('wizard frame: start over', () => {
+  it('asks for confirmation only when the backup would be lost', async () => {
+    const t = setup(); // no library: the backup is not kept
+    await t.wf.connect();
+    await t.wf.backup();
+    await (t.view as any).act('start-over');
+    expect(t.wf.state.phase.name).toBe('ready');
+    expect(t.out()).toContain('Starting over loses it');
+    expect(t.out()).toContain('data-action="confirm-start-over"');
+    t.wf.markZipSaved();
+    expect(t.out()).not.toContain('Starting over loses it');
+    await (t.view as any).act('start-over');
+    expect(t.wf.state.phase.name).toBe('disconnected');
+  });
+
+  it('starts over at once when the backup is kept in this browser', async () => {
+    const t = setup({}, { library: new MemoryLibrary() });
+    await t.wf.connect();
+    await t.wf.backup();
+    await (t.view as any).act('start-over');
+    expect(t.wf.state.phase.name).toBe('disconnected');
+  });
+});
+
+describe('wizard frame: the display carries model and build (display-dedupe)', () => {
+  it('shows the release status on the display and names only the release on the flash key', async () => {
+    const t = setup();
+    await t.wf.connect();
+    await t.wf.backup();
+    const out = t.out();
+    expect(out).toMatch(/<span class="up-arrow" aria-hidden="true"><\/span><span>r2026-10-26 available/);
+    expect(out).toContain('build date 2025-01-01');
+    expect(out).not.toMatch(/<dt>model<\/dt><dd>0631/);
+    expect(out).not.toContain('installed build');
+    expect(out).toMatch(/data-action="flash"[^>]*>flash r2026-10-26</);
+    expect(out).toMatch(/id="other-model-details"\s*>/);
+  });
+
+  it('says "latest" and "again" when the light is up to date', async () => {
+    const t = setup({ flash: firmware('0631', '2026-10-26') });
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.out()).toContain('latest');
+    expect(t.out()).toMatch(/>flash r2026-10-26 again</);
+  });
+
+  it('names the model on the key and opens the choice for a different model', async () => {
+    const t = setup();
+    await t.wf.connect();
+    await t.wf.backup();
+    const other = t.wf.choices().find((e) => e.modelNumber !== '0631')!;
+    t.wf.select(other);
+    expect(t.out()).toContain(`flash ${other.modelNumber} ${other.name} (different model)`);
+    expect(t.out()).toMatch(/id="other-model-details" open/);
+  });
+});

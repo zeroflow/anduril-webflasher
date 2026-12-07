@@ -8,6 +8,17 @@ import type { ChipSummary, LibraryStore } from '../lib/library-store';
 import { importSummary } from '../lib/library-transfer';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
 import type { PendingDelete } from './library-view';
+import type { NoticeInput } from './panel';
+
+/** What the wizard tells the overview about the connected light (design D7). */
+export interface ConnectedInfo {
+  /** Name to offer when the light has none (the identified model). */
+  suggestedName: string | null;
+  /** The workflow allows writing: "restore flash" enabled. */
+  canRestore: boolean;
+  /** Content id of this session's backup, marked "this backup". */
+  current: string | null;
+}
 
 export interface OverviewState {
   /** `loading` until storage answered; `unavailable` when it cannot be opened. */
@@ -19,16 +30,20 @@ export interface OverviewState {
   expanded: ReadonlyMap<string, StoredState[] | null>;
   /** Chip id of the connected light, if it is identified. */
   connected: string | null;
+  /** Details of the connected light from the wizard; null without one. */
+  connectedInfo: ConnectedInfo | null;
   pendingDelete: PendingDelete;
   persistence: PersistenceStatus | null;
-  /** Result of the last import, for the user. */
-  message: string | null;
+  /** Result of the last import: a summary (info) or a refusal (fault). */
+  message: NoticeInput | null;
 }
 
 export class OverviewModel {
   private s: OverviewState = {
-    status: 'loading', error: null, chips: [], expanded: new Map(), connected: null, pendingDelete: null, persistence: null, message: null,
+    status: 'loading', error: null, chips: [], expanded: new Map(), connected: null, connectedInfo: null, pendingDelete: null, persistence: null, message: null,
   };
+  /** The connected light's row is opened once per connection, when it is listed. */
+  private toOpen: string | null = null;
   private listeners = new Set<(s: OverviewState) => void>();
   private loads = 0;
 
@@ -68,6 +83,7 @@ export class OverviewModel {
       const persistence = (await this.persistence?.status()) ?? null;
       if (n !== this.loads) return; // a later load is under way
       this.set({ status: 'ready', chips, expanded, persistence, pendingDelete: this.stillThere(this.s.pendingDelete, expanded, ids) });
+      await this.openConnected();
     } catch (e) {
       if (n === this.loads) this.set({ status: 'ready', error: `The backups in this browser could not be read: ${(e as Error).message}` });
     }
@@ -80,8 +96,28 @@ export class OverviewModel {
     return p;
   }
 
-  setConnected(chipId: string | null): void {
-    if (chipId !== this.s.connected) this.set({ connected: chipId });
+  /**
+   * The connected light (or none) and what the wizard knows about it. A newly connected
+   * light's row opens once it is listed; closing it keeps it closed for that connection.
+   */
+  setConnected(chipId: string | null, info: ConnectedInfo | null = null): void {
+    const connectedInfo = chipId ? info : null;
+    const same = (a: ConnectedInfo | null, b: ConnectedInfo | null) =>
+      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current);
+    if (chipId === this.s.connected) {
+      if (!same(connectedInfo, this.s.connectedInfo)) this.set({ connectedInfo });
+      return;
+    }
+    this.toOpen = chipId;
+    this.set({ connected: chipId, connectedInfo });
+    void this.openConnected();
+  }
+
+  private async openConnected(): Promise<void> {
+    const id = this.toOpen;
+    if (!id || !this.s.chips.some((c) => c.chipId === id)) return;
+    this.toOpen = null;
+    await this.expand(id);
   }
 
   async expand(chipId: string): Promise<void> {
@@ -141,13 +177,13 @@ export class OverviewModel {
   async importFile(fileName: string, bytes: Uint8Array): Promise<void> {
     try {
       const report = await this.store.importZip(bytes);
-      this.set({ message: `${fileName}: ${importSummary(report)}`, error: null });
+      this.set({ message: { level: 'info', text: `${fileName}: ${importSummary(report)}` }, error: null });
       if (report.added + report.updated > 0) {
         await this.persistence?.request();
         await this.load();
       }
     } catch (e) {
-      this.set({ message: `Refused: ${fileName} could not be imported: ${(e as Error).message}. Nothing was imported.` });
+      this.set({ message: { level: 'fault', text: `Refused: ${fileName} could not be imported: ${(e as Error).message}. Nothing was imported.` } });
     }
   }
 

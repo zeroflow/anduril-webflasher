@@ -20,25 +20,34 @@ Site: <https://zeroflow.github.io/anduril-webflasher/>
 Flashing a different model needs an explicit confirmation, a hex for another MCU is refused,
 and fuses are never written. A saved flash backup can be restored with the same page.
 
+The whole update happens in the **Update a light** frame. A status line under the readout
+shows the link ("UPDI connected"), whether this backup is kept in the browser and whether it
+was saved as a ZIP, with two keys: **save ZIP** (any time until you start over; optional)
+and **start over** (back to step 1 for the next light; stored backups stay, and it asks
+first only if the backup would otherwise be lost). Refusals and errors are framed in red
+with a lamp and are scrolled into view; after each step the page brings the next one into
+view. The full checksums of the backup are folded away under "checksums of this backup".
+
 ### Backups
 
 Each light is recognised by its chip's factory serial number (read from the signature row;
 the readout shows it). Every backup of an identified chip is kept in this browser
 (IndexedDB) under that chip, and the same content is stored only once: reconnecting an
 unchanged light only updates "last seen", while changed settings give a new state. When a
-known light connects, its stored states are listed, newest first, and each can be
-downloaded or its flash restored. You can name each light; states and lights are deleted
-only when you delete them. A reconnect during recovery keeps the session's backup only for
+known light connects, its entry in **Backups in this browser** opens with its stored states,
+newest first; each can be downloaded or its flash restored onto the connected light (the
+progress shows in the frame above). You can name each light there; states and lights are
+deleted only when you delete them. A reconnect during recovery keeps the session's backup only for
 the same chip; another light gets its own fresh backup first.
 
-**Backups in this browser**, below the wizard, lists every stored light (name or MCU,
-serial number, number of states, last seen), also without a connected light and in
-browsers without Web Serial. Open a light to see its states in the same table as in the
-wizard (date, model, version, content with short flash/EEPROM checksums). There you can
-download a state as backup ZIP, rename the light, and delete a state or the whole light
-(each after a confirmation). Restoring needs the light connected and is done in the
-wizard. The wizard and the overview show the same data: a change in one shows in the other
-at once.
+**Backups in this browser**, below the wizard, lists every stored light with its name (or
+MCU) as heading and MCU, serial number, number of states and last seen in aligned columns,
+also without a connected light and in browsers without Web Serial. Open a light to see its
+states in a table (date, model, version, content: flash and EEPROM each as a small
+fingerprint mark plus the first checksum digits, full SHA-256 values folded away). There
+you can download a state as backup ZIP, rename the light, and delete a state or the whole
+light (each after a confirmation); restoring is offered for the connected light only. The
+wizard and the overview show the same data: a change in one shows in the other at once.
 
 A backup ZIP (`<name or model>_<mcu>_<date-time>.zip`) holds `flash.hex`, `eeprom.hex`,
 `fuses.hex` and `userrow.hex` as Intel HEX from offset 0 (as `avrdude -U <mem>:r:<file>:i`
@@ -70,10 +79,11 @@ flash those with a USBasp and avrdude.
 ### Look
 
 The page is laid out like an instrument front panel. The device readout sits on one dark
-display: the model number as Version Check blinks it, the MCU, the signature, the flash size
-and the build date. The current step is set in reverse, and results are announced with a lamp. Each colour
+display: the model number and, smaller, the build date as Version Check blinks them (dots in
+rows of five, 0 as a short bar); next to them the model name, the MCU, the signature, the serial, the flash size and
+whether the build is the latest release. The flash key names the release it writes. The current step is set in reverse, and results are announced with a lamp. Each colour
 has one meaning: blue marks the primary key and keyboard focus, green means verified, amber
-means working, red means fault. The theme switch at the top right offers **system**, **light**
+means working or an update waiting to be flashed, red means fault. The theme switch at the top right offers **system**, **light**
 and **dark**. The choice is stored in the browser and applied before the page first renders.
 
 | Light | Dark |
