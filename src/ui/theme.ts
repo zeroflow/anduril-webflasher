@@ -57,7 +57,7 @@ export function applyTheme(t: ThemeChoice, root: Root = document.documentElement
 /** Renders the three-position selector into `el` and wires it up. */
 export function mountThemeControl(el: HTMLElement, store: Store | null = defaultStore()): void {
   const current = readTheme(store);
-  el.innerHTML = html`<fieldset class="theme-switch"><legend>theme</legend><div class="positions">${THEMES.map((t) =>
+  el.innerHTML = html`<fieldset class="theme-switch"><legend class="visually-hidden">theme</legend><div class="positions">${THEMES.map((t) =>
     html`<label><input type="radio" name="theme" value="${t}" ${t === current ? 'checked' : ''}><span>${t}</span></label>`)}</div></fieldset>`.html;
   el.addEventListener('change', (ev) => {
     const input = ev.target as HTMLInputElement;

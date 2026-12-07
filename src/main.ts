@@ -71,6 +71,11 @@ async function start(): Promise<void> {
     return;
   }
   const sel = $<HTMLSelectElement>('release');
+  // A selector only makes sense with a choice; with one release, show its tag as text.
+  const several = index.releases.length > 1;
+  sel.hidden = !several;
+  $('release-tag').hidden = several;
+  $('release-tag').textContent = `${index.releases[0].tag} (newest)`;
   sel.innerHTML = index.releases
     .map((r, i) => html`<option value="${r.tag}">${r.tag}${i === 0 ? ' (newest)' : ''}</option>`.html)
     .join('');
