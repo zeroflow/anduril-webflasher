@@ -2,9 +2,9 @@
 
 ## 1. Hardware spike (de-risk the UPDI core first)
 
-- [ ] 1.1 Run the hosted WebUPDI page with the thefreeman UPDI pogo adapter against the Fireflies Stellar X4 and the Emisar DA1K; record signature, MCU and whether connect works in `docs/hardware-log.md` (verify: log has one entry per light)
-- [ ] 1.2 For each UPDI light from 1.1, read the full flash with WebUPDI's read function and confirm the Anduril version string appears in the dump; record result in `docs/hardware-log.md`
-- [ ] 1.3 When the D3AA arrives, repeat 1.1–1.2 on avr32dd20 (NVM P:2) and record the result; open an upstream WebUPDI issue/report with the outcome (verify: log entry + link to upstream report)
+- [x] 1.1 Run the hosted WebUPDI page with the thefreeman UPDI pogo adapter against the Fireflies Stellar X4 and the Emisar DA1K; record signature, MCU and whether connect works in `docs/hardware-log.md` (verify: log has one entry per light)
+- [x] 1.2 For each UPDI light from 1.1, read the full flash with WebUPDI's read function and confirm the Anduril version string appears in the dump; record result in `docs/hardware-log.md`
+- [x] 1.3 When the D3AA arrives, repeat 1.1–1.2 on avr32dd20 (NVM P:2) and record the result; open an upstream WebUPDI issue/report with the outcome (verify: log entry + link to upstream report) — done on an Emisar DA1K instead of the D3AA; report: https://github.com/manuelkasper/webupdi/issues/1
 
 ## 2. Project scaffold
 

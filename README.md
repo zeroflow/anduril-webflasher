@@ -26,7 +26,7 @@ flash those with a USBasp and avrdude.
 | MCU        | Interface | In-browser flashing                          |
 |------------|-----------|----------------------------------------------|
 | attiny1616 | UPDI      | yes                                          |
-| avr32dd20  | UPDI      | yes, marked experimental until hardware-tested |
+| avr32dd20  | UPDI      | yes                                          |
 | attiny1634 | ISP       | download only                                |
 | attiny85   | ISP       | download only                                |
 

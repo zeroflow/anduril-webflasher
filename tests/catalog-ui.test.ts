@@ -38,10 +38,10 @@ describe('catalog states (5.3)', () => {
     ]);
   });
 
-  it('classifies UPDI, experimental and ISP entries', () => {
+  it('classifies UPDI and ISP entries', () => {
     const st = (n: string) => rows.find((r) => r.modelNumber === n)!.status;
     expect(st('0631')).toBe('flashable');      // attiny1616
-    expect(st('0453')).toBe('experimental');   // avr32dd20 until hardware spike 1.3 passes
+    expect(st('0453')).toBe('flashable');      // avr32dd20: confirmed on hardware (task 1.3, Emisar DA1K)
     expect(st('0111')).toBe('isp');            // attiny85
     expect(st('0113')).toBe('isp');            // attiny1634
   });

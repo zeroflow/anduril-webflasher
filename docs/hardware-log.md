@@ -44,4 +44,17 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Re-test (patched build, b952f07, no diagnostics): flash + verify ok.
 - Notes:              SYS_STATUS bits 1 and 7 (0x82) were set between erase end and NVMPROG; not named
                       in WebUPDI's constants.
-                      Upstream report: TODO.
+                      Upstream report: https://github.com/manuelkasper/webupdi/issues/1 (2026-12-07)
+
+### 2026-12-07 – Fireflies Stellar X4, Lume X1 driver (connect, backup, identify, flash; tasks 1.1–1.2 on attiny1616)
+- Adapter:            thefreeman UPDI pogo adapter (CH340, USB 1A86:7523)
+- Power:              adapter VCC, battery removed
+- Tool:               anduril-webflasher (TODO: dev server with the unlock patch b952f07, or the live site without it?)
+- Connect:            ok
+- Signature:          1E 94 21 -> attiny1616, flash 16 KiB
+- Version string:     0461.2026-10-26 -> 0461 fireflies-lume-x1-attiny1616, release r2026-10-26
+- Backup:             TODO (SHA-256 per section)
+- Flash + verify:     ok
+- Fuses after flash:  TODO (compare with backup)
+- Notes:              WebUPDI's own read was not used here; the full flash was read by this page's backup
+                      (WebUPDI's UI reads at most 256 bytes per read, see the DA1K entry).
