@@ -8,8 +8,8 @@
 
 ## 2. State table
 
-- [ ] 2.1 Replace the state list in `library-view.ts` with `stateTable(states, opts)` (design D3): columns date, model, version, content (empty marker, short flash/EEPROM checksums), actions; restore only with `canRestore`; current-state marker. Verify with template tests: column headers present, rows newest first in the given order, no restore action without `canRestore`, empty marker and checksums in the content column.
-- [ ] 2.2 Add table styles with stacked rows below a breakpoint (`data-label` per cell). Verify in headless Chrome at 1100 px and 380 px wide that no horizontal page scroll appears (`document.documentElement.scrollWidth <= innerWidth`) and every column is readable.
+- [x] 2.1 Replace the state list in `library-view.ts` with `stateTable(states, opts)` (design D3): columns date, model, version, content (empty marker, short flash/EEPROM checksums), actions; restore only with `canRestore`; current-state marker. Verify with template tests: column headers present, rows newest first in the given order, no restore action without `canRestore`, empty marker and checksums in the content column.
+- [x] 2.2 Add table styles with stacked rows below a breakpoint (`data-label` per cell). Verify in headless Chrome at 1100 px and 380 px wide that no horizontal page scroll appears (`document.documentElement.scrollWidth <= innerWidth`) and every column is readable.
 
 ## 3. Overview
 

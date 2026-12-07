@@ -197,11 +197,34 @@ details.block[open] summary { margin-bottom: 0.5rem; }
 /* Backup library: name field, stored states, file picker styled as a key. */
 .name-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; margin-top: 0.75rem; }
 .name-form .field { flex: 1 1 16rem; margin-top: 0; max-width: 24rem; }
-.states-list { list-style: none; padding: 0; margin: 0.5rem 0; }
-.states-list li { padding: 0.5rem 0; border-bottom: 1px solid var(--frame); }
-.states-list p { margin: 0; }
-.state-seen { font-size: 0.875rem; }
-.states-list .state-actions { display: flex; flex-wrap: wrap; gap: 0.25rem 1.1rem; margin-top: 0.25rem; font-size: 0.9375rem; }
+/* Stored states: one table in the wizard and the overview (fixed columns). When its box is
+   narrower than the columns need, every row stacks into label/value lines (data-label), so
+   the page never scrolls sideways. */
+.states-wrap { container-type: inline-size; margin: 0.5rem 0; }
+table.states { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
+.states th, .states td { text-align: left; vertical-align: top; padding: 0.45rem 0.75rem 0.45rem 0; border-bottom: 1px solid var(--frame); }
+.states th { font-weight: 600; font-size: 0.875rem; color: var(--housing-muted); border-bottom: 1.5px solid var(--housing-ink); }
+.states td[data-label="date"], .states td[data-label="model"], .states td[data-label="version"] { white-space: nowrap; }
+.states .state-first { display: block; font-size: 0.875rem; }
+.states td[data-label="date"] .tag { display: table; margin-top: 0.2rem; }
+.states .state-sums { font-size: 0.875rem; }
+.states .sum { white-space: nowrap; }
+.states .keys { display: flex; gap: 0.25rem 0.9rem; white-space: nowrap; }
+.states .confirm-row td { padding-top: 0; }
+.states .confirm-row .confirm { margin-top: 0.25rem; }
+@container (max-width: 46rem) {
+  table.states, .states tbody, .states tr, .states td { display: block; }
+  .states thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .states tr { padding: 0.5rem 0; border-bottom: 1px solid var(--frame); }
+  .states td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0 0.75rem; padding: 0.1rem 0; border: 0; white-space: normal; }
+  .states td[data-label="date"], .states td[data-label="model"], .states td[data-label="version"] { white-space: normal; }
+  .states td::before { content: attr(data-label); color: var(--housing-muted); font-size: 0.875rem; }
+  .states td > * { grid-column: 2; justify-self: start; }
+  .states .keys { flex-wrap: wrap; white-space: normal; }
+  .states .confirm-row { padding-top: 0; }
+  .states .confirm-row td { display: block; }
+  .states .confirm-row td::before { content: none; }
+}
 .file-key {
   position: relative; display: inline-flex; align-items: center; font-weight: 600; color: var(--housing-ink);
   border: 1.5px solid var(--housing-ink); border-radius: var(--key-radius); padding: 0.5rem 1rem; min-height: 2.5rem; cursor: pointer;

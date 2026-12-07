@@ -20,26 +20,66 @@ export interface LibrarySectionInput {
   canRestore: boolean;
 }
 
-function stateItem(st: StoredState, i: LibrarySectionInput): Raw {
-  const pending = i.pendingDelete?.kind === 'state' && i.pendingDelete.contentId === st.contentId;
-  const what = st.flashEmpty
-    ? html`<span class="tag">empty</span> no firmware`
-    : st.modelNumber
-      ? html`model <span class="num">${st.modelNumber}</span>${st.versionString ? html`, <span class="num">${st.versionString}</span>` : ''}`
-      : 'model unknown';
-  const seen = st.firstSeen.getTime() === st.lastSeen.getTime()
-    ? html`seen ${formatSeen(st.lastSeen)}`
-    : html`last seen ${formatSeen(st.lastSeen)}, first seen ${formatSeen(st.firstSeen)}`;
-  return html`<li>
-    <p class="state-what">${what}${st.contentId === i.view.current ? html` <span class="tag">this backup</span>` : ''}</p>
-    <p class="state-seen muted">${seen}<br><span title="first digits of the SHA-256 of flash and EEPROM, to tell states apart">flash ${st.sections.flash.sha256.slice(0, 8)}, EEPROM ${st.sections.eeprom.sha256.slice(0, 8)}</span></p>
-    <p class="state-actions">
-      <button type="button" class="link-btn" data-action="state-download" data-content="${st.contentId}">download</button>
-      <button type="button" class="link-btn" data-action="state-restore" data-content="${st.contentId}" ${i.canRestore ? '' : 'disabled'}>restore flash</button>
-      <button type="button" class="link-btn" data-action="state-delete" data-content="${st.contentId}">delete</button></p>
-    ${pending ? html`<div class="confirm" role="alert"><p>Delete this backup from this browser? It cannot be recovered unless you downloaded or exported it.</p>
-      <p class="actions">${key('delete this backup', 'confirm-delete', 'danger')} ${key('keep it', 'cancel-delete')}</p></div>` : ''}
-  </li>`;
+export interface StateTableOptions {
+  /** Restore action: offered (enabled or disabled) only for the connected light; absent: none. */
+  restore?: 'enabled' | 'disabled';
+  /** Content id of this session's backup, marked in its row. */
+  current?: string | null;
+  /** Content id of a state whose delete waits for confirmation. */
+  pendingDelete?: string | null;
+  /** Chip the rows belong to, set as `data-chip` on the actions (overview). */
+  chipId?: string;
+  /** Accessible table name. */
+  caption?: string;
+}
+
+const COLUMNS = ['date', 'model', 'version', 'content', 'actions'] as const;
+
+function seenCell(st: StoredState): Raw {
+  if (st.firstSeen.getTime() === st.lastSeen.getTime()) return html`<span class="num">${formatSeen(st.lastSeen)}</span>`;
+  return html`<span class="num">${formatSeen(st.lastSeen)}</span><span class="state-first muted">first seen ${formatSeen(st.firstSeen)}</span>`;
+}
+
+function contentCell(st: StoredState): Raw {
+  const sums = html`<span class="state-sums" title="first digits of the SHA-256 of flash and EEPROM, to tell states apart"><span class="sum">flash <span class="num">${st.sections.flash.sha256.slice(0, 8)}</span></span>, <span class="sum">EEPROM <span class="num">${st.sections.eeprom.sha256.slice(0, 8)}</span></span></span>`;
+  return st.flashEmpty ? html`<span class="tag">empty</span> ${sums}` : sums;
+}
+
+function stateRow(st: StoredState, o: StateTableOptions): Raw {
+  const chip = o.chipId ? html` data-chip="${o.chipId}"` : '';
+  const btn = (action: string, label: string, disabled = false) =>
+    html`<button type="button" class="link-btn" data-action="${action}" data-content="${st.contentId}"${chip} ${disabled ? 'disabled' : ''}>${label}</button>`;
+  const model = st.flashEmpty ? html`<span class="muted">no firmware</span>` : st.modelNumber ? html`<span class="num">${st.modelNumber}</span>` : html`<span class="muted">unknown</span>`;
+  const version = st.versionString ? html`<span class="num">${st.versionString}</span>` : html`<span class="muted">–</span>`;
+  const row = html`<tr${st.contentId === o.current ? html` class="current"` : ''}>
+    <td data-label="date">${seenCell(st)}${st.contentId === o.current ? html` <span class="tag">this backup</span>` : ''}</td>
+    <td data-label="model">${model}</td>
+    <td data-label="version">${version}</td>
+    <td data-label="content">${contentCell(st)}</td>
+    <td data-label="actions" class="state-actions"><span class="keys">${btn('state-download', 'download')}
+      ${o.restore ? btn('state-restore', 'restore flash', o.restore === 'disabled') : ''}
+      ${btn('state-delete', 'delete')}</span></td>
+  </tr>`;
+  if (o.pendingDelete !== st.contentId) return row;
+  return html`${row}<tr class="confirm-row"><td colspan="${COLUMNS.length}"><div class="confirm" role="alert"><p>Delete this backup from this browser? It cannot be recovered unless you downloaded or exported it.</p>
+    <p class="actions">${confirmKey('delete this backup', o.chipId)} ${cancelKey(o.chipId)}</p></div></td></tr>`;
+}
+
+/** Keys of a delete confirmation; the overview adds the chip they concern. */
+export function confirmKey(label: string, chipId?: string): Raw {
+  return html`<button type="button" class="danger" data-action="confirm-delete"${chipId ? html` data-chip="${chipId}"` : ''}>${label}</button>`;
+}
+
+export function cancelKey(chipId?: string): Raw {
+  return html`<button type="button" data-action="cancel-delete"${chipId ? html` data-chip="${chipId}"` : ''}>keep it</button>`;
+}
+
+/** Stored states in fixed columns, in the given (newest first) order (design D3). */
+export function stateTable(states: StoredState[], o: StateTableOptions = {}): Raw {
+  return html`<div class="states-wrap"><table class="states">
+    ${o.caption ? html`<caption class="visually-hidden">${o.caption}</caption>` : ''}
+    <thead><tr>${COLUMNS.map((c) => html`<th scope="col">${c}</th>`)}</tr></thead>
+    <tbody>${states.map((st) => stateRow(st, o))}</tbody></table></div>`;
 }
 
 function persistenceLine(v: LibraryView): Raw {
@@ -76,7 +116,12 @@ export function librarySection(i: LibrarySectionInput): Raw {
       </form>
       ${v.states.length
         ? html`<p class="muted">${v.states.length} stored ${v.states.length === 1 ? 'state' : 'states'} of this light, newest first. Restoring writes the flash only.</p>
-          <ul class="states-list">${v.states.map((st) => stateItem(st, i))}</ul>`
+          ${stateTable(v.states, {
+            restore: i.canRestore ? 'enabled' : 'disabled',
+            current: v.current,
+            pendingDelete: i.pendingDelete?.kind === 'state' ? i.pendingDelete.contentId : null,
+            caption: 'Stored states of this light',
+          })}`
         : html`<p class="muted">No backups of this light are stored.</p>`}` : ''}
     ${persistenceLine(v)}
     <p class="actions">${key('export all', 'library-export')}
@@ -84,6 +129,6 @@ export function librarySection(i: LibrarySectionInput): Raw {
       ${chip ? key('delete this light', 'chip-delete') : ''}</p>
     ${i.pendingDelete?.kind === 'chip' && chip ? html`<div class="confirm" role="alert">
       <p>Delete ${chip.name ?? 'this light'} with its name and all ${v.states.length} stored ${v.states.length === 1 ? 'backup' : 'backups'} from this browser?</p>
-      <p class="actions">${key('delete this light and its backups', 'confirm-delete', 'danger')} ${key('keep it', 'cancel-delete')}</p></div>` : ''}
+      <p class="actions">${confirmKey('delete this light and its backups')} ${cancelKey()}</p></div>` : ''}
   </section>`;
 }
