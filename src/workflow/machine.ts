@@ -77,6 +77,8 @@ export interface WorkflowDeps {
   /** Loads the flash image (offset 0) of a catalog entry. */
   loadHex: (entry: ManifestEntry, manifest: ReleaseManifest) => Promise<Uint8Array>;
   now?: () => Date;
+  /** Start the backup right after a supported, unlocked device connects (it only reads). */
+  autoBackup?: boolean;
 }
 
 export class WorkflowError extends Error {}
@@ -222,6 +224,7 @@ export class Workflow {
         return;
       }
       this.set({ ...this.resetSession(), device: { mcu, signature }, phase: { name: 'connected' } });
+      if (this.deps.autoBackup) await this.backup();
     } catch (e) {
       await prog.disconnect().catch(() => undefined);
       this.prog = null;

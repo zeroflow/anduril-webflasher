@@ -116,7 +116,9 @@ also falls back to manual selection, but the page says the flash is empty instea
 ### D6: Workflow as an explicit state machine
 States: `disconnected -> connected(signature) -> backedUp -> identified | manual ->
 offered -> flashing -> verified | failed`, plus `locked -> eraseConfirmed -> manual`.
-The UI renders from the state; buttons are enabled only by the state. This makes the
+The UI renders from the state; buttons are enabled only by the state. Because the
+backup only reads and is the only possible next step, `connected` moves on to the backup
+by itself (option `autoBackup`, on in the page, off in most tests). This makes the
 spec's ordering and gating rules (backup before write, MCU check, confirmation for other
 models) testable in Vitest without hardware by driving the machine with a fake
 programmer.

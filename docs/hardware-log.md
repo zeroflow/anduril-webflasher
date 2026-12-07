@@ -63,3 +63,17 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Notes:              Confirms the unlock() patch on NVM P:0: chip erase + enterProgmode work on attiny1616.
                       WebUPDI's own read was not used here; the full flash was read by this page's backup
                       (WebUPDI's UI reads at most 256 bytes per read, see the DA1K entry).
+
+### 2026-12-07 – End-to-end on the deployed site (task 9.2): Stellar X4 (attiny1616) and DA1K (avr32dd20)
+- Tool:               https://zeroflow.github.io/anduril-webflasher/ after merging PR #2 (unlock patch, no experimental label)
+- Adapter / power:    thefreeman UPDI pogo adapter, adapter VCC, battery removed
+- Flow:               connect -> backup -> identify -> flash -> verify, ok on both lights
+- Stellar X4:         0461 fireflies-lume-x1-attiny1616, 1E 94 21. Backup before (10:00:30) and after (10:01:00):
+                      flash 9f41ea31… (= release hex padded with FF), eeprom 3d6876a0… (all FF), fuses 3a420b8d…,
+                      userrow af961376…; identical before and after
+- DA1K:               0281 hank-lume-x1, 1E 95 3A. Backup before (10:01:21) and after (10:01:48):
+                      flash d1d84310… (= release hex padded with FF), eeprom 3d6876a0…, fuses 4fe3707b…,
+                      userrow af961376…; identical before and after
+- Files:              all 20 backup files re-hashed: every section matches its `_backup.json`
+- UI findings:        step 2 waited for a click although backup is the only option (now automatic, task 7.5);
+                      uneven spacing of the blink digits in the readout (fixed: equal columns)

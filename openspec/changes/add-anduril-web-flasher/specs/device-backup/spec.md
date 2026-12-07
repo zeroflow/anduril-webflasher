@@ -12,8 +12,8 @@ The system SHALL read the complete flash, EEPROM, fuses and user row of a connec
 UPDI device whose type was detected from its signature.
 
 #### Scenario: Backup of an unlocked device
-- **WHEN** the user starts a backup on a connected, unlocked attiny1616 or avr32dd20
-- **THEN** flash, EEPROM, fuses and user row are read in full and a progress indicator shows the read progress
+- **WHEN** an unlocked attiny1616 or avr32dd20 has been connected and no backup of it exists in this session
+- **THEN** the backup starts without a further click (it only reads), flash, EEPROM, fuses and user row are read in full and a progress indicator shows the read progress
 
 #### Scenario: Connection lost during read
 - **WHEN** the serial connection drops while the backup is being read

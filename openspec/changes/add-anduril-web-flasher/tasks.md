@@ -46,6 +46,7 @@
 - [x] 7.2 Detect locked devices and show the locked message instead of a backup; verify with the fake programmer (and on hardware if a locked light is available)
 - [x] 7.3 Wire identification (signature -> MCU, backup -> version string -> catalog entry, MCU cross-check, update/up-to-date/not-in-release states, manual selection limited to MCU with Version Check hint); verify state tests and on a real light that the matching hex is offered
 - [x] 7.4 Detect an empty flash (all `0xFF`) before the version search per design D5: "flash is empty" message, manual selection with the earlier-backup hint instead of Version Check, `empty` in backup file names; verify with Vitest using an all-`0xFF` 32 KiB avr32dd20 image (SHA-256 `2d864c0b…`, as read from the DA1K on 2026-12-07)
+- [x] 7.5 Start the backup automatically after a supported, unlocked device connects (not when locked, not again on reconnect with a session backup); verify with Vitest (`autoBackup`) and on the dev server
 
 ## 8. Flashing, verify and restore
 
@@ -56,7 +57,7 @@
 ## 9. Hardware help and integration
 
 - [x] 9.1 Write the hardware help page (serial UPDI adapter + resistor, thefreeman pogo adapter with photo/pinout, USBasp adapters marked as ISP-only); verify it is linked from the connect step
-- [ ] 9.2 End-to-end on the deployed Pages site: backup -> identify -> update -> verify on at least one attiny1616 light and (after 1.3) one avr32dd20 light; record results in `docs/hardware-log.md`
+- [x] 9.2 End-to-end on the deployed Pages site: backup -> identify -> update -> verify on at least one attiny1616 light and (after 1.3) one avr32dd20 light; record results in `docs/hardware-log.md`
 
 ## Workflow follow-up
 

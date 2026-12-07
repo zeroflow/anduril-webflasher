@@ -15,7 +15,7 @@ mountThemeControl($('theme'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;
-const wf = new Workflow({ programmer: fake ?? (() => requestUpdiProgrammer()), loadHex: loadHexImage });
+const wf = new Workflow({ programmer: fake ?? (() => requestUpdiProgrammer()), loadHex: loadHexImage, autoBackup: true });
 
 function showError(message: string): void {
   wf.notify(message);

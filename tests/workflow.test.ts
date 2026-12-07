@@ -19,13 +19,14 @@ function firmware(model: string, date: string, mcuFill = 0x5a): Uint8Array {
   return img;
 }
 
-function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest) {
+function setup(opts: FakeOptions = {}, m: ReleaseManifest = manifest, autoBackup = false) {
   const fakes: FakeProgrammer[] = [];
   let next: FakeProgrammer = new FakeProgrammer(opts);
   const wf = new Workflow({
     programmer: async () => { fakes.push(next); return next; },
     loadHex: async (e) => hexOf(e),
     now: () => new Date(2026, 11, 6, 21, 5, 9),
+    autoBackup,
   });
   wf.setManifest(m);
   return {
@@ -313,4 +314,31 @@ describe('workflow: failures and recovery', () => {
 
 it('toIntelHex is used for backups at offset 0', () => {
   expect(toIntelHex(new Uint8Array([1]))).toMatch(/^:01000000/);
+});
+
+describe('workflow: automatic backup after connect', () => {
+  it('reads the backup right after connecting a supported, unlocked device', async () => {
+    const t = setup({ mcu: 'avr32dd20', flash: firmware('0453', '2026-10-26') }, manifest, true);
+    await t.wf.connect();
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.state.identification).toMatchObject({ kind: 'identified', status: 'up-to-date' });
+    expect(t.phase.name).toBe('ready');
+  });
+
+  it('does not start a backup on a locked device', async () => {
+    const t = setup({ mcu: 'attiny1616', locked: true }, manifest, true);
+    await t.wf.connect();
+    expect(t.phase.name).toBe('locked');
+    expect(t.wf.state.backup).toBeNull();
+  });
+
+  it('does not read again when the same device reconnects with a backup in this session', async () => {
+    const t = setup({ mcu: 'avr32dd20', flash: firmware('0453', '2026-10-26') }, manifest, true);
+    await t.wf.connect();
+    const first = t.wf.state.backup;
+    t.replug();
+    await t.wf.connect();
+    expect(t.wf.state.backup).toBe(first);
+    expect(t.phase.name).toBe('ready');
+  });
 });
