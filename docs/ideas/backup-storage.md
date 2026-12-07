@@ -27,6 +27,31 @@ storage and offer them again when the same light reconnects?
   backup is possible either.
 - Today the page reads neither the serial number nor stores it in `_backup.json`.
 
+## Hardware reads (2026-12-07, hosted WebUPDI 29b2be6, thefreeman pogo adapter)
+
+**Emisar DA1K (avr32dd20), read `0x1100`, 32 bytes:**
+
+```
+0x1100: 1E 95 3A FF 22 04 10 0D FF FF FF FF FF FF FF FF
+0x1110: 42 22 53 61 61 00 76 14 01 57 01 58 00 00 00 00
+```
+
+| Offset | Bytes | Meaning (AVR DD SIGROW) |
+|---|---|---|
+| 0x00–0x02 | `1E 95 3A` | DEVICEID: avr32dd20 |
+| 0x04–0x05 | `22 04` | TEMPSENSE0 (factory calibration) |
+| 0x06–0x07 | `10 0D` | TEMPSENSE1 (factory calibration) |
+| 0x10–0x1F | `42 22 53 61 61 00 76 14 01 57 01 58 00 00 00 00` | **SERNUM0–15: serial number** |
+
+The layout matches what was expected; the serial number is present and not all `FF`.
+Still to check: a second read gives the same bytes; another avr32dd20 gives different ones.
+
+**Fireflies Stellar X4 (attiny1616):** the read went to `0x1400` by mistake, which is the
+**EEPROM**, not the signature row:
+`A5 00 01 01 0A 0A 82 82 6E 01 07 05 01 00 00 …`. These are Anduril settings that the light
+wrote after the E2E flash (the backups then had an all-`FF` EEPROM). Still to do: read
+`0x1100`, 32 bytes; expect `1E 94 21`, then the 10 serial bytes at offsets `0x03`–`0x0C`.
+
 ## Rough scope to explore
 1. Read the serial number at connect; show it in the device readout; write it to
    `_backup.json`.
