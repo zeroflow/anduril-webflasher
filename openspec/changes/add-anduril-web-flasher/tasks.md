@@ -49,13 +49,13 @@
 
 ## 8. Flashing, verify and restore
 
-- [ ] 8.1 Implement flash with chip erase, write, read-back verify and the pre-flash notice that settings reset; verify on a UPDI light that verify passes and fuses equal the backup afterwards
-- [ ] 8.2 Implement restore from a saved flash backup with MCU check; verify by restoring the backup from 7.1 and comparing SHA-256 of a fresh read
+- [x] 8.1 Implement flash with chip erase, write, read-back verify and the pre-flash notice that settings reset; verify on a UPDI light that verify passes and fuses equal the backup afterwards
+- [x] 8.2 Implement restore from a saved flash backup with MCU check; verify by restoring the backup from 7.1 and comparing SHA-256 of a fresh read
 - [x] 8.3 Label avr32dd20 entries "experimental" until task 1.3 has passed; verify label shows in the UI
 
 ## 9. Hardware help and integration
 
-- [ ] 9.1 Write the hardware help page (serial UPDI adapter + resistor, thefreeman pogo adapter with photo/pinout, USBasp adapters marked as ISP-only); verify it is linked from the connect step
+- [x] 9.1 Write the hardware help page (serial UPDI adapter + resistor, thefreeman pogo adapter with photo/pinout, USBasp adapters marked as ISP-only); verify it is linked from the connect step
 - [ ] 9.2 End-to-end on the deployed Pages site: backup -> identify -> update -> verify on at least one attiny1616 light and (after 1.3) one avr32dd20 light; record results in `docs/hardware-log.md`
 
 ## Workflow follow-up

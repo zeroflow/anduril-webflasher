@@ -40,7 +40,10 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
                       Fixed by a local patch in vendored `unlock()` (wait for CHIPERASE to clear).
 - Re-read after flash: flash SHA-256 d1d84310… = original backup; identified as 0281 again
 - Fuses after flash:  after the failed attempt (erase only): 4fe3707b… = backup, user row af961376… = backup.
-                      After the successful flash: not yet compared (TODO for task 8.1).
+                      After the successful flash: fuses dump 09:37:00 (`00 00 00 FF FF D0 08 00 00 FF…`)
+                      = 4fe3707b… = backup. The page's own fuse check also reported "Fuses are unchanged".
+- Restore (task 8.2): 0281_avr32dd20_20261207-090755_flash.hex written back: "flashed and verified",
+                      read-back matches the backup, fuses unchanged.
 - Re-test (patched build, b952f07, no diagnostics): flash + verify ok.
 - Notes:              SYS_STATUS bits 1 and 7 (0x82) were set between erase end and NVMPROG; not named
                       in WebUPDI's constants.
@@ -49,12 +52,14 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 ### 2026-12-07 – Fireflies Stellar X4, Lume X1 driver (connect, backup, identify, flash; tasks 1.1–1.2 on attiny1616)
 - Adapter:            thefreeman UPDI pogo adapter (CH340, USB 1A86:7523)
 - Power:              adapter VCC, battery removed
-- Tool:               anduril-webflasher (TODO: dev server with the unlock patch b952f07, or the live site without it?)
+- Tool:               anduril-webflasher dev server, claude/main with the unlock patch (b952f07)
 - Connect:            ok
 - Signature:          1E 94 21 -> attiny1616, flash 16 KiB
-- Version string:     0461.2026-10-26 -> 0461 fireflies-lume-x1-attiny1616, release r2026-10-26
-- Backup:             TODO (SHA-256 per section)
+- Version string:     0461.2026-10-26 (installed build from loneoceans' site) -> 0461
+                      fireflies-lume-x1-attiny1616, "up to date" with r2026-10-26; reflashed with the release hex
+- Backup:             read by the page (required before flashing), files not saved
 - Flash + verify:     ok
-- Fuses after flash:  TODO (compare with backup)
-- Notes:              WebUPDI's own read was not used here; the full flash was read by this page's backup
+- Fuses after flash:  result of the page's fuse check not recorded (see the DA1K entry for a full comparison)
+- Notes:              Confirms the unlock() patch on NVM P:0: chip erase + enterProgmode work on attiny1616.
+                      WebUPDI's own read was not used here; the full flash was read by this page's backup
                       (WebUPDI's UI reads at most 256 bytes per read, see the DA1K entry).
