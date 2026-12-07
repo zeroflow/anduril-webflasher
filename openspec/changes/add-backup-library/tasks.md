@@ -31,7 +31,7 @@
 
 ## 5. Integration check
 
-- [ ] 5.1 Run `npm test`, `npm run typecheck` and `npm run build`. In fake mode go through: first connect (backup stored), reconnect same chip (no new state), change fake EEPROM (new state), reconnect a different serial during recovery (session reset), restore from library, export, clear site data, import. Verify all steps behave as in the specs.
+- [x] 5.1 Run `npm test`, `npm run typecheck` and `npm run build`. In fake mode go through: first connect (backup stored), reconnect same chip (no new state), change fake EEPROM (new state), reconnect a different serial during recovery (session reset), restore from library, export, clear site data, import. Verify all steps behave as in the specs.
 - [ ] 5.2 On hardware (DA1K and Stellar X4), connect each light twice and confirm the same serial is read both times and only one state is stored per light; restore a stored state and verify. Record the result in `docs/ideas/backup-storage.md`.
 
 ## Workflow follow-up

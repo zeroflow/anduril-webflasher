@@ -2,17 +2,11 @@
  * Backup library section of the backup step (design D8). Pure string templates; the
  * wizard handles the actions (`data-action`, `data-content`).
  */
+import { formatSeen } from '../lib/backup';
 import type { StoredState } from '../lib/library';
 import type { LibraryView } from '../workflow/machine';
 import { html, type Raw } from './dom';
 import { key } from './panel';
-
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** `2026-12-07 10:55` in local time. */
-export function formatSeen(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 /** What the UI holds besides the workflow state: a delete waiting for confirmation. */
 export type PendingDelete = { kind: 'state'; contentId: string } | { kind: 'chip' } | null;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatSeen, librarySection } from '../src/ui/library-view';
+import { librarySection } from '../src/ui/library-view';
+import { formatSeen } from '../src/lib/backup';
 import type { LibraryView } from '../src/workflow/machine';
 import type { StoredState } from '../src/lib/library';
 

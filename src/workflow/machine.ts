@@ -15,7 +15,7 @@ import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
-import { buildBackupZip, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
+import { buildBackupZip, formatSeen, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
 import { exportAll, importSummary, importZip } from '../lib/library-transfer';
 import { chipIdFor, loadBackup, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
@@ -464,7 +464,7 @@ export class Workflow {
     this.requireCanWrite();
     const { lib, chip, state } = await this.storedState(contentId);
     const backup = await loadBackup(lib, chip, state);
-    const label = `stored backup of ${state.lastSeen.toLocaleString()}`;
+    const label = `stored backup of ${formatSeen(state.lastSeen)}`;
     await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name);
   }
 

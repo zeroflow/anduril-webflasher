@@ -82,6 +82,11 @@ export function timestamp(d: Date): string {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
+/** `2026-12-07 10:55` in local time, as the page shows times. */
+export function formatSeen(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** Characters safe in a file name. */
 export const safeName = (s: string) => s.trim().replace(/[^0-9A-Za-z.-]+/g, '_');
 
