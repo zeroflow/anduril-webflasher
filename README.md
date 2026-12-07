@@ -30,6 +30,19 @@ flash those with a USBasp and avrdude.
 | attiny1634 | ISP       | download only                                |
 | attiny85   | ISP       | download only                                |
 
+### Look
+
+The page is laid out like an instrument front panel. The device readout sits on one dark
+display: the model number as Version Check blinks it, the MCU, the signature, the flash size
+and the build date. The current step is set in reverse, and results are announced with a lamp. Each colour
+has one meaning: blue marks the primary key and keyboard focus, green means verified, amber
+means working, red means fault. The theme switch at the top right offers **system**, **light**
+and **dark**. The choice is stored in the browser and applied before the page first renders.
+
+| Light | Dark |
+|-------|------|
+| ![Wizard after backup and identification, light theme](docs/screenshots/wizard-light.png) | ![Wizard after a verified flash, dark theme](docs/screenshots/wizard-dark.png) |
+
 ## Requirements
 
 - A Chromium-based browser (Chrome, Edge, Opera, …) for flashing: it uses the
@@ -51,13 +64,15 @@ npm run ingest -- --tag r2026-10-26   # ingest an Anduril release into public/
 ```
 
 During `npm run dev`, `?fake=attiny1616&model=0631&date=2025-01-01` replaces the serial port
-with an in-memory light (flags: `locked`, `absent`). This is not included in production builds.
+with an in-memory light (flags: `locked`, `absent`, `slow` to watch the progress bars,
+`failwrite` for an interrupted flash). This is not included in production builds.
 
 Layout:
 
 - `src/lib/` – shared parsing: `MODELS`, hex name matching, version strings, Intel HEX, backups
 - `src/workflow/` – workflow state machine, WebUPDI adapter, fake programmer
-- `src/ui/` – catalog and wizard views
+- `src/ui/` – catalog and wizard views, front-panel parts (`panel.ts`), theme switch (`theme.ts`),
+  styles with all colours as tokens (`styles.css`; `tests/contrast.test.ts` checks contrast)
 - `scripts/` – release ingest (also used by CI)
 - `public/releases/<tag>/` – ingested release data (manifest, hex, readmes, upstream LICENSE)
 - `vendor/webupdi/` – vendored WebUPDI UPDI stack, see `UPSTREAM.md`
@@ -66,7 +81,8 @@ GitHub Actions: `deploy.yml` builds and deploys Pages on push to `main`; `ingest
 daily for a new Anduril release (or ingests a given tag on manual dispatch), commits the data to
 `main` and starts a deploy.
 
-Planning documents: [`openspec/changes/add-anduril-web-flasher/`](openspec/changes/add-anduril-web-flasher/).
+Planning documents: [`openspec/changes/add-anduril-web-flasher/`](openspec/changes/add-anduril-web-flasher/),
+[`openspec/changes/adopt-instrument-design-language/`](openspec/changes/adopt-instrument-design-language/).
 
 ## License
 

@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem('awf-theme');document.documentElement.style.colorScheme=t==='light'||t==='dark'?t:'light dark'}catch(e){}</script>
     <meta name="description" content="Back up, identify and update Anduril on UPDI flashlights from the browser." />
     <title>Anduril Web Flasher</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -10,10 +12,13 @@
   <body>
     <header class="masthead">
       <div class="wrap">
-        <h1>Anduril Web Flasher</h1>
+        <div class="masthead-top">
+          <h1>Anduril Web Flasher</h1>
+          <div id="theme"></div>
+        </div>
         <p class="lede">Back up your flashlight, find out which Anduril build it runs, and flash the matching update from the official release. No software to install.</p>
         <div class="release-bar">
-          <label class="field">Release
+          <label class="field">release
             <select id="release"></select>
           </label>
           <span id="release-links" class="release-links"></span>

@@ -1,5 +1,4 @@
-import '@fontsource/atkinson-hyperlegible/400.css';
-import '@fontsource/atkinson-hyperlegible/700.css';
+import '@fontsource-variable/archivo/wdth.css';
 import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
 import { Workflow } from './workflow/machine';
@@ -8,8 +7,11 @@ import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
 import { loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
 import { html } from './ui/dom';
+import { mountThemeControl } from './ui/theme';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+mountThemeControl($('theme'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;

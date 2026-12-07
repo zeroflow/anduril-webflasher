@@ -3,6 +3,7 @@ import { catalogRows, filterRows, STATUS_TEXT, type CatalogFilter, type CatalogR
 import { hexUrl, readmeUrl } from './data';
 import { html, type Raw } from './dom';
 
+
 export interface CatalogCallbacks {
   /** User asked to flash this row in the browser. */
   onFlash(row: CatalogRow): void;
@@ -16,16 +17,16 @@ export class CatalogView {
   constructor(private root: HTMLElement, private cb: CatalogCallbacks) {
     root.innerHTML = html`
       <div class="catalog-tools">
-        <label class="field grow">Search
+        <label class="field grow">search
           <input type="search" id="cat-q" placeholder="Model number, name or vendor, e.g. 0453 or wurkkos" autocomplete="off">
         </label>
-        <label class="field">MCU
-          <select id="cat-mcu"><option value="">All</option></select>
+        <label class="field">mcu
+          <select id="cat-mcu"><option value="">all</option></select>
         </label>
       </div>
       <p class="catalog-count" id="cat-count" aria-live="polite"></p>
       <div class="table-wrap"><table class="catalog">
-        <thead><tr><th scope="col">Model</th><th scope="col">MCU</th><th scope="col">Name</th><th scope="col">Vendor</th><th scope="col">Flashing</th><th scope="col">Files</th></tr></thead>
+        <thead><tr><th scope="col">model</th><th scope="col">mcu</th><th scope="col">name</th><th scope="col">vendor</th><th scope="col">flashing</th><th scope="col">files</th></tr></thead>
         <tbody id="cat-body"></tbody>
       </table></div>`.html;
     const q = root.querySelector<HTMLInputElement>('#cat-q')!;
@@ -45,7 +46,7 @@ export class CatalogView {
     this.rows = catalogRows(m);
     const mcus = [...new Set(this.rows.map((r) => r.mcu).filter((x) => x !== '?'))].sort();
     const sel = this.root.querySelector<HTMLSelectElement>('#cat-mcu')!;
-    sel.innerHTML = html`<option value="">All</option>${mcus.map((x) => html`<option value="${x}">${x}</option>`)}`.html;
+    sel.innerHTML = html`<option value="">all</option>${mcus.map((x) => html`<option value="${x}">${x}</option>`)}`.html;
     sel.value = mcus.includes(this.filter.mcu) ? this.filter.mcu : '';
     this.filter.mcu = sel.value;
     this.renderBody();
@@ -72,10 +73,10 @@ export class CatalogView {
       <td>${r.name}${r.note ? html`<span class="note">${r.note}</span>` : ''}</td>
       <td>${r.vendor}</td>
       <td><span class="status" title="${st.detail}">${st.label}</span>
-        ${canFlash ? html`<button type="button" class="link-btn" data-flash="${r.key}">Use this hex</button>` : ''}
+        ${canFlash ? html`<button type="button" class="link-btn use" data-flash="${r.key}">use this hex</button>` : ''}
         ${r.status === 'not-verified' || r.status === 'unknown-model' || r.status === 'no-hex' ? html`<span class="status-detail">${st.detail}</span>` : ''}</td>
-      <td class="files">${r.file ? html`<a href="${hexUrl(m, r.file)}" download="${r.file}">Download hex</a>` : ''}
-        ${r.readme ? html`<a href="${readmeUrl(m, r.readme)}" target="_blank" rel="noopener">Readme</a>` : ''}</td>
+      <td class="files">${r.file ? html`<a href="${hexUrl(m, r.file)}" download="${r.file}">download hex</a>` : ''}
+        ${r.readme ? html`<a href="${readmeUrl(m, r.readme)}" target="_blank" rel="noopener">readme</a>` : ''}</td>
     </tr>`;
   }
 }

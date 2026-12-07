@@ -3,13 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem('awf-theme');document.documentElement.style.colorScheme=t==='light'||t==='dark'?t:'light dark'}catch(e){}</script>
     <title>Hardware help · Anduril Web Flasher</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
   <body>
     <header class="masthead">
       <div class="wrap">
-        <p><a href="./">Back to the flasher</a></p>
+        <div class="masthead-top">
+          <p><a href="./">Back to the flasher</a></p>
+          <div id="theme"></div>
+        </div>
         <h1>Which adapter do I need?</h1>
         <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP and a USBasp; the catalog lists them as download-only.</p>
       </div>
@@ -18,7 +23,7 @@
       <h2>Find your light's chip</h2>
       <p>Read the model number with Version Check (from Off, click 15 or more times), then search for it in the catalog. The MCU column shows the chip.</p>
       <table>
-        <thead><tr><th>MCU</th><th>Interface</th><th>Works with this page</th></tr></thead>
+        <thead><tr><th>mcu</th><th>interface</th><th>works with this page</th></tr></thead>
         <tbody>
           <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
           <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes (experimental until confirmed on hardware)</td></tr>
