@@ -15,6 +15,12 @@ describe('catalog filter (5.2)', () => {
     expect(r[0]).toMatchObject({ modelNumber: '0453', mcu: 'avr32dd20', name: 'fireflies-lume10', vendor: 'fireflies' });
   });
 
+  it('matches model numbers anywhere, so "281" finds 0281 (like "d4" finds d4s)', () => {
+    const nums = filterRows(rows, { query: '281', mcu: '' }).map((r) => r.modelNumber);
+    expect(nums).toContain('0281');
+    expect(nums.every((n) => n.includes('281'))).toBe(true);
+  });
+
   it('filters by name, vendor and MCU, case-insensitive, all terms must match', () => {
     expect(filterRows(rows, { query: 'LUME10', mcu: '' }).map((r) => r.modelNumber)).toEqual(['0453']);
     expect(filterRows(rows, { query: 'wurkkos', mcu: '' }).every((r) => r.vendor === 'wurkkos')).toBe(true);

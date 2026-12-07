@@ -18,6 +18,9 @@ export interface DisplayData {
   flashBytes?: number;
   /** From the identified version string; absent until identified. */
   modelNumber?: string;
+  /** Catalog name of that model, e.g. `hank-lume-x1`, and its vendor (`hank`). */
+  modelName?: string;
+  vendor?: string;
   buildDate?: string;
   devSuffix?: string;
   experimental?: boolean;
@@ -28,6 +31,14 @@ const THIN = ' ';
 /** Byte count with its unit: 16 KiB, 512 B. */
 export function formatBytes(n: number): string {
   return n >= 1024 && n % 1024 === 0 ? `${n / 1024}${THIN}KiB` : `${n}${THIN}B`;
+}
+
+/** `hank-lume-x1` -> vendor `hank` set apart, then `lume-x1`. */
+function modelNameLine(name: string, vendor?: string): Raw {
+  const rest = vendor && name.startsWith(`${vendor}-`) ? name.slice(vendor.length + 1) : null;
+  return rest
+    ? html`<p class="display-name"><span class="display-vendor">${vendor}</span> ${rest}</p>`
+    : html`<p class="display-name">${name}</p>`;
 }
 
 /**
@@ -41,7 +52,7 @@ export function display(d: DisplayData | null, reading = 'no device'): Raw {
       <span class="display-empty">${reading}</span></div>`;
   }
   return html`<div class="display" role="group" aria-label="device readout">
-    <div>${d.modelNumber ? blinkReadout(d.modelNumber) : html`<span class="display-model-none" aria-hidden="true">----</span><span class="visually-hidden">model not read yet</span>`}</div>
+    <div>${d.modelNumber ? blinkReadout(d.modelNumber) : html`<span class="display-model-none" aria-hidden="true">----</span><span class="visually-hidden">model not read yet</span>`}${d.modelName ? modelNameLine(d.modelName, d.vendor) : ''}</div>
     <dl class="readout">
       <dt>model</dt><dd>${d.modelNumber ?? 'not read'}</dd>
       <dt>mcu</dt><dd>${d.mcu}${d.experimental ? html` <span class="tag">experimental</span>` : ''}</dd>

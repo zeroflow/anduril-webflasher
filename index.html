@@ -16,11 +16,11 @@
           <h1>Anduril Web Flasher</h1>
           <div id="theme"></div>
         </div>
-        <p class="lede">Back up your flashlight, find out which Anduril build it runs, and flash the matching update from the official release. No software to install.</p>
+        <p class="lede">Back up, identify and update Anduril on your flashlight, in the browser.</p>
         <div class="release-bar">
-          <label class="field">release
-            <select id="release"></select>
-          </label>
+          <span class="release-label" id="release-label">release</span>
+          <span id="release-tag" class="release-tag"></span>
+          <select id="release" aria-labelledby="release-label" hidden></select>
           <span id="release-links" class="release-links"></span>
         </div>
         <p id="browser-note" class="notice warn" hidden></p>
