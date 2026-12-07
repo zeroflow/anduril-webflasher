@@ -15,11 +15,12 @@ import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
-import { buildBackupZip, formatSeen, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
+import { formatSeen, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
 import { exportAll, importSummary, importZip } from '../lib/library-transfer';
-import { chipIdFor, loadBackup, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
+import { chipIdFor, loadBackup, stateZip, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
 import { parseIntelHex } from '../lib/ihex';
+import { LibraryStore, touches } from '../lib/library-store';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
 import { MEMORY_MAPS, formatSerial, formatSignature, knownDeviceName, mcuForSignature, SECTIONS } from './memory-map';
 import { NoDeviceError, type Programmer } from './programmer';
@@ -130,6 +131,7 @@ export interface WorkflowDeps {
   /**
    * Backup library (browser storage). A rejected promise means storage could not be
    * opened: every use then reports that the backup was not kept. Without it nothing is stored.
+   * A `LibraryStore` also tells the workflow about changes made elsewhere on the page.
    */
   library?: BackupLibrary | Promise<BackupLibrary>;
   /** Persistent-storage handling; asked after the first stored backup (design D7). */
@@ -161,7 +163,14 @@ export class Workflow {
   /** Flash image of `state.restorePending`. */
   private pendingImage: Uint8Array | null = null;
 
-  constructor(private deps: WorkflowDeps) {}
+  constructor(private deps: WorkflowDeps) {
+    // Changes made elsewhere on the page (the overview) to the connected chip (design D1).
+    if (deps.library instanceof LibraryStore) {
+      deps.library.subscribe((touched) => {
+        if (touches(touched, this.chipId())) void this.refreshLibrary();
+      });
+    }
+  }
 
   get state(): State {
     return this.s;
@@ -454,9 +463,9 @@ export class Workflow {
 
   /** A stored state of the connected chip as a backup ZIP. */
   async stateZip(contentId: string): Promise<{ name: string; bytes: Uint8Array }> {
-    const { lib, chip, state } = await this.storedState(contentId);
-    const backup = await loadBackup(lib, chip, state);
-    return buildBackupZip(backup, { chipName: chip.name, firstSeen: state.firstSeen, lastSeen: state.lastSeen, contentId: state.contentId });
+    const chipId = this.chipId();
+    this.require(!!this.deps.library && !!chipId, 'No identified chip connected');
+    return stateZip((await this.lib())!, chipId!, contentId);
   }
 
   /** Restore the flash of a stored state of the connected chip (flash only). */

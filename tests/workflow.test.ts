@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIFFERENT_LIGHT_NOTICE, SERIAL_UNREADABLE_NOTICE, Workflow, type State, type WorkflowDeps } from '../src/workflow/machine';
 import { MemoryLibrary } from '../src/lib/library';
+import { LibraryStore } from '../src/lib/library-store';
 import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { DEFAULT_SERIAL, FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import { parseIntelHex, toIntelHex } from '../src/lib/ihex';
@@ -681,5 +682,57 @@ describe('workflow: backup library', () => {
     expect(t2.phase.name).toBe('verified');
     expect(t2.wf.state.library!.states).toHaveLength(2);
     expect(t2.wf.state.library!.chip!.name).toBe('from file');
+  });
+});
+
+describe('workflow: library changes from elsewhere on the page (LibraryStore)', () => {
+  const chipId = `attiny1616:${DEFAULT_SERIAL.attiny1616}`;
+
+  it('deleting the connected chip through the store empties the list; backup and flashing stay', async () => {
+    const store = new LibraryStore(new MemoryLibrary());
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library: store });
+    await t.wf.connect();
+    expect(t.wf.state.library!.states).toHaveLength(1);
+    await store.deleteChip(chipId);
+    await vi.waitFor(() => expect(t.wf.state.library!.chip).toBeNull());
+    expect(t.wf.state.library!.states).toEqual([]);
+    expect(t.wf.state.backup).not.toBeNull();
+    expect(t.wf.flashBlocker()).toBeNull();
+    await t.wf.flash();
+    expect(t.phase.name).toBe('verified');
+  });
+
+  it('a rename through the store shows in the workflow', async () => {
+    const store = new LibraryStore(new MemoryLibrary());
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library: store });
+    await t.wf.connect();
+    await store.rename(chipId, 'DA1K living room');
+    await vi.waitFor(() => expect(t.wf.state.library!.chip!.name).toBe('DA1K living room'));
+  });
+
+  it('an import through the store lists the imported states of the connected chip', async () => {
+    const src = new MemoryLibrary();
+    const t0 = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library: src });
+    await t0.wf.connect();
+    await t0.wf.renameChip('imported name');
+    const exp = await new LibraryStore(src).exportAll();
+
+    const store = new LibraryStore(new MemoryLibrary());
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, false, { library: store });
+    await t.wf.connect();
+    expect(t.wf.state.library!.chip).toBeNull();
+    await store.importZip(exp.bytes);
+    await vi.waitFor(() => expect(t.wf.state.library!.states).toHaveLength(1));
+    expect(t.wf.state.library!.chip!.name).toBe('imported name');
+  });
+
+  it('changes to another chip do not reload', async () => {
+    const store = new LibraryStore(new MemoryLibrary());
+    const t = setup({ flash: firmware('0631', '2025-01-01') }, manifest, true, { library: store });
+    await t.wf.connect();
+    const before = t.wf.state.library;
+    await store.put({ backup: { ...t.wf.state.backup!, serial: '00112233445566778899' } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.wf.state.library).toBe(before);
   });
 });

@@ -5,7 +5,7 @@
  * The workflow only sees the `BackupLibrary` interface. `MemoryLibrary` serves tests and
  * is the reference for `IdbLibrary` (library-idb.ts); both share the record logic here.
  */
-import { BACKUP_SECTIONS, contentId, type Backup, type BackupSection } from './backup';
+import { BACKUP_SECTIONS, buildBackupZip, contentId, type Backup, type BackupSection } from './backup';
 
 export interface StoredChip {
   /** `<mcu>:<serial>` */
@@ -170,6 +170,15 @@ export async function loadBackup(lib: BackupLibrary, chip: StoredChip, state: St
     flashEmpty: state.flashEmpty,
     sections,
   };
+}
+
+/** A stored state as a backup ZIP with its times and the stored chip name (design D4). */
+export async function stateZip(lib: BackupLibrary, chipId: string, contentId: string): Promise<{ name: string; bytes: Uint8Array }> {
+  const chip = await lib.chip(chipId);
+  const state = chip && (await lib.states(chipId)).find((st) => st.contentId === contentId);
+  if (!chip || !state) throw new LibraryError('This backup is no longer stored.');
+  const backup = await loadBackup(lib, chip, state);
+  return buildBackupZip(backup, { chipName: chip.name, firstSeen: state.firstSeen, lastSeen: state.lastSeen, contentId: state.contentId });
 }
 
 const clone = <T>(v: T): T => structuredClone(v);

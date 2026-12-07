@@ -3,6 +3,7 @@ import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
 import { Workflow } from './workflow/machine';
 import { IdbLibrary } from './lib/library-idb';
+import { LibraryStore } from './lib/library-store';
 import { storagePersistence } from './lib/persistence';
 import { requestUpdiProgrammer, webSerialSupported } from './workflow/updi-programmer';
 import { CatalogView } from './ui/catalog-view';
@@ -17,15 +18,16 @@ mountThemeControl($('theme'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;
-// Backup library in IndexedDB; a rejected open is reported by the workflow when used.
-const library = IdbLibrary.open();
-library.catch(() => undefined);
+// Backup library in IndexedDB, shared by the wizard and the overview (one store per page);
+// a rejected open is reported by each view when it uses the library.
+const library = new LibraryStore(IdbLibrary.open());
+const persistence = storagePersistence();
 const wf = new Workflow({
   programmer: fake ?? (() => requestUpdiProgrammer()),
   loadHex: loadHexImage,
   autoBackup: true,
   library,
-  persistence: storagePersistence(),
+  persistence,
 });
 
 function showError(message: string): void {

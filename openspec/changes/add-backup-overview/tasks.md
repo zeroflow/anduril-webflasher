@@ -2,9 +2,9 @@
 
 ## 1. Shared library store
 
-- [ ] 1.1 Add `LibraryStore` (design D1) over a `BackupLibrary` promise: implements `BackupLibrary`, adds `importZip`, `exportAll`, `subscribe(fn)` and notifies with the touched chip ids after each successful write (`'*'` after an import). Verify with unit tests on `MemoryLibrary`: each write notifies once with the right ids, a failed write does not notify, a rejected open makes every call reject with the open error.
-- [ ] 1.2 Move the state ZIP builder to a shared `stateZip(lib, chipId, contentId)` in `library.ts` (design D4) and use it in `Workflow.stateZip`. Verify that the existing workflow and library tests pass unchanged.
-- [ ] 1.3 Pass the store to the workflow in `main.ts`; the workflow subscribes and calls `refreshLibrary()` when the connected chip (or `'*'`) is touched. Verify with workflow tests: deleting the connected chip through the store empties `state.library` states while `state.backup` and flash gating stay; an import through the store lists the imported states of the connected chip.
+- [x] 1.1 Add `LibraryStore` (design D1) over a `BackupLibrary` promise: implements `BackupLibrary`, adds `importZip`, `exportAll`, `subscribe(fn)` and notifies with the touched chip ids after each successful write (`'*'` after an import). Verify with unit tests on `MemoryLibrary`: each write notifies once with the right ids, a failed write does not notify, a rejected open makes every call reject with the open error.
+- [x] 1.2 Move the state ZIP builder to a shared `stateZip(lib, chipId, contentId)` in `library.ts` (design D4) and use it in `Workflow.stateZip`. Verify that the existing workflow and library tests pass unchanged.
+- [x] 1.3 Pass the store to the workflow in `main.ts`; the workflow subscribes and calls `refreshLibrary()` when the connected chip (or `'*'`) is touched. Verify with workflow tests: deleting the connected chip through the store empties `state.library` states while `state.backup` and flash gating stay; an import through the store lists the imported states of the connected chip.
 
 ## 2. State table
 

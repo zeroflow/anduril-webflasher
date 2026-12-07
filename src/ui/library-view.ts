@@ -55,6 +55,8 @@ function persistenceLine(v: LibraryView): Raw {
 }
 
 function storedLine(v: LibraryView): Raw {
+  // The session's state may have been deleted since (here or in the overview).
+  if (!v.states.some((st) => st.contentId === v.current)) return html``;
   if (v.stored === 'added') return html`<p>This backup is kept in this browser.</p>`;
   if (v.stored === 'updated') return html`<p>This backup is already kept in this browser: the light has not changed since an earlier backup.</p>`;
   return html``;
