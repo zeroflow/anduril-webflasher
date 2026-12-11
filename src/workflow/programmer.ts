@@ -56,5 +56,10 @@ export interface Programmer {
   readSignature(): Promise<Uint8Array>;
   /** Write one full flash page at `address` (UPDI data space; page aligned, length = page size). */
   writeFlashPage(address: number, page: Uint8Array): Promise<void>;
+  /**
+   * Write `data` into the EEPROM of `mcu` at `offset` bytes into the section (add-eeprom-editor
+   * D6). Splits at the MCU's EEPROM page size internally.
+   */
+  writeEeprom(mcu: Mcu, offset: number, data: Uint8Array): Promise<void>;
   disconnect(): Promise<void>;
 }

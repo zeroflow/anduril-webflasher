@@ -4,7 +4,7 @@
  */
 import { UpdiApplication } from '../../vendor/webupdi/serialupdi/application';
 import type { Mcu } from '../lib/mcu';
-import { MEMORY_MAPS, regionOf, SIGROW_ADDRESS, type Section } from './memory-map';
+import { eepromChunks, MEMORY_MAPS, regionOf, SIGROW_ADDRESS, type Section } from './memory-map';
 import { NoDeviceError, type ConnectResult, type Programmer } from './programmer';
 
 const NVMCTRL_ADDRESS = 0x1000;
@@ -99,6 +99,12 @@ export class UpdiProgrammer implements Programmer {
 
   async writeFlashPage(address: number, page: Uint8Array): Promise<void> {
     await this.a.writeFlash(address, page);
+  }
+
+  async writeEeprom(mcu: Mcu, offset: number, data: Uint8Array): Promise<void> {
+    const map = MEMORY_MAPS[mcu];
+    const base = regionOf(map, 'eeprom').address;
+    for (const c of eepromChunks(offset, data, map.eepromPageSize)) await this.a.writeEeprom(base + c.offset, c.bytes);
   }
 
   async disconnect(): Promise<void> {

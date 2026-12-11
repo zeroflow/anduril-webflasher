@@ -20,6 +20,11 @@ export interface MemoryMap {
   protocol: Protocol;
   deviceId: number;
   flashPageSize: number;
+  /**
+   * EEPROM write unit (add-eeprom-editor D6): one EEPROM write must not cross it. UPDI: WebUPDI's
+   * `eeprom_page_size` (attiny1616 32, avr32dd20 1); ISP: the datasheet EEPROM page (4).
+   */
+  eepromPageSize: number;
   /** The sections this MCU has, in backup order. */
   sections: readonly Section[];
   /**
@@ -52,7 +57,7 @@ const SERIAL: Record<UpdiMcu, Region> = {
 function build(mcu: UpdiMcu): MemoryMap {
   const d = UPDI_DEVICES[mcu];
   if (!d?.device_id || d.flash_address === undefined || !d.flash_size || !d.flash_page_size
-    || d.eeprom_address === undefined || !d.eeprom_size || d.user_row_address === undefined || !d.user_row_size) {
+    || d.eeprom_address === undefined || !d.eeprom_size || !d.eeprom_page_size || d.user_row_address === undefined || !d.user_row_size) {
     throw new Error(`Incomplete device data for ${mcu}`);
   }
   return {
@@ -60,6 +65,7 @@ function build(mcu: UpdiMcu): MemoryMap {
     protocol: 'updi',
     deviceId: d.device_id,
     flashPageSize: d.flash_page_size,
+    eepromPageSize: d.eeprom_page_size,
     sections: ['flash', 'eeprom', 'fuses', 'userrow'],
     regions: {
       flash: { address: d.flash_address, size: d.flash_size },
@@ -82,6 +88,7 @@ function ispMap(mcu: Mcu, deviceId: number, flashSize: number, flashPageSize: nu
     protocol: 'isp',
     deviceId,
     flashPageSize,
+    eepromPageSize: 4,
     sections: ['flash', 'eeprom', 'fuses', 'lock'],
     regions: {
       flash: { address: 0, size: flashSize },
@@ -135,4 +142,17 @@ export function knownDeviceName(sig: Uint8Array): string | null {
   const id = signatureToId(sig);
   for (const [name, info] of Object.entries(UPDI_DEVICES)) if (info.device_id === id) return name;
   return null;
+}
+
+/** Split an EEPROM write at `offset` so that no piece crosses a `pageSize` boundary. */
+export function eepromChunks(offset: number, data: Uint8Array, pageSize: number): { offset: number; bytes: Uint8Array }[] {
+  const out: { offset: number; bytes: Uint8Array }[] = [];
+  let i = 0;
+  while (i < data.length) {
+    const at = offset + i;
+    const n = Math.min(pageSize - (at % pageSize), data.length - i);
+    out.push({ offset: at, bytes: data.slice(i, i + n) });
+    i += n;
+  }
+  return out;
 }

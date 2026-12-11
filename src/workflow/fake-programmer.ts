@@ -71,6 +71,12 @@ export class FakeProgrammer implements Programmer {
   failSerialRead = false;
   /** Flip a bit in every written page at this offset (simulates a bad write). */
   corruptWrites = false;
+  /** EEPROM writes (add-eeprom-editor): `offset:len` per call, in order. */
+  eepromWrites: string[] = [];
+  /** Throw (connection lost) on the n-th EEPROM write from now (counted from 0). */
+  failEepromWriteAfter: number | null = null;
+  /** Flip the low bit of the first byte of every EEPROM write (a write that lands wrong). */
+  corruptEepromWrites = false;
   /** ISP: chip erase leaves the lock byte as it is (simulates a failed unlock). */
   eraseKeepsLock = false;
 
@@ -167,6 +173,22 @@ export class FakeProgrammer implements Programmer {
 
   async readSignature(): Promise<Uint8Array> {
     return this.read(this.protocol === 'isp' ? ISP_SIGNATURE : SIGROW_ADDRESS, 3);
+  }
+
+  async writeEeprom(mcu: Mcu, offset: number, data: Uint8Array): Promise<void> {
+    this.ensure();
+    if (mcu !== this.mcu) throw new Error(`Fake is ${this.mcu}, asked for ${mcu}`);
+    if (this.failEepromWriteAfter !== null && this.failEepromWriteAfter-- <= 0) {
+      this.connected = false;
+      this.failEepromWriteAfter = null;
+      throw new Error('Write timeout');
+    }
+    const size = this.map.regions.eeprom.size;
+    if (offset < 0 || offset + data.length > size) throw new Error('EEPROM write out of range');
+    this.eepromWrites.push(`${offset}:${data.length}`);
+    this.log.push(`writeEeprom ${offset} ${data.length}`);
+    const base = fakeAddress(this.map, 'eeprom');
+    for (let i = 0; i < data.length; i++) this.mem.set(base + offset + i, data[i] ^ (this.corruptEepromWrites && i === 0 ? 1 : 0));
   }
 
   async writeFlashPage(address: number, page: Uint8Array): Promise<void> {

@@ -11,15 +11,15 @@
 
 ## 2. Settings logic
 
-- [ ] 2.1 Add `src/lib/settings.ts` with `decode`, `validate`, `diff`, `planWrite`, `verify` (design D5): marker handling, defaults when the marker is missing, `u16` little-endian, `i8` sign, runs split at the EEPROM page size, marker as the last separate write on a first write; verify `tests/settings.test.ts` using the real `hank-lume-x1` layout from task 1.6 as fixture: saved vs default decode, type limits (300 → invalid for `u8`, −129 → invalid for `i8`), one-byte change → one one-byte write, first write → struct then marker, `verify` naming the first differing field
-- [ ] 2.2 Add the build matcher (design D4): candidates by `embeddedVersion` across all releases in `releases.json`, fetch and parse candidate hexes, compare defined bytes with the backup's flash, return the matched entry + release + layout or "unknown"; verify unit tests: exact match, same version but different flash → unknown, match in a non-selected release, matched entry without layout → unknown, no version string → unknown
-- [ ] 2.3 Add the issue link builder (design D9): URL to `zeroflow/anduril-webflasher/issues/new` with title and body (MCU, model number, version or "none", flash SHA-256, EEPROM hex dump, page version), properly encoded; verify a unit test for a 512-byte EEPROM (URL < 8 KB, round-trips through `URLSearchParams`)
+- [x] 2.1 Add `src/lib/settings.ts` with `decode`, `validate`, `diff`, `planWrite`, `verify` (design D5): marker handling, defaults when the marker is missing, `u16` little-endian, `i8` sign, runs split at the EEPROM page size, marker as the last separate write on a first write; verify `tests/settings.test.ts` using the real `hank-lume-x1` layout from task 1.6 as fixture: saved vs default decode, type limits (300 → invalid for `u8`, −129 → invalid for `i8`), one-byte change → one one-byte write, first write → struct then marker, `verify` naming the first differing field
+- [x] 2.2 Add the build matcher (design D4): candidates by `embeddedVersion` across all releases in `releases.json`, fetch and parse candidate hexes, compare defined bytes with the backup's flash, return the matched entry + release + layout or "unknown"; verify unit tests: exact match, same version but different flash → unknown, match in a non-selected release, matched entry without layout → unknown, no version string → unknown
+- [x] 2.3 Add the issue link builder (design D9): URL to `zeroflow/anduril-webflasher/issues/new` with title and body (MCU, model number, version or "none", flash SHA-256, EEPROM hex dump, page version), properly encoded; verify a unit test for a 512-byte EEPROM (URL < 8 KB, round-trips through `URLSearchParams`)
 
 ## 3. Programmer EEPROM write
 
-- [ ] 3.1 Add `writeEeprom(mcu, offset, data)` to `Programmer`; implement it for UPDI over WebUPDI's `writeEeprom` (EEPROM base address from the memory map, chunks within `eeprom_page_size`) (design D6); verify `tests/updi-programmer.test.ts` with the mocked application: addresses and chunking for attiny1616 (32-byte pages) and avr32dd20
-- [ ] 3.2 Implement it for the USBasp with `WRITEEEPROM` (8), address in wValue (design D6); verify `tests/usbasp-programmer.test.ts` against the mock device (request, wValue, payload, non-`ok` status throws)
-- [ ] 3.3 Give `FakeProgrammer` EEPROM writes into its image and a way to inject a write that lands wrong or a lost connection; verify `npm test`
+- [x] 3.1 Add `writeEeprom(mcu, offset, data)` to `Programmer`; implement it for UPDI over WebUPDI's `writeEeprom` (EEPROM base address from the memory map, chunks within `eeprom_page_size`) (design D6); verify `tests/updi-programmer.test.ts` with the mocked application: addresses and chunking for attiny1616 (32-byte pages) and avr32dd20
+- [x] 3.2 Implement it for the USBasp with `WRITEEEPROM` (8), address in wValue (design D6); verify `tests/usbasp-programmer.test.ts` against the mock device (request, wValue, payload, non-`ok` status throws)
+- [x] 3.3 Give `FakeProgrammer` EEPROM writes into its image and a way to inject a write that lands wrong or a lost connection; verify `npm test`
 
 ## 4. Workflow
 
