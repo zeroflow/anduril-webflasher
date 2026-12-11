@@ -1,6 +1,7 @@
 import { parseIntelHex } from '../lib/ihex';
 import { sha256Hex } from '../lib/hash';
-import type { ManifestEntry, ReleaseIndex, ReleaseManifest } from '../lib/manifest';
+import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../lib/manifest';
+import type { CatalogSource } from '../lib/build-match';
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: 'no-cache' });
@@ -25,4 +26,23 @@ export async function loadHexImage(entry: ManifestEntry, m: ReleaseManifest): Pr
   const img = parseIntelHex(new TextDecoder().decode(bytes));
   if (img.address !== 0) throw new Error(`${entry.file} does not start at address 0.`);
   return img.data;
+}
+
+/** Layout of a catalog entry (add-eeprom-editor D3); `path` is relative to the release directory. */
+export const loadLayout = (m: ReleaseManifest, path: string) =>
+  getJson<EepromLayout>(`${releaseDir(m)}/${path.split('/').map(encodeURIComponent).join('/')}`);
+
+/** The catalog as the build matcher reads it, with manifests cached per path. */
+export function catalogSource(): CatalogSource {
+  const manifests = new Map<string, Promise<ReleaseManifest>>();
+  return {
+    index: loadIndex,
+    manifest: (path) => {
+      let m = manifests.get(path);
+      if (!m) manifests.set(path, (m = loadManifest(path)));
+      return m;
+    },
+    hexImage: loadHexImage,
+    layout: loadLayout,
+  };
 }

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { IngestError, ingestZip } from '../scripts/ingest-lib';
-import type { ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
+import { addCombinedLayout, addLayouts, layoutReport, type BuildResult, type ExtractOutput } from '../scripts/layout-build';
+import type { EepromLayout, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import { fixture } from './helpers';
 
 const TAG = 'r2026-10-26';
@@ -126,5 +127,103 @@ describe('ingestZip', () => {
     it('rejects unsafe tags', async () => {
       await expect(ingestZip(releaseZip(), { tag: '../evil', zipName: 'x.zip', outDir: out })).rejects.toThrow(/Unsafe/);
     });
+  });
+});
+
+describe('ingest report of fields without meaning (add-settings-semantics 2.4)', () => {
+  const extract = (names: string[]): ExtractOutput => ({
+    layout: {
+      eepStart: 0, marker: 0xa5, size: names.length,
+      fields: names.map((name, offset) => ({ name, offset, type: 'u8' as const, count: 1 })),
+      defaults: '00'.repeat(names.length), facts: { rampSize: 150 },
+    },
+  });
+  const build = async (fields: Record<string, string[]>) => {
+    await ingestZip(releaseZip(), { tag: TAG, zipName: `anduril.${TAG}.zip`, outDir: out });
+    const rel = join(out, 'releases', TAG);
+    const results = new Map<string, BuildResult>(Object.entries(fields).map(([n, f]) => [n, {
+      status: 'ok', hex: fixture(TAG, `anduril.${TAG}.${n}.hex`), extract: extract(f),
+    }]));
+    const summary = await addLayouts(rel, { build: async () => results });
+    return { summary, manifest: read<ReleaseManifest>('releases', TAG, 'manifest.json') };
+  };
+
+  it('lists an extra field with its entries, and the entries still get layouts', async () => {
+    const { summary, manifest } = await build({
+      'fireflies-lume10': ['ramp_style', 'fancy_new_setting'],
+      'sofirn-sp10-pro': ['fancy_new_setting', 'ramp_style'],
+      'thefreeman-avr32dd20-devkit': ['ramp_style'],
+    });
+    expect(summary.withoutMeaning).toEqual([{ field: 'fancy_new_setting', entries: ['fireflies-lume10', 'sofirn-sp10-pro'] }]);
+    expect(manifest.entries.filter((e) => e.layout).map((e) => e.name).sort()).toEqual(HEX.slice().sort());
+    const lines = layoutReport(summary);
+    expect(lines).toContain('  fields without meaning in src/lib/semantics.ts (shown as raw numbers): 1');
+    expect(lines).toContain('    fancy_new_setting: fireflies-lume10, sofirn-sp10-pro');
+  });
+
+  it('prints no such line when every field has a meaning', async () => {
+    const { summary } = await build({ 'fireflies-lume10': ['ramp_style', 'therm_ceil'] });
+    expect(summary.withoutMeaning).toEqual([]);
+    expect(layoutReport(summary).some((l) => /without meaning/.test(l))).toBe(false);
+  });
+});
+
+describe('combined settings layout (add-favourite-settings 1.2)', () => {
+  const extract = (names: string[], strobes: string[]): ExtractOutput => ({
+    layout: {
+      eepStart: 0, marker: 0xa5, size: names.length,
+      fields: names.map((name, offset) => ({ name, offset, type: 'u8' as const, count: 1 })),
+      defaults: '00'.repeat(names.length),
+      facts: { rampSize: 150, strobeModes: strobes.map((name, value) => ({ name, value })) },
+    },
+  });
+  const rel = () => join(out, 'releases', TAG);
+  const build = async (fields: Record<string, ExtractOutput>) => {
+    await ingestZip(releaseZip(), { tag: TAG, zipName: `anduril.${TAG}.zip`, outDir: out });
+    const results = new Map<string, BuildResult>(Object.entries(fields).map(([n, extract]) => [n, {
+      status: 'ok', hex: fixture(TAG, `anduril.${TAG}.${n}.hex`), extract,
+    }]));
+    return addLayouts(rel(), { build: async () => results });
+  };
+
+  it('is written with the layouts and referenced from the manifest', async () => {
+    const summary = await build({
+      'fireflies-lume10': extract(['ramp_style', 'strobe_type'], ['party_strobe_e', 'lightning_storm_e']),
+      'sofirn-sp10-pro': extract(['ramp_style', 'strobe_type', 'tint_ramp_style'], ['party_strobe_e', 'police_color_strobe_e', 'lightning_storm_e']),
+    });
+    const m = read<ReleaseManifest>('releases', TAG, 'manifest.json');
+    expect(m.settingsCombined).toBe('settings-combined.json');
+    const c = read<EepromLayout>('releases', TAG, 'settings-combined.json');
+    expect(c).toMatchObject({ combined: true, builds: 2 });
+    expect(c.fields.find((f) => f.name === 'tint_ramp_style')).toMatchObject({ builds: 1 });
+    expect(c.facts!.strobeModes!.find((s) => s.name === 'police_color_strobe_e')).toMatchObject({ builds: 1 });
+    expect(summary.combined).toBe(2);
+    expect(layoutReport(summary)).toContain('  combined settings layout: settings-combined.json over 2 layouts');
+    // never an entry: the build match walks entries only
+    expect(m.entries.some((e) => e.layout === 'settings-combined.json')).toBe(false);
+  });
+
+  it('is absent for a release without layouts', async () => {
+    const summary = await build({});
+    expect(read<ReleaseManifest>('releases', TAG, 'manifest.json').settingsCombined).toBeUndefined();
+    expect(existsSync(join(rel(), 'settings-combined.json'))).toBe(false);
+    expect(layoutReport(summary)).toContain('  combined settings layout: none');
+  });
+
+  it('is rederived from the layout files alone, changing nothing else', async () => {
+    await build({ 'fireflies-lume10': extract(['ramp_style'], ['party_strobe_e']) });
+    const manifestBefore = read<ReleaseManifest>('releases', TAG, 'manifest.json');
+    const files = () => readdirSync(rel(), { recursive: true }).map(String)
+      .filter((f) => f !== 'settings-combined.json' && f !== 'manifest.json' && statSync(join(rel(), f)).isFile())
+      .sort().map((f) => [f, readFileSync(join(rel(), f), 'utf8')]);
+    const before = files();
+    rmSync(join(rel(), 'settings-combined.json'));
+    const { settingsCombined: _, ...rest } = manifestBefore;
+    writeFileSync(join(rel(), 'manifest.json'), JSON.stringify(rest, null, 2) + '\n');
+
+    expect(addCombinedLayout(rel())).toBe(1);
+    expect(read<ReleaseManifest>('releases', TAG, 'manifest.json')).toEqual(manifestBefore);
+    expect(files()).toEqual(before);
+    expect(read<EepromLayout>('releases', TAG, 'settings-combined.json')).toMatchObject({ combined: true, builds: 1 });
   });
 });

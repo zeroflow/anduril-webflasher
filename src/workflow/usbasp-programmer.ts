@@ -7,7 +7,7 @@
  * target needs a pause after CONNECT before ENABLEPROG succeeds.
  */
 import type { Mcu } from '../lib/mcu';
-import { MEMORY_MAPS, mcuForSignature, regionOf, type Section } from './memory-map';
+import { eepromChunks, MEMORY_MAPS, mcuForSignature, regionOf, type Section } from './memory-map';
 import { AdapterError, NoDeviceError, type ConnectResult, type Programmer } from './programmer';
 
 export const USBASP_VENDOR_ID = 0x16c0;
@@ -22,6 +22,7 @@ export const REQ = {
   ENABLEPROG: 5,
   WRITEFLASH: 6,
   READEEPROM: 7,
+  WRITEEEPROM: 8,
   SETISPSCK: 10,
   GETCAPABILITIES: 127,
 } as const;
@@ -147,6 +148,19 @@ export class UsbaspTransport {
     if (r.bytesWritten !== size) throw new Error(`Short flash write at 0x${address.toString(16)} (${r.bytesWritten}/${size} bytes)`);
   }
 
+  /**
+   * WRITEEEPROM at byte address `address` (add-eeprom-editor D6): wValue is the address, the data
+   * goes in the transfer; the firmware writes byte by byte and waits for each (as avrdude's
+   * `usbasp` EEPROM write). Not yet confirmed on hardware: task 6.3.
+   */
+  async writeEeprom(address: number, data: Uint8Array): Promise<void> {
+    if (address < 0 || address + data.length > 0x10000) throw new Error('EEPROM address out of range');
+    const r = await this.device.controlTransferOut(
+      { requestType: 'vendor', recipient: 'device', request: REQ.WRITEEEPROM, value: address, index: 0 }, data);
+    if (r.status !== 'ok') throw new Error(`USBasp EEPROM write at 0x${address.toString(16)} failed (${r.status})`);
+    if (r.bytesWritten !== data.length) throw new Error(`Short EEPROM write at 0x${address.toString(16)} (${r.bytesWritten}/${data.length} bytes)`);
+  }
+
   /** GETCAPABILITIES; null when the firmware does not support it (old firmware: empty `ok`). */
   async capabilities(): Promise<number | null> {
     try {
@@ -269,6 +283,12 @@ export class UsbaspProgrammer implements Programmer {
     }
     if (address + pageSize > MEMORY_MAPS[this.mcu].regions.flash.size) throw new Error(`Page at 0x${address.toString(16)} is outside the ${this.mcu} flash`);
     await this.usb.writeFlashPage(address, page);
+  }
+
+  async writeEeprom(mcu: Mcu, offset: number, data: Uint8Array): Promise<void> {
+    const map = MEMORY_MAPS[mcu];
+    if (offset < 0 || offset + data.length > regionOf(map, 'eeprom').size) throw new Error(`EEPROM write outside the ${mcu} EEPROM (0x${offset.toString(16)}+${data.length})`);
+    for (const c of eepromChunks(offset, data, map.eepromPageSize)) await this.usb.writeEeprom(c.offset, c.bytes);
   }
 
   /** Always releases the ISP lines and the device, even after a failure. */

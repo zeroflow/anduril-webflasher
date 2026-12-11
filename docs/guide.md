@@ -6,6 +6,7 @@ wiring and power, see the [hardware help](https://zeroflow.github.io/anduril-web
 
 - [The update wizard](#the-update-wizard)
 - [Identifying the firmware](#identifying-the-firmware)
+- [Change a light's settings](#change-a-lights-settings)
 - [Backups in this browser](#backups-in-this-browser)
 - [Backup ZIP format](#backup-zip-format)
 - [Export and import](#export-and-import)
@@ -24,7 +25,9 @@ identify, choose firmware, flash, verify.
 4. **Choose firmware:** the page offers the matching hex from the official release and says
    whether it is newer.
 5. **Flash** it: chip erase, then write. The light's settings (EEPROM) are reset to the
-   firmware defaults.
+   firmware defaults. Right after the verify you can set them again, for example with
+   "apply favourites", without reconnecting; see
+   [Change a light's settings](#change-a-lights-settings).
 6. **Verify** by reading the flash back and comparing.
 
 Safety rules: flashing a different model needs an explicit confirmation, a hex for another
@@ -48,6 +51,149 @@ The Anduril version string in the flash (`MMMM.YYYY-MM-DD`, e.g. `0453.2026-10-2
 the model number and the build date. These are cross-checked against the chip's signature.
 The catalog lists every hex of each ingested release with model number, MCU and name from
 the release's `MODELS` file.
+
+## Change a light's settings
+
+Anduril keeps a light's settings (ramp floors and ceilings, thermal limit, aux LED modes,
+channel modes, …) in EEPROM. After the backup, **Settings of this light**, folded away
+below the flash step, shows them and lets you change them without the button UI. Only the
+settings are written: the firmware stays as it is.
+
+**What is shown.** The page compares the flash from the backup byte for byte with every
+release hex it knows. If one matches and its settings layout is known, the section names
+that firmware and release and lists its settings in groups (ramp, Simple UI, thermal,
+voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row shows a
+readable label with the firmware's own name below it (for example "Ceiling, smooth ramp" and
+`ramp_ceils[0]`), a short help line, the value on the light by what it means ("level 130 of
+150", "50 °C", "low, red") and a control for the new value. If the light never saved its
+settings, it runs on its firmware's defaults: the page shows those and says so.
+
+**Related settings as tables.** Settings that belong to the same things are shown as one
+table instead of many rows. The firmware's names are in the column headers, with the row as
+the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); hovering a cell shows
+its full name, and the help for each column is listed under the table:
+
+- **Ramps**: the smooth, stepped and Simple UI ramp by floor, ceiling and steps (for the
+  smooth ramp, "steps" is its ramp speed: 1 is full speed).
+- **Aux LEDs**: while off and in lockout, by pattern and colour (a single-colour aux LED by
+  pattern only).
+- **Channel modes**: one row per channel mode of the build, with the mode the light uses now
+  and the manual memory mode as one choice per column, "in rotation" as a checkbox, and the
+  tint and manual memory tint per mode (on builds that have them).
+- **Strobe modes**: one row per strobe mode, with the one the strobe group starts in, its
+  channel mode and, for the party and tactical strobe, its speed.
+
+A cell checks its value like a row and is marked when changed, with "was …" naming the
+value on the light. Everything else stays a row in its group.
+
+**The ramp axis.** Above the ramp table, a drawing shows the levels 1 to the ramp size
+(150 on most lights) with a lane per ramp from its floor to its ceiling. It shows levels,
+not brightness: how bright a level is depends on the light's LEDs and driver. The ramp the
+light uses now is drawn darker and marked "(in use)": the Simple UI ramp when Simple UI is
+on, else the smooth or stepped ramp by the ramp style. A stepped ramp shows the levels it
+stops at, computed as Anduril does (floor 20, ceiling 120 and 5 steps stop at 20, 45, 70, 95
+and 120; one step is the middle). The Simple UI ramp steps only when the ramp style is
+stepped, as on the light. Below the lanes, markers show the other settings that are a level:
+manual memory, jump start, aux low and high ("above" a level), tactical slots that hold a
+level, and the bike flasher. A setting that is off, "never" or a strobe has no marker, and a
+ramp or marker with an invalid value is not drawn until it is corrected. The drawing follows
+every edit at once.
+
+**Dragging.** The floor and ceiling of each ramp can be dragged on the axis to a whole level.
+A floor cannot go above its ceiling, a ceiling not below its floor, and neither beyond the
+ramp. A drag changes the same value as the number in the table and is listed like a typed
+change; the table stays the way to enter an exact value and to edit by keyboard.
+
+**Names come from the build.** Strobe modes, channel modes and aux patterns and colours are
+named and numbered as the matched firmware build has them, because they differ between
+builds: `strobe_type` 2 is lightning storm on one light and police colour strobe on another.
+They are offered as dropdowns or as the rows of their table; the aux LED settings, which pack
+pattern and colour into one byte, as two dropdowns; the channel modes in rotation as one
+checkbox per mode; a tactical slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
+temperatures with their unit.
+
+**Values are checked against their range.** A level must lie within the ramp, a temperature
+limit between 30 and 70 °C, a choice must be one the build offers; a value outside is marked
+with the allowed range and must be corrected. A value the build does not name, such as aux
+colour 15, is shown as "15 (not named by this build)" and is kept as it is unless you pick
+another one. A setting the page has no meaning for yet (from a newer release) is shown by its
+name with its raw number, checked only against its type (0 to 255, −128 to 127 or 0 to 65535).
+
+**Writing.** "review changes" lists every change by label, name and meaning (for example
+"Aux LEDs while off `auxrgb_off_mode`: low, red → off"); "write settings" writes only after
+that confirmation, and "cancel" keeps the edits. Only the changed bytes
+are written. On a light that never saved its settings, the page writes all of them, with
+the defaults for the rest, and the marker that tells Anduril they are saved last. Then
+it reads the EEPROM back and compares it. If that succeeds, the page shows the new values
+as the light's settings; the light starts with them once it is disconnected. Reconnecting
+the light discards edits that were not written.
+
+**The keys are at both ends.** "review changes", "apply favourites" and "undo edits" are
+shown above and below the settings, so you do not have to scroll through the list. What
+"apply favourites" did and the list to confirm appear above the settings; the page scrolls
+to the confirmation when you open it from the bottom.
+
+**After flashing.** Once a flash is verified, the page reads the EEPROM again and opens the
+settings of the firmware it just wrote below the result. They are usually the new firmware's
+defaults, because flashing erases the settings: apply your favourites or change values, review
+and write, all without reconnecting. After the write the flash result stays on the page. If
+the written image is not a release build the page knows (a restored backup of your own build),
+no settings are shown; reconnect to see them read-only.
+
+**The backup keeps the old settings.** Writing needs the backup read in this session (after a
+flash, the one read before it, which holds the settings from before both writes), and
+that backup stays as it was: in this browser, or as a ZIP you save. If the read-back
+differs or the connection is lost, the page names the first differing setting and asks you
+to reconnect; the backup from before the write still holds the old settings. If it is not
+kept in this browser, save it as a ZIP before reconnecting.
+
+**Read-only lights.** When the flash is not exactly a release hex the page knows (most
+lights from the factory, your own builds, older releases whose build could not be
+reproduced), the page cannot know where each setting sits in EEPROM, and a value could land
+on the wrong byte. It then shows the raw EEPROM read-only, says why, and offers **Report
+this build on GitHub**. The link opens GitHub's issue form with the MCU, model number,
+version string, the flash checksum and the EEPROM bytes filled in; nothing is sent until you
+submit it there. Locked and empty lights show no settings.
+
+ISP lights (attiny85, attiny1634, through a USBasp) can be edited like UPDI lights. Writing
+their settings is marked **experimental**: it has been checked on few lights so far, so keep
+the backup.
+
+## Favourite settings
+
+The section **Favourite settings**, below the update frame, keeps one set of settings you want
+on every light: a ramp ceiling, aux LEDs off, a strobe mode, auto lock. The set stays in this
+browser and is never sent anywhere.
+
+Favourites are stored **by meaning**, not as bytes: a strobe mode by its name (lightning storm
+is 2 on one build and 3 on another), a level relative to the ramp size ("level 120 of 150"), a
+tint by its channel mode ("Tint, blend"), aux LEDs by pattern and colour names. That is why one
+set fits lights with different builds.
+
+**Edit without a light.** **edit** opens all settings of the builds of the newest release, with
+the same tables and ramp axis as the settings of a light. Mark a setting to include it; an
+unmarked setting shows the most common default and cannot be changed. Options that only some
+builds have say so, e.g. "police colour strobe (on 53 of 89 builds)". **save** stores the
+marked settings, **cancel** leaves the stored set as it was, **remove all** asks first. This
+works without a connected light and in browsers without Web Serial.
+
+**Mark on a light.** In **Settings of this light**, ☆ next to a setting stores its value, the
+edited one if you changed it, as a favourite; ★ removes it again. Nothing is written to the
+light. A value the build does not name cannot be a favourite; the editor says why. The channel
+modes in rotation can only be marked here, not in the editor without a light.
+
+**Calibration is excluded.** Temperature calibration, voltage correction, jump start level and
+the aux driver current rows belong to one light's hardware and are never favourites.
+
+**Apply.** With favourites stored, **apply favourites** fills in those that fit the connected
+light's build as ordinary edits, then lists what changed, what was already set, and what is not
+available on this build with the reason (a mode the build lacks, a setting it does not have, a
+level outside its range). A favourite is never mapped to another value. Nothing is written
+until you review the changes and confirm them, exactly as for any other edit; the light's
+backup, the write and the read-back are the same.
+
+**Export.** **Export all** in the backup overview also includes the favourites; importing such
+a file replaces the stored favourites (see below).
 
 ## Backups in this browser
 
@@ -91,6 +237,11 @@ files from older backups (`…_<mcu>_<date-time>_flash.hex`) are still accepted.
 **Export all** and **import** are in the backup overview. Export all downloads the whole
 library as one ZIP (`library.json` plus one folder per state). Import takes such an export
 or a single backup ZIP, verifies every checksum and merges without duplicates.
+
+When favourite settings are stored, the export also holds `favourites.json`. Importing an export
+with favourites replaces the stored favourites and the import message says so; an export without
+them, or a single backup ZIP, leaves them unchanged. Favourites saved by a newer version of the
+page are not imported, and the message says so; the backups in the file are imported anyway.
 
 ## Privacy
 

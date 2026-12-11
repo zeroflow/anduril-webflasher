@@ -100,3 +100,94 @@ switch to any earlier ingested release.
 #### Scenario: Older release selected
 - **WHEN** the user selects an earlier release
 - **THEN** the catalog and all update offers use that release's hex files
+
+### Requirement: Entries carry the EEPROM layout of their build
+The catalog SHALL give an entry an EEPROM layout only when building the upstream source at the
+release tag reproduces the entry's hex byte for byte. The layout SHALL state where the settings
+start in EEPROM, their size, each field's name, offset, type and element count, and the build's
+default values.
+
+#### Scenario: Reproducible build
+- **WHEN** the release `r2026-10-26` is ingested and building `hank-lume-x1` at that tag yields a hex identical to the published one
+- **THEN** the entry gets a layout with start 0, size 65, fields such as `ramp_ceils` (`uint8_t`, 3 elements, offset 5) and the build's 65 default bytes
+
+#### Scenario: Build differs from the published hex
+- **WHEN** the build of an entry differs from its published hex
+- **THEN** the entry gets no layout, stays flashable as before, and the ingest output lists it as "no layout: build differs"
+
+#### Scenario: Build fails
+- **WHEN** an entry cannot be built at the release tag
+- **THEN** the entry gets no layout, the ingest output names it with the build error, and the rest of the release is ingested as usual
+
+### Requirement: Layouts cover already ingested releases
+Every release in the catalog SHALL be processed for layouts, including releases ingested before
+layouts existed, so a light running an older ingested release can be matched.
+
+#### Scenario: Re-ingest of an older release
+- **WHEN** release `r2026-09-12` is re-ingested after this change
+- **THEN** its entries gain layouts under the same rule, and its hex files and other entry data are unchanged
+
+### Requirement: Layouts carry the facts of their build
+An entry's EEPROM layout SHALL also state the facts of its build that give settings their
+meaning: the ramp size, the channel modes, the strobe modes and the aux patterns and colours, each
+with its name and number in that build. A fact the build does not have SHALL be absent, not empty
+or guessed.
+
+#### Scenario: Two-channel build
+- **WHEN** `hank-emisar-2ch-fet` from `r2026-10-26` is ingested
+- **THEN** its layout states ramp size 150, channel modes from channel 1 (0) to aux white (11), strobe modes with police colour strobe as 2 and lightning storm as 3, and the aux patterns and colours
+
+#### Scenario: Single-channel build without aux LEDs
+- **WHEN** a build without channel modes or aux LEDs is ingested
+- **THEN** its layout states the ramp size and strobe modes and has no channel modes and no aux patterns or colours
+
+#### Scenario: Facts cannot be read
+- **WHEN** the ramp size or a fact for a field present in the layout cannot be read from the build
+- **THEN** the entry gets no layout, and the ingest output names it with the reason
+
+### Requirement: Ingest reports fields without meaning
+The ingest SHALL list every layout field name for which the page has no meaning, with the entries
+that contain it. Such fields SHALL NOT keep an entry from getting a layout.
+
+#### Scenario: New field in a release
+- **WHEN** a newly ingested release adds a config field the page has no meaning for
+- **THEN** the ingest output names the field and its entries, and the entries still get layouts
+
+#### Scenario: Every field has a meaning
+- **WHEN** every field name in the ingested layouts has a meaning
+- **THEN** the ingest output reports no fields without meaning
+
+### Requirement: Build facts cover already ingested releases
+Releases ingested before build facts existed SHALL be processed again, so that every layout in the
+catalog carries its build's facts.
+
+#### Scenario: Re-ingest after this change
+- **WHEN** `r2026-10-26` and `r2026-09-12` are processed again for layouts
+- **THEN** their layouts gain build facts, and their hex files, default values and field offsets are unchanged
+
+### Requirement: Releases carry a combined settings layout
+Ingest SHALL write, for each release with at least one layout, a combined settings layout derived
+from all of the release's layouts: every field name with its largest element count, every name of
+the channel modes, strobe modes and aux patterns and colours with the number of builds that have
+it, the largest ramp size, and the most common default per setting element by meaning.
+
+#### Scenario: Combined layout of a release
+- **WHEN** `r2026-10-26` is ingested with 89 layouts
+- **THEN** the release has a combined layout that contains `tint_ramp_style`, which only some builds have, the strobe mode police colour strobe with the number of builds that have it, and ramp size 150
+
+#### Scenario: Release without layouts
+- **WHEN** a release has no entry with a layout
+- **THEN** it has no combined layout
+
+#### Scenario: Derived from existing layouts
+- **WHEN** an already ingested release is processed again for its combined layout
+- **THEN** the combined layout is derived from its layout files without building the firmware, and its hex files and layouts are unchanged
+
+### Requirement: The combined layout is never written to a light
+The combined settings layout SHALL NOT be used to match a light, to encode a write or to show the
+settings of a connected light. It SHALL be marked so that it cannot be mistaken for a build's
+layout.
+
+#### Scenario: Matching ignores it
+- **WHEN** a connected light's flash is matched against the catalog
+- **THEN** only entry layouts are considered, never the combined layout

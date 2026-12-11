@@ -66,7 +66,8 @@ causes, with "press the adapter on and try again".
 ### Requirement: ISP lights are flashed and restored like UPDI lights
 The system SHALL flash an ISP light through the USBasp with the guided workflow of UPDI lights:
 backup first, chip erase, flash write, read-back verify of the whole image, and a check that the
-fuses still match the backup. It SHALL write only flash, never fuses, lock bits or EEPROM. Restore
+fuses still match the backup. Flashing and restoring SHALL write only flash, never fuses, lock
+bits or EEPROM; EEPROM is written only by a confirmed settings write (`eeprom-editing`). Restore
 SHALL offer the session backup, a stored state of the light's model group, and a backup ZIP or
 flash hex file.
 

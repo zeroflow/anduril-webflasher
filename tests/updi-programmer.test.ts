@@ -45,3 +45,26 @@ describe('UpdiProgrammer.readSection (design D2)', () => {
     await expect(p.readSection('lock', 'attiny1616', 0, 1)).rejects.toThrow(/no lock section/);
   });
 });
+
+describe('UpdiProgrammer.writeEeprom (add-eeprom-editor D6)', () => {
+  function writer() {
+    const writes: string[] = [];
+    const p = new UpdiProgrammer({} as SerialPort);
+    (p as unknown as { app: unknown }).app = {
+      writeEeprom: async (address: number, data: Uint8Array) => { writes.push(`${address.toString(16)}:${[...data].join(',')}`); },
+    };
+    return { p, writes };
+  }
+
+  it('writes at the EEPROM data-space address, within 32-byte pages on attiny1616', async () => {
+    const { p, writes } = writer();
+    await p.writeEeprom('attiny1616', 30, Uint8Array.of(1, 2, 3, 4));
+    expect(writes).toEqual(['141e:1,2', '1420:3,4']);
+  });
+
+  it('writes byte by byte on avr32dd20 (EEPROM page size 1)', async () => {
+    const { p, writes } = writer();
+    await p.writeEeprom('avr32dd20', 5, Uint8Array.of(7, 8));
+    expect(writes).toEqual(['1405:7', '1406:8']);
+  });
+});

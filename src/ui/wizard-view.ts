@@ -4,11 +4,13 @@ import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
 import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
-import { protocolOf, STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
+import { protocolOf, STEPS, type Phase, type SettingEdit, type State, type StepId, type Workflow } from '../workflow/machine';
 import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
+import { dragHandleOf, lightEditorOf, settingsBlock } from './settings-view';
+import { dragLevel, type DragHandle } from './ramp-axis';
 
 const STEP_TITLE: Record<StepId, string> = {
   connect: 'connect',
@@ -79,10 +81,16 @@ export class WizardView {
   private confirmStartOver = false;
   private lastPhase: State['phase']['name'] | null = null;
   private lastFault: State['notice'] = null;
+  /** The settings confirmation was open at the last render (add-settings-after-flash D5). */
+  private lastConfirming = false;
   /** The user opened "Restore a saved backup": keep it open across re-renders. */
   private restoreOpen = false;
   /** Open state of "flash a different model", kept across renders. */
   private otherOpen = false;
+  /** Open state of "Settings of this light", kept across renders. */
+  private settingsOpen = false;
+  /** A ramp axis handle being dragged (add-settings-views D4). */
+  private drag: DragHandle | null = null;
   /** The adapter a "connect" reuses without a chooser; null: offer both adapter keys. */
   private reuse: 'updi' | 'usbasp' | null = null;
   /** The adapter of the last connect, for "try again" and "reconnect". */
@@ -90,6 +98,13 @@ export class WizardView {
 
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
     root.addEventListener('click', (ev) => {
+      // Favourite toggle of a setting (add-favourite-settings D6): stores in the browser only.
+      const fav = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-fav]');
+      if (fav) {
+        const [field, element] = fav.dataset.fav!.split(':').map(Number);
+        void this.run(() => this.wf.toggleFavourite(field, element));
+        return;
+      }
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
       if (btn && !btn.disabled) void this.act(btn.dataset.action!);
     });
@@ -98,9 +113,23 @@ export class WizardView {
       const d = ev.target as HTMLElement;
       if (d.id === 'restore-details') this.restoreOpen = (d as HTMLDetailsElement).open;
       if (d.id === 'other-model-details') this.otherOpen = (d as HTMLDetailsElement).open;
+      if (d.id === 'settings-details') this.settingsOpen = (d as HTMLDetailsElement).open;
     }, true);
+    // Settings inputs: every keystroke updates the edits; render gives the focus back.
+    root.addEventListener('input', (ev) => {
+      const t = ev.target as HTMLElement;
+      if (t instanceof HTMLInputElement && t.type === 'text' && t.dataset.field !== undefined && t.dataset.element !== undefined) {
+        void this.run(() => this.wf.editSetting(Number(t.dataset.field), Number(t.dataset.element), t.value));
+      }
+    });
     root.addEventListener('change', (ev) => {
       const t = ev.target as HTMLElement;
+      // Settings controls (add-settings-semantics D5): selects and checkboxes set raw numbers.
+      if ((t instanceof HTMLSelectElement || t instanceof HTMLInputElement) && t.dataset.control && t.dataset.field !== undefined) {
+        const edit = settingEdit(t);
+        if (edit) void this.run(() => this.wf.editSettingControl(Number(t.dataset.field), Number(t.dataset.element), edit));
+        return;
+      }
       if (t instanceof HTMLSelectElement && t.id === 'manual-select') {
         const entry = this.wf.choices().find((e) => e.file === t.value) ?? null;
         this.wf.select(entry);
@@ -111,8 +140,37 @@ export class WizardView {
         void f.arrayBuffer().then((buf) => this.run(() => this.wf.restoreFile(f.name, new Uint8Array(buf))));
       }
     });
+    // Ramp axis (add-settings-views D4): a handle drag sends the same edit as typing the level.
+    // Listening on the root, not by pointer capture: every edit re-renders and replaces the handle.
+    root.addEventListener('pointerdown', (ev) => {
+      const h = (ev.target as Element | null)?.closest?.('[data-handle]') as HTMLElement | null;
+      if (!h || ev.button !== 0) return;
+      this.drag = dragHandleOf(lightEditorOf(this.wf.state), Number(h.dataset.field), Number(h.dataset.element), h.dataset.handle ?? '');
+      if (this.drag) ev.preventDefault();
+    });
+    root.addEventListener('pointermove', (ev) => {
+      if (!this.drag) return;
+      if (ev.buttons === 0) { this.drag = null; return; }
+      this.dragTo(ev.clientX);
+    });
+    const end = (ev: PointerEvent) => {
+      if (this.drag && ev.type === 'pointerup') this.dragTo(ev.clientX);
+      this.drag = null;
+    };
+    root.addEventListener('pointerup', end);
+    root.addEventListener('pointercancel', end);
     wf.subscribe((s) => this.render(s));
     void this.refreshGranted();
+  }
+
+  /** Move the dragged handle to the level under `clientX`, as an edit of its input (D4). */
+  private dragTo(clientX: number): void {
+    const d = this.drag!;
+    const st = this.wf.state.settings;
+    const svg = this.root.querySelector('#ramp-axis');
+    if (st?.kind !== 'editable' || !svg || !st.layout.facts) { this.drag = null; return; }
+    const level = dragLevel(clientX, svg.getBoundingClientRect(), st.layout.facts.rampSize, d);
+    if (st.inputs[d.fi][d.index] !== String(level)) void this.run(() => this.wf.editSetting(d.fi, d.index, String(level)));
   }
 
   /** Ask again which adapter is granted and plugged in (on start and on USB plug events). */
@@ -147,7 +205,7 @@ export class WizardView {
       case 'connect-updi': return this.connect('updi');
       case 'connect-usbasp': return this.connect('usbasp');
       case 'start-over': return this.run(() => this.startOver());
-      case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; return wf.startOver(); });
+      case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; this.settingsOpen = false; return wf.startOver(); });
       case 'cancel-start-over': return this.run(() => { this.confirmStartOver = false; this.render(wf.state); });
       case 'backup': return this.run(() => wf.backup());
       case 'download-backup': return this.run(() => this.downloadZip());
@@ -159,6 +217,11 @@ export class WizardView {
       case 'confirm-restore': return this.run(() => wf.confirmRestore());
       case 'cancel-restore': return this.run(() => wf.cancelRestore());
       case 'choose-again': return this.run(() => wf.chooseAgain());
+      case 'review-settings': return this.run(() => wf.reviewSettings());
+      case 'cancel-settings': return this.run(() => wf.cancelSettingsWrite());
+      case 'reset-settings': return this.run(() => wf.resetSettingsEdits());
+      case 'apply-favourites': return this.run(() => wf.applyFavourites());
+      case 'write-settings': return this.run(() => wf.writeSettings());
       default: return Promise.resolve();
     }
   }
@@ -179,6 +242,7 @@ export class WizardView {
     }
     this.restoreOpen = false;
     this.otherOpen = false;
+    this.settingsOpen = false;
     await this.wf.startOver();
   }
 
@@ -213,7 +277,22 @@ export class WizardView {
   }
 
   private render(s: State): void {
+    // Re-rendering replaces the inputs: keep the focused settings input and its caret.
+    const doc = typeof document === 'undefined' ? null : document;
+    const active = doc?.activeElement;
+    const focus = doc && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && active.id && this.root.contains(active)
+      ? { id: active.id, start: active instanceof HTMLInputElement ? active.selectionStart : null, end: active instanceof HTMLInputElement ? active.selectionEnd : null } : null;
+    const previous = this.lastPhase;
+    // After a flash the settings are the likely next step: open them (add-settings-after-flash D4).
+    if (s.phase.name === 'verified' && previous === 'flashing') this.settingsOpen = true;
     this.root.innerHTML = this.markup(s);
+    if (focus) {
+      const el = doc!.getElementById(focus.id);
+      if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && !el.disabled) {
+        el.focus({ preventScroll: true });
+        if (el instanceof HTMLInputElement && el.type === 'text' && focus.start !== null) el.setSelectionRange(focus.start, focus.end);
+      }
+    }
     // Scroll rules (design D4): a new fault is brought into view; otherwise a phase change
     // brings the active step's content (its data-focus anchor) into view. Never on page load.
     const first = this.lastPhase === null;
@@ -221,8 +300,19 @@ export class WizardView {
     const newFault = s.notice?.level === 'fault' && s.notice !== this.lastFault;
     this.lastPhase = s.phase.name;
     this.lastFault = s.notice?.level === 'fault' ? s.notice : null;
+    const confirming = s.settings?.kind === 'editable' && !!s.settings.confirming;
+    const newConfirm = confirming && !this.lastConfirming;
+    this.lastConfirming = confirming;
     if (first) return;
     if (newFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
+    // The confirmation opens above the table, whichever review key was used: bring it to the user.
+    else if (newConfirm) {
+      const c = this.root.querySelector<HTMLElement>('#settings-details .confirm');
+      c?.focus({ preventScroll: true });
+      revealIfHidden(c, 'whole');
+    }
+    // After a settings write the result is the settings section, not the update step.
+    else if (phaseChanged && previous === 'settings-writing' && (s.phase.name === 'ready' || s.phase.name === 'verified')) revealIfHidden(this.root.querySelector('#settings-details'), 'top');
     else if (phaseChanged) revealIfHidden(this.root.querySelector('.panel [data-focus]'), 'top');
   }
 
@@ -235,7 +325,7 @@ export class WizardView {
         : p.name === 'no-device' ? 'no-light'
           : p.name === 'unsupported' ? 'unsupported'
             : p.name === 'locked' ? 'locked'
-              : p.name === 'failed' && p.kind === 'connection' ? 'lost'
+              : (p.name === 'failed' || p.name === 'settings-failed') && p.kind === 'connection' ? 'lost'
                 : 'connected';
     const i: StatusLineInput = { link, busy: this.wf.busy(), protocol: s.device ? protocolOf(s.device) : undefined };
     const isp = !!s.device && protocolOf(s.device) === 'isp';
@@ -300,10 +390,15 @@ export class WizardView {
         return html`<h3>${p.target.kind === 'update' ? `Flashing ${entryLabel(p.target.entry)}` : 'Restoring backup'}…</h3>
           <p>Do not remove the adapter.</p>${this.stageBar(p)}`;
       case 'verified':
-        return html`${this.result(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
+        return html`${this.result(s)}${settingsBlock(s, this.wf, this.settingsOpen)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
       case 'ready':
       case 'failed':
-        return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
+        return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${settingsBlock(s, this.wf, this.settingsOpen)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
+      case 'settings-writing':
+        return html`<h3 data-focus>Writing settings…</h3><p>Do not remove the adapter.</p>
+          ${p.stage === 'write' ? progressBar('writing settings', p.progress.done, p.progress.total) : html`<p class="progress-text">Reading the EEPROM back to compare…</p>`}`;
+      case 'settings-failed':
+        return html`${this.settingsFailed(s, p)}${this.backupBlock(s)}`;
     }
   }
 
@@ -325,7 +420,7 @@ export class WizardView {
   }
 
   private stageBar(p: Extract<Phase, { name: 'flashing' }>): Raw {
-    const names = { erase: 'chip erase', write: 'writing', verify: 'verifying', fuses: 'checking fuses' };
+    const names = { erase: 'chip erase', write: 'writing', verify: 'verifying', fuses: 'checking fuses', settings: 'reading settings' };
     return progressBar(names[p.stage], p.progress.done, p.progress.total);
   }
 
@@ -499,6 +594,18 @@ export class WizardView {
     return html`<p>The light can still be reached over ${via}. ${kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>`;
   }
 
+  /** A settings write that did not verify or lost the connection (add-eeprom-editor 5.2). */
+  private settingsFailed(s: State, p: Extract<Phase, { name: 'settings-failed' }>): Raw {
+    // Reconnecting reads a new backup; the one from before the write must not get lost.
+    const safe = s.zipSaved || keptInBrowser(s);
+    return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Settings write failed' : 'Writing settings was interrupted'}</h3>
+      <p>${p.error}</p>
+      <p>The settings on the light are now not known. Reconnect: the page reads a new backup and shows the settings as they are.
+        ${safe ? (keptInBrowser(s) ? 'The backup from before the write stays in this browser.' : 'The backup from before the write is in the ZIP you saved.')
+          : html`<strong>The backup from before the write is not kept in this browser.</strong> Save it as a ZIP first.`}</p>
+      <p class="actions">${safe ? '' : html`${key('save ZIP', 'download-backup', 'primary')} `}${key('reconnect', 'connect', safe ? 'primary' : 'plain')}</p></div>`;
+  }
+
   private result(s: State): Raw {
     const p = s.phase;
     if (p.name === 'verified') {
@@ -506,7 +613,7 @@ export class WizardView {
       return html`<div class="result ok" role="status" data-focus><h3><span class="lamp ok" aria-hidden="true"></span>Done: flashed and verified</h3>
         <p>The light now runs ${what}. The flash was read back and matches.</p>
         <p>${p.fusesUnchanged === true ? 'Fuses are unchanged.' : p.fusesUnchanged === false ? html`<strong>Fuses differ from the backup.</strong> The page never writes fuses; compare the fuse backup with avrdude.` : 'Fuses were not compared (no backup of this light).'}</p>
-        <p>Settings are reset to defaults.</p>
+        <p>${settingsAfterFlash(s)}</p>
         <p class="actions">${key('flash something else', 'choose-again')}</p></div>`;
     }
     if (p.name === 'failed') {
@@ -519,5 +626,27 @@ export class WizardView {
           : s.backup ? key('restore backup', 'restore-session') : ''}</p></div>`;
     }
     return html``;
+  }
+}
+
+/** The result's settings line after a flash (add-settings-after-flash D4). */
+function settingsAfterFlash(s: State): string {
+  const k = s.settings?.kind;
+  if (k === 'editable' || k === 'checking') return 'Settings are reset to the firmware\'s defaults; you can change them below.';
+  if (k === 'error') return 'Settings are reset to defaults.';
+  return 'Settings are reset to defaults; reconnect to see them.';
+}
+
+/** The edit a settings select or checkbox stands for (add-settings-semantics D5), or null. */
+export function settingEdit(t: HTMLSelectElement | HTMLInputElement): SettingEdit | null {
+  const n = Number(t.value);
+  switch (t.dataset.control) {
+    case 'set': return { set: n };
+    case 'hi': return { hi: n };
+    case 'lo': return { lo: n };
+    case 'bit': return t instanceof HTMLInputElement ? { bit: Number(t.dataset.bit), on: t.checked } : null;
+    // "level" keeps a level: the light's, else the build default's, else 1 (data-level)
+    case 'tactical': return { set: t.value === 'level' ? Number(t.dataset.level) : n };
+    default: return null;
   }
 }

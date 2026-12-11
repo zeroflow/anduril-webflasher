@@ -18,6 +18,73 @@ export interface ManifestEntry {
   /** Path relative to the release directory, e.g. `readme/readme.fireflies-lume10.md`. */
   readme?: string;
   note?: string;
+  /** EEPROM settings layout, path relative to the release directory (add-eeprom-editor D3). */
+  layout?: string;
+  /** Why the entry has no layout (build differs, build failed, unsupported field, ...). */
+  layoutNote?: string;
+}
+
+export type FieldType = 'u8' | 'i8' | 'u16';
+
+export interface LayoutField {
+  /** C member name of Anduril's `Config`, e.g. `ramp_ceils`. */
+  name: string;
+  /** Byte offset in the struct; the EEPROM address is `eepStart + 1 + offset`. */
+  offset: number;
+  type: FieldType;
+  /** Element count; 1 for scalars. */
+  count: number;
+  /** Combined layout only: how many builds have the field (add-favourite-settings D1). */
+  builds?: number;
+}
+
+/** One enumerator of a build, as the build spells it (`lightning_storm_e`, `CM_CH1`). */
+export interface BuildFactItem {
+  name: string;
+  value: number;
+  /** Combined layout only: how many builds have the entry (add-favourite-settings D1). */
+  builds?: number;
+}
+
+/**
+ * Facts of a build that give settings their meaning (add-settings-semantics D1, D2). Read from
+ * the build's debug info at ingest; a list the build does not have is absent.
+ */
+export interface BuildFacts {
+  /** Number of ramp levels (`pwm1_levels` count). */
+  rampSize: number;
+  /** `enum channel_modes_e`, without `NUM_CHANNEL_MODES`. */
+  channelModes?: BuildFactItem[];
+  /** The strobe enum (with `strobe_mode_END`), in build order, without the sentinel. */
+  strobeModes?: BuildFactItem[];
+  /** The aux pattern enum (with `aux_num_modes_e`), without the sentinel. */
+  auxPatterns?: BuildFactItem[];
+  /** The aux RGB colour enum (with `aux_rgb_num_colors_e`), without the sentinel. */
+  auxColours?: BuildFactItem[];
+}
+
+/** `layouts/<name>.json` of a release (add-eeprom-editor D3; schema 2 adds `facts`). */
+export interface EepromLayout {
+  schema: 1 | 2;
+  /** EEPROM offset of the marker byte; the struct follows it. */
+  eepStart: number;
+  /** Anduril's EEP_MARKER (0xA5). */
+  marker: number;
+  /** sizeof(Config). */
+  size: number;
+  fields: LayoutField[];
+  /** The build's defaults (the `cfg` initializer) as lowercase hex, `size` bytes. */
+  defaults: string;
+  build: { commit: string; toolchain: string };
+  /** Schema 2: the build's facts. Without them the page shows raw values (D2). */
+  facts?: BuildFacts;
+  /**
+   * The combined layout of a release (add-favourite-settings D1): stands for all builds, is never
+   * matched to a light and never written. Its offsets and fact numbers are synthetic.
+   */
+  combined?: true;
+  /** Combined layout only: the number of builds it combines. */
+  builds?: number;
 }
 
 export interface UnmatchedHex {
@@ -48,6 +115,8 @@ export interface ReleaseManifest {
     license: string;
   };
   entries: ManifestEntry[];
+  /** Combined settings layout of all entry layouts, path relative to the release directory (add-favourite-settings D1). */
+  settingsCombined?: string;
   modelsWithoutHex: ModelWithoutHex[];
   hexWithoutModel: UnmatchedHex[];
 }

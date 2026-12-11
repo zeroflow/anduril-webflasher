@@ -11,7 +11,15 @@
  * hold no matter what the UI does.
  */
 import type { Mcu } from '../lib/mcu';
-import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import { matchBuild, type CatalogSource } from '../lib/build-match';
+import { decode, diff, planWrite, verify, type Change, type Values } from '../lib/settings';
+import {
+  describeChange, elementInfo, favouriteLabel, favouriteValueText, findFavourite, fromFavourite, toFavourite, validate, valueOf,
+  type ChangeText, type Favourite,
+} from '../lib/settings-model';
+import { withFavourite, withoutFavourite, type FavouritesHub } from '../lib/favourites';
+import { unknownBuildIssueUrl } from '../lib/issue-link';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
@@ -101,9 +109,61 @@ export type Phase =
   | { name: 'backing-up'; section: BackupSection; progress: Progress }
   | { name: 'backup-failed'; error: string }
   | { name: 'ready' }
-  | { name: 'flashing'; target: FlashTarget; stage: 'erase' | 'write' | 'verify' | 'fuses'; progress: Progress }
+  | { name: 'flashing'; target: FlashTarget; stage: 'erase' | 'write' | 'verify' | 'fuses' | 'settings'; progress: Progress }
   | { name: 'verified'; target: FlashTarget; fusesUnchanged: boolean | null }
-  | { name: 'failed'; target: FlashTarget; kind: 'verify' | 'connection'; error: string };
+  | { name: 'failed'; target: FlashTarget; kind: 'verify' | 'connection'; error: string }
+  /** Settings write (add-eeprom-editor D7). */
+  | { name: 'settings-writing'; stage: 'write' | 'verify'; progress: Progress }
+  | { name: 'settings-failed'; kind: 'verify' | 'connection'; error: string };
+
+/** A change waiting for confirmation, with its text by meaning (add-settings-semantics D4). */
+export interface PendingChange extends Change {
+  text: ChangeText;
+}
+
+/**
+ * An edit from a control, on one field element's raw number (add-settings-semantics D4): a whole
+ * value (number input, select), one nibble of a packed byte, or one bit of a mask.
+ */
+export type SettingEdit = { set: number } | { hi: number } | { lo: number } | { bit: number; on: boolean };
+
+/** One favourite in the apply report, by meaning. */
+export interface ReportItem {
+  label: string;
+  value: string;
+  /** Why it was left out (not available items only). */
+  reason?: string;
+}
+
+/** The result of applying favourites to the editor (add-favourite-settings D6). */
+export interface ApplyReport {
+  applied: ReportItem[];
+  alreadySet: ReportItem[];
+  notAvailable: ReportItem[];
+}
+
+/** The settings editor of the session (add-eeprom-editor D7). */
+export type SettingsState =
+  | { kind: 'checking' }
+  | {
+    kind: 'editable';
+    entry: ManifestEntry;
+    release: string;
+    layout: EepromLayout;
+    /** The light's EEPROM as last read or written in this session. */
+    eeprom: Uint8Array;
+    /** The marker is present (else the values are the build's defaults). */
+    saved: boolean;
+    current: Values;
+    /** The edit state: raw numbers as text, per field and element (number inputs keep what is typed). */
+    inputs: string[][];
+    /** Changes waiting for the user's confirmation. */
+    confirming: PendingChange[] | null;
+    /** What the last "apply favourites" did (add-favourite-settings D6); null before. */
+    applied?: ApplyReport | null;
+  }
+  | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout'; eeprom: Uint8Array; issueUrl: string }
+  | { kind: 'error'; message: string };
 
 export interface State {
   phase: Phase;
@@ -131,6 +191,10 @@ export interface State {
    */
   recovery: Recovery | null;
   manifest: ReleaseManifest | null;
+  /** Settings of the connected light; null when not offered (no backup, empty flash, after a flash write). */
+  settings: SettingsState | null;
+  /** The stored favourite settings (add-favourite-settings D6); null without favourites storage. */
+  favourites: Favourite[] | null;
 }
 
 /** A refusal or error (`fault`) or a plain message (`info`). */
@@ -198,6 +262,10 @@ export interface WorkflowDeps {
   library?: BackupLibrary | Promise<BackupLibrary>;
   /** Persistent-storage handling; asked after the first stored backup (design D7). */
   persistence?: Persistence;
+  /** Catalog for the settings editor's build match (add-eeprom-editor D4); without it no settings are shown. */
+  catalog?: CatalogSource;
+  /** Favourite settings of this browser, shared with the favourites section (add-favourite-settings D6). */
+  favourites?: FavouritesHub;
 }
 
 export class WorkflowError extends Error {}
@@ -218,6 +286,8 @@ const initialState = (): State => ({
   zipSaved: false,
   recovery: null,
   manifest: null,
+  settings: null,
+  favourites: null,
 });
 
 export class Workflow {
@@ -226,8 +296,15 @@ export class Workflow {
   private listeners = new Set<(s: State) => void>();
   /** Flash image of `state.restorePending`. */
   private pendingImage: Uint8Array | null = null;
+  /** Identifies the latest settings check; an older one that finishes later is dropped (add-settings-after-flash D2). */
+  private settingsToken = 0;
 
   constructor(private deps: WorkflowDeps) {
+    if (deps.favourites) {
+      const hub = deps.favourites;
+      this.s = { ...this.s, favourites: hub.items };
+      hub.subscribe(() => this.set({ favourites: hub.items }));
+    }
     // Changes made elsewhere on the page (the overview) to the connected chip (design D1).
     if (deps.library instanceof LibraryStore) {
       deps.library.subscribe((touched) => {
@@ -263,8 +340,9 @@ export class Workflow {
     let active: StepId;
     if (['disconnected', 'connecting', 'no-device', 'unsupported', 'locked', 'erasing'].includes(p)) active = 'connect';
     else if (p === 'connected' || p === 'backing-up' || p === 'backup-failed') active = this.s.lockedPath ? 'offer' : 'backup';
-    else if (p === 'ready') active = this.s.selected ? 'flash' : this.s.identification || this.s.lockedPath ? 'offer' : 'identify';
-    else if (p === 'flashing') active = this.s.phase.stage === 'verify' || this.s.phase.stage === 'fuses' ? 'verify' : 'flash';
+    // A settings write is not an update step: the steps stay where the update path stands.
+    else if (p === 'ready' || p === 'settings-writing' || p === 'settings-failed') active = this.s.selected ? 'flash' : this.s.identification || this.s.lockedPath ? 'offer' : 'identify';
+    else if (p === 'flashing') active = ['verify', 'fuses', 'settings'].includes(this.s.phase.stage) ? 'verify' : 'flash';
     else if (p === 'failed') active = 'flash';
     else active = 'verify';
     const idx = STEPS.indexOf(active);
@@ -327,8 +405,10 @@ export class Workflow {
 
   async connect(choice?: AdapterChoice): Promise<void> {
     const p = this.s.phase.name;
-    this.require(!['connecting', 'backing-up', 'flashing', 'erasing'].includes(p), 'Busy');
+    this.require(!['connecting', 'backing-up', 'flashing', 'erasing', 'settings-writing'].includes(p), 'Busy');
     const previous = this.s.device;
+    // After a failed settings write the EEPROM is not known: read a new backup (add-eeprom-editor D7).
+    const settingsUnknown = this.s.phase.name === 'settings-failed';
     this.set({ phase: { name: 'connecting' }, notice: null });
     if (this.prog) await this.prog.disconnect().catch(() => undefined);
     this.prog = null;
@@ -365,9 +445,9 @@ export class Workflow {
       const device: Device = { mcu, signature, serial };
       const recovery = this.s.recovery?.mcu === mcu ? { ...this.s.recovery, reconnected: true } : null;
       const hadSession = !!previous && (!!this.s.backup || this.s.lockedPath);
-      if (hadSession && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
-        // Reconnect to the same chip: keep backup and selected hex (spec: recoverable).
-        this.set({ phase: { name: 'ready' }, device });
+      if (hadSession && !settingsUnknown && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
+        // Reconnect to the same chip: keep backup and selected hex (spec: recoverable). Pending settings edits are discarded.
+        this.set({ phase: { name: 'ready' }, device, settings: this.discardEdits(this.s.settings) });
         await this.refreshLibrary();
         return;
       }
@@ -399,12 +479,12 @@ export class Workflow {
 
   private resetSession(): Partial<State> {
     this.pendingImage = null;
-    return { device: null, backup: null, zipSaved: false, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null, recovery: null };
+    return { device: null, backup: null, zipSaved: false, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null, recovery: null, settings: null };
   }
 
   /** Phases in which the light is being written or read, or the port is being chosen. */
   busy(): boolean {
-    return ['connecting', 'erasing', 'backing-up', 'flashing'].includes(this.s.phase.name);
+    return ['connecting', 'erasing', 'backing-up', 'flashing', 'settings-writing'].includes(this.s.phase.name);
   }
 
   /**
@@ -469,6 +549,223 @@ export class Workflow {
     });
     // After a failed write the flash is half-written: its backup must not join the stored states (D4).
     if (!this.s.recovery) await this.store({ backup });
+    if (backup.flashEmpty) this.set({ settings: null });
+    else await this.checkSettings({ flash: backup.sections.flash.data, versionString: backup.versionString, eeprom: backup.sections.eeprom.data });
+  }
+
+  // ---- settings editor (add-eeprom-editor D4, D5, D7) ----
+
+  /**
+   * Match a flash image against the catalog and set up the editor with an EEPROM read: the session
+   * backup's, or the image just written and the EEPROM read after it (add-settings-after-flash D2).
+   */
+  private async checkSettings(src: { flash: Uint8Array; versionString: string | null; eeprom: Uint8Array }, afterFlash = false): Promise<void> {
+    const backup = this.s.backup;
+    const device = this.s.device;
+    const token = ++this.settingsToken;
+    if (!backup || !device || !this.deps.catalog) {
+      this.set({ settings: null });
+      return;
+    }
+    this.set({ settings: { kind: 'checking' } });
+    const eeprom = src.eeprom.slice();
+    let settings: SettingsState | null;
+    try {
+      const m = await matchBuild({ flash: src.flash, versionString: src.versionString }, this.deps.catalog);
+      if (m.kind === 'matched') {
+        const { saved, values } = decode(m.layout, eeprom);
+        settings = {
+          kind: 'editable', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
+          inputs: values.map((v) => v.map(String)), confirming: null,
+        };
+      } else if (afterFlash) {
+        // The read-only view with the issue link is for the build the light came with.
+        settings = null;
+      } else {
+        const issueUrl = unknownBuildIssueUrl({
+          mcu: device.mcu, modelNumber: backup.modelNumber, versionString: backup.versionString,
+          flashSha256: backup.sections.flash.sha256, eeprom, pageVersion: typeof __PAGE_VERSION__ === 'string' ? __PAGE_VERSION__ : 'dev',
+        });
+        settings = { kind: 'unknown', reason: m.reason, eeprom, issueUrl };
+      }
+    } catch (e) {
+      settings = { kind: 'error', message: `The firmware catalog could not be checked (${(e as Error).message}).` };
+    }
+    // The session may have moved on (another light, a flash write) while the catalog loaded.
+    if (token === this.settingsToken && this.s.backup === backup) this.set({ settings });
+  }
+
+  private discardEdits(st: SettingsState | null): SettingsState | null {
+    return st?.kind === 'editable' ? { ...st, inputs: st.current.map((v) => v.map(String)), confirming: null, applied: null } : st;
+  }
+
+  private editable(): Extract<SettingsState, { kind: 'editable' }> {
+    const st = this.s.settings;
+    this.require(st?.kind === 'editable', 'No editable settings');
+    return st as Extract<SettingsState, { kind: 'editable' }>;
+  }
+
+  /** Edited values, or null while any input is outside its field's range (add-settings-semantics D4). */
+  editedValues(): Values | null {
+    const st = this.s.settings;
+    if (st?.kind !== 'editable') return null;
+    const out: Values = [];
+    for (let f = 0; f < st.layout.fields.length; f++) {
+      const row: number[] = [];
+      for (let i = 0; i < st.inputs[f].length; i++) {
+        const v = validate(st.layout, st.layout.fields[f], i, st.inputs[f][i], st.current[f][i]);
+        if ('error' in v) return null;
+        row.push(v.value);
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  /** Changes against the light's current settings (empty while inputs are invalid). */
+  settingsChanges(): Change[] {
+    const st = this.s.settings;
+    const edited = this.editedValues();
+    return st?.kind === 'editable' && edited ? diff(st.layout, st.current, edited) : [];
+  }
+
+  editSetting(field: number, element: number, text: string): void {
+    const st = this.editable();
+    this.require(!this.busy(), 'Busy');
+    const inputs = st.inputs.map((row) => [...row]);
+    inputs[field][element] = text;
+    this.set({ settings: { ...st, inputs, confirming: null } });
+  }
+
+  /**
+   * An edit from a select or checkbox: sets the element's raw number, or one nibble or bit of it.
+   * A nibble or bit edit starts from the edited value, or the light's value while the input is invalid.
+   */
+  editSettingControl(field: number, element: number, edit: SettingEdit): void {
+    const st = this.editable();
+    const f = st.layout.fields[field];
+    this.require(!!f && element >= 0 && element < f.count, 'No such setting');
+    const v = validate(st.layout, f, element, st.inputs[field][element], st.current[field][element]);
+    const base = 'value' in v ? v.value : st.current[field][element];
+    this.editSetting(field, element, String(applySettingEdit(base, edit)));
+  }
+
+  // ---- favourites (add-favourite-settings D6) ----
+
+  /**
+   * Mark or unmark a field element as a favourite: stores its edited value (the light's value when
+   * unedited) by meaning, or removes the stored one. Touches only the browser, never the light.
+   */
+  async toggleFavourite(field: number, element: number): Promise<void> {
+    const st = this.editable();
+    const hub = this.deps.favourites;
+    this.require(!!hub, 'Favourites are not available');
+    const f = st.layout.fields[field];
+    this.require(!!f && element >= 0 && element < f.count, 'No such setting');
+    const items = hub!.items;
+    const stored = findFavourite(st.layout, items, f, element);
+    if (stored) {
+      await hub!.save(withoutFavourite(items, stored), st.release);
+      return;
+    }
+    const v = validate(st.layout, f, element, st.inputs[field][element], st.current[field][element]);
+    this.require('value' in v, 'Correct the value first');
+    const value = valueOf(st.layout, elementInfo(st.layout, f, element), (v as { value: number }).value);
+    const fav = toFavourite(st.layout, { field: f, index: element, value });
+    if ('reason' in fav) throw new WorkflowError(`This value cannot be a favourite: it ${fav.reason}.`);
+    await hub!.save(withFavourite(items, fav), st.release);
+  }
+
+  /**
+   * Fill in the stored favourites that fit this build, as edits (D6): nothing is written; review,
+   * confirmation, write and read-back stay the existing ones. Edits to other elements stay; an
+   * edit to the same element is replaced, which the report shows.
+   */
+  applyFavourites(): void {
+    const st = this.editable();
+    this.require(!this.busy() && !st.confirming, 'Busy');
+    const favs = this.s.favourites ?? [];
+    this.require(favs.length > 0, 'No favourite settings are stored');
+    const inputs = st.inputs.map((row) => [...row]);
+    const report: ApplyReport = { applied: [], alreadySet: [], notAvailable: [] };
+    for (const fav of favs) {
+      const item: ReportItem = { label: favouriteLabel(fav), value: favouriteValueText(fav) };
+      const r = fromFavourite(st.layout, fav, st.current);
+      if ('reason' in r) {
+        report.notAvailable.push({ ...item, reason: r.reason });
+        continue;
+      }
+      inputs[r.fi][r.index] = String(r.raw);
+      (r.raw === st.current[r.fi][r.index] ? report.alreadySet : report.applied).push(item);
+    }
+    this.set({ settings: { ...st, inputs, confirming: null, applied: report } });
+  }
+
+  resetSettingsEdits(): void {
+    this.set({ settings: this.discardEdits(this.editable()) });
+  }
+
+  /** Show the change list by meaning for confirmation (spec: "Changes are confirmed before writing"). */
+  reviewSettings(): void {
+    const st = this.editable();
+    this.require(this.settingsWritable() && !!this.prog, 'Not ready');
+    const changes = this.settingsChanges();
+    this.require(this.editedValues() !== null, 'Correct the marked values first');
+    this.require(changes.length > 0, 'Nothing to write');
+    this.set({ settings: { ...st, confirming: changes.map((c) => ({ ...c, text: describeChange(st.layout, c) })) } });
+  }
+
+  /** Settings can be reviewed and written after a backup and after a verified flash (add-settings-after-flash D3). */
+  private settingsWritable(): boolean {
+    return this.s.phase.name === 'ready' || this.s.phase.name === 'verified';
+  }
+
+  cancelSettingsWrite(): void {
+    const st = this.editable();
+    this.set({ settings: { ...st, confirming: null } });
+  }
+
+  /** Write the confirmed changes, then read back and compare (add-eeprom-editor D5, D7). */
+  async writeSettings(): Promise<void> {
+    const st = this.editable();
+    this.require(!!st.confirming, 'Confirm the changes first');
+    this.require(this.settingsWritable() && !!this.prog && !!this.s.device && !!this.s.backup, 'Not ready');
+    // A write after a flash returns to the flash result (add-settings-after-flash D3).
+    const from = this.s.phase as Extract<Phase, { name: 'ready' | 'verified' }>;
+    const edited = this.editedValues()!;
+    const prog = this.prog!;
+    const mcu = this.s.device!.mcu;
+    const plan = planWrite(st.layout, st.eeprom, edited, MEMORY_MAPS[mcu].eepromPageSize);
+    const total = plan.steps.reduce((n, x) => n + x.bytes.length, 0);
+    let done = 0;
+    try {
+      for (const step of plan.steps) {
+        this.set({ phase: { name: 'settings-writing', stage: 'write', progress: { done, total } } });
+        await prog.writeEeprom(mcu, step.offset, step.bytes);
+        done += step.bytes.length;
+      }
+      this.set({ phase: { name: 'settings-writing', stage: 'verify', progress: { done: 0, total: plan.image.length } } });
+      const readBack = await prog.readSection('eeprom', mcu, 0, MEMORY_MAPS[mcu].regions.eeprom.size);
+      const bad = verify(st.layout, plan.image, readBack);
+      if (bad) {
+        this.set({
+          phase: { name: 'settings-failed', kind: 'verify', error: `The settings read back differ from what was written, first at ${bad}. The settings from before the write are in the backup taken before it.` },
+          settings: { ...st, confirming: null },
+        });
+        return;
+      }
+      const decoded = decode(st.layout, readBack);
+      this.set({
+        phase: from,
+        settings: { ...st, eeprom: readBack, saved: decoded.saved, current: decoded.values, inputs: decoded.values.map((v) => v.map(String)), confirming: null, applied: null },
+        notice: infoNotice(`Settings written and verified (${st.confirming!.length} ${st.confirming!.length === 1 ? 'change' : 'changes'}). The light starts with them after it is disconnected.`),
+      });
+    } catch (e) {
+      this.set({
+        phase: { name: 'settings-failed', kind: 'connection', error: `The connection was lost while writing settings (${(e as Error).message}). Reconnect the light; the settings from before the write are in the backup taken before it.` },
+        settings: { ...st, confirming: null },
+      });
+    }
   }
 
   /** Notice after an ISP backup: not kept without a model number, and the recovery group. */
@@ -762,6 +1059,10 @@ export class Workflow {
 
   private async write(target: FlashTarget, image: Uint8Array): Promise<void> {
     const prog = this.prog!;
+    // After a flash write the backup no longer describes the light: the settings are read again
+    // after the verify (add-settings-after-flash D1); a check still running is dropped.
+    this.settingsToken++;
+    this.set({ settings: null });
     const map = MEMORY_MAPS[this.s.device!.mcu];
     const flash = map.regions.flash;
     if (image.length > flash.size) {
@@ -777,7 +1078,7 @@ export class Workflow {
       if (padded.subarray(off, off + pageSize).some((b) => b !== 0xff)) pages.push(off);
     }
     this.pendingImage = null;
-    const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses', done: number, total: number) =>
+    const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses' | 'settings', done: number, total: number) =>
       this.set({ phase: { name: 'flashing', target, stage, progress: { done, total } }, notice: null, restorePending: null });
 
     let verified = false;
@@ -815,7 +1116,26 @@ export class Workflow {
         const before = this.s.backup.sections.fuses.data;
         fusesUnchanged = f.length === before.length && f.every((b, i) => b === before[i]);
       }
-      this.set({ phase: { name: 'verified', target, fusesUnchanged }, recovery: null });
+      // Read the settings the new firmware starts with, still inside the flashing phase so no
+      // other action uses the programmer meanwhile (add-settings-after-flash D1).
+      let eeprom: Uint8Array | null = null;
+      let settingsError: string | null = null;
+      if (this.s.backup && this.deps.catalog) {
+        phase('settings', 0, 1);
+        try {
+          eeprom = await prog.readSection('eeprom', map.mcu, 0, map.regions.eeprom.size);
+        } catch (e) {
+          settingsError = `The settings could not be read after flashing (${(e as Error).message}). Reconnect the light to see them.`;
+        }
+      }
+      this.set({
+        phase: { name: 'verified', target, fusesUnchanged }, recovery: null,
+        ...(settingsError ? { settings: { kind: 'error', message: settingsError } as SettingsState } : {}),
+      });
+      if (eeprom) {
+        const version = extractVersion(padded, knownModels(this.s.manifest));
+        await this.checkSettings({ flash: padded, versionString: version.status === 'found' ? version.version.raw : null, eeprom }, true);
+      }
       await this.refreshLibrary();
     } catch (e) {
       this.set({ ...(verified ? { recovery: null } : this.recoveryAfterFailure()), phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });
@@ -839,3 +1159,11 @@ export class Workflow {
   }
 }
 
+
+/** The raw number after a control edit (add-settings-semantics D4): a whole value, a nibble or a bit of `base`. */
+export function applySettingEdit(base: number, edit: SettingEdit): number {
+  if ('set' in edit) return edit.set;
+  if ('hi' in edit) return ((edit.hi & 0x0f) << 4) | (base & 0x0f);
+  if ('lo' in edit) return (base & 0xf0) | (edit.lo & 0x0f);
+  return edit.on ? base | (1 << edit.bit) : base & ~(1 << edit.bit);
+}

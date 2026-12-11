@@ -4,12 +4,15 @@
  *   anduril-webflasher-backups_<YYYYMMDD-HHMMSS>.zip
  *     library.json   { tool, format: 2, exportedAt, chips: [{ chipId, mcu, serial, name, firstSeen, lastSeen }] }
  *     <safe name or mcu>_<serial>/<single-backup file name without .zip>/flash.hex … backup.json
+ *     favourites.json  the favourite settings, when a set is stored (add-favourite-settings D7):
+ *                      { format, name, release, savedAt, items }; optional, so `format` stays 2
  *
  * Import takes such an export or a single backup ZIP. Every state is verified (section
  * checksums, recorded content id) before anything is written for it; a state that fails
  * is skipped and named in the report.
  */
 import { strFromU8, strToU8, zipSync } from 'fflate';
+import { FavouritesError, UnknownFavouritesFormat, parseFavouriteSet, type FavouriteSet } from './favourites';
 import {
   BACKUP_FORMAT, BackupFormatError, TOOL, backupBaseName, backupEntries, readBackupEntries, safeName, timestamp, unzip,
 } from './backup';
@@ -24,9 +27,12 @@ export interface LibraryJson {
   chips: { chipId: string; mcu: string; serial: string | null; modelNumber?: string | null; name: string | null; firstSeen: string; lastSeen: string }[];
 }
 
-export async function exportAll(lib: BackupLibrary, now = new Date()): Promise<{ name: string; bytes: Uint8Array; states: number }> {
+export async function exportAll(
+  lib: BackupLibrary, now = new Date(), favourites: FavouriteSet | null = null,
+): Promise<{ name: string; bytes: Uint8Array; states: number }> {
   const chips = await lib.chips();
   const files: Record<string, Uint8Array> = {};
+  if (favourites) files['favourites.json'] = strToU8(JSON.stringify(favourites, null, 2) + '\n');
   let count = 0;
   const index: LibraryJson = { tool: TOOL, format: BACKUP_FORMAT, exportedAt: now.toISOString(), chips: [] };
   const usedChipDirs = new Set<string>();
@@ -62,10 +68,17 @@ export interface ImportReport {
   updated: number;
   /** States not imported, by path in the ZIP, with the reason. */
   skipped: { path: string; reason: string }[];
+  /** The file's favourite settings (add-favourite-settings D7): replaced the stored set, or not imported and why. Absent without them. */
+  favourites?: { result: 'replaced' } | { result: 'not-imported'; reason: string };
+}
+
+/** Where an import puts favourite settings: replaces the stored set. */
+export interface FavouritesTarget {
+  replace(set: FavouriteSet): Promise<void>;
 }
 
 /** Import an export ZIP or a single backup ZIP into `lib`. Throws for a file that is neither. */
-export async function importZip(lib: BackupLibrary, bytes: Uint8Array): Promise<ImportReport> {
+export async function importZip(lib: BackupLibrary, bytes: Uint8Array, favourites?: FavouritesTarget): Promise<ImportReport> {
   const files = unzip(bytes);
   const report: ImportReport = { added: 0, updated: 0, skipped: [] };
   let chipsById = new Map<string, LibraryJson['chips'][number]>();
@@ -82,6 +95,7 @@ export async function importZip(lib: BackupLibrary, bytes: Uint8Array): Promise<
       throw new BackupFormatError(`unknown export format ${JSON.stringify(index.format ?? null)} (this page reads format ${BACKUP_FORMAT})`);
     }
     chipsById = new Map((index.chips ?? []).map((c) => [c.chipId, c]));
+    if (files['favourites.json'] && favourites) report.favourites = await importFavourites(files['favourites.json'], favourites);
     prefixes = Object.keys(files).filter((p) => p.endsWith('/backup.json')).map((p) => p.slice(0, -'backup.json'.length)).sort();
   } else if (files['backup.json']) {
     prefixes = [''];
@@ -126,9 +140,29 @@ export async function importZip(lib: BackupLibrary, bytes: Uint8Array): Promise<
   return report;
 }
 
+/** Replace the stored favourites with those of a file; a newer or unreadable format leaves them. */
+async function importFavourites(data: Uint8Array, target: FavouritesTarget): Promise<NonNullable<ImportReport['favourites']>> {
+  let set: FavouriteSet;
+  try {
+    set = parseFavouriteSet(JSON.parse(strFromU8(data)));
+  } catch (e) {
+    const reason = e instanceof UnknownFavouritesFormat ? `format ${String(e.format)} is newer than this page`
+      : e instanceof FavouritesError ? 'not readable' : 'not valid JSON';
+    return { result: 'not-imported', reason };
+  }
+  try {
+    await target.replace(set);
+  } catch (e) {
+    return { result: 'not-imported', reason: (e as Error).message };
+  }
+  return { result: 'replaced' };
+}
+
 /** One line for the user, e.g. "Imported 3 backups (1 already stored). Skipped: …". */
 export function importSummary(r: ImportReport): string {
   const parts = [`Imported ${r.added} new backup${r.added === 1 ? '' : 's'}${r.updated ? ` (${r.updated} already stored)` : ''}.`];
   if (r.skipped.length) parts.push(`Not imported: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}.`);
+  if (r.favourites?.result === 'replaced') parts.push('The favourite settings were replaced by those in the file.');
+  if (r.favourites?.result === 'not-imported') parts.push(`The favourite settings in the file were not imported (${r.favourites.reason}); yours are unchanged.`);
   return parts.join(' ');
 }

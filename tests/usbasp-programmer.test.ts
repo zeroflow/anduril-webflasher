@@ -45,6 +45,10 @@ class MockUsbasp implements UsbDeviceLike {
     if (this.failAt !== null && this.calls.length === this.failAt) throw Object.assign(new Error('A transfer error has occurred.'), { name: 'NetworkError' });
     this.calls.push({ request: setup.request, value: setup.value, index: setup.index, length: data.length, out: new Uint8Array(data) });
     this.trace.push(`out ${setup.request}`);
+    if (setup.request === REQ.WRITEEEPROM) {
+      if (this.writeStatus === 'ok' && !this.writeShort) this.eeprom.set(data, setup.value);
+      return { status: this.writeStatus, bytesWritten: this.writeShort ? data.length - 1 : data.length };
+    }
     if (setup.request !== REQ.WRITEFLASH) return { status: 'stall', bytesWritten: 0 };
     if (this.writeStatus === 'ok' && !this.writeShort) this.flash.set(data, setup.value);
     return { status: this.writeStatus, bytesWritten: this.writeShort ? data.length - 1 : data.length };
@@ -334,5 +338,33 @@ describe('WebUSB errors (task 3.3)', () => {
     const usb = { getDevices: async () => [other, usbasp], requestDevice: async () => usbasp };
     expect(await grantedUsbasps(usb)).toEqual([usbasp]);
     expect(await grantedUsbasps(null)).toEqual([]);
+  });
+});
+
+describe('USBasp EEPROM write (add-eeprom-editor D6)', () => {
+  it('sends WRITEEEPROM (8) with the address in wValue and the bytes as data', async () => {
+    const d = new MockUsbasp();
+    await new UsbaspTransport(d).writeEeprom(0x12, Uint8Array.of(1, 2));
+    expect(d.calls).toEqual([{ request: 8, value: 0x12, index: 0, length: 2, out: Uint8Array.of(1, 2) }]);
+    expect(d.eeprom.subarray(0x12, 0x14)).toEqual(Uint8Array.of(1, 2));
+  });
+
+  it('throws on a failed or short EEPROM write', async () => {
+    const d = new MockUsbasp();
+    d.writeStatus = 'stall';
+    await expect(new UsbaspTransport(d).writeEeprom(4, Uint8Array.of(1))).rejects.toThrow(/EEPROM write at 0x4 failed \(stall\)/);
+    const d2 = new MockUsbasp();
+    d2.writeShort = true;
+    await expect(new UsbaspTransport(d2).writeEeprom(4, Uint8Array.of(1, 2))).rejects.toThrow(/Short EEPROM write at 0x4 \(1\/2 bytes\)/);
+  });
+
+  it('splits at the 4-byte EEPROM page and refuses writes outside the EEPROM', async () => {
+    const d = new MockUsbasp();
+    const p = new UsbaspProgrammer(d, { sleep: noSleep });
+    await p.connect();
+    d.calls.length = 0;
+    await p.writeEeprom('attiny1634', 2, Uint8Array.of(9, 8, 7));
+    expect(d.calls.map((c) => [c.request, c.value, c.length])).toEqual([[8, 2, 2], [8, 4, 1]]);
+    await expect(p.writeEeprom('attiny1634', 255, Uint8Array.of(1, 2))).rejects.toThrow(/outside the attiny1634 EEPROM/);
   });
 });

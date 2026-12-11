@@ -251,9 +251,77 @@ table.states { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
   .states .confirm-row td { display: block; }
   .states .confirm-row td::before { content: none; }
 }
+/* Settings of this light (add-eeprom-editor D8): one row per field element. */
+table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 0.5rem 0; }
+.settings-table th, .settings-table td { text-align: left; vertical-align: middle; padding: 0.25rem 1rem 0.25rem 0; border-bottom: 1px solid var(--frame); }
+.settings-table thead th { font-weight: 600; font-size: 0.875rem; color: var(--housing-muted); border-bottom: 1.5px solid var(--housing-ink); }
+.settings-table tbody th { font-weight: 400; }
+.settings-table input[type='text'] { min-height: 2.25rem; padding: 0.2rem 0.45rem; width: 6.5rem; }
+.settings-table tr.changed th code, .settings-table tr.changed input { border-color: var(--housing-ink); border-width: 2px; }
+.settings-table input[aria-invalid='true'] { border: 2px solid var(--lamp-fault); }
+.settings-table tr.group th { font-weight: 640; padding-top: 1rem; border-bottom: 1.5px solid var(--housing-ink); }
+.settings-table tbody th .setting-label { display: block; }
+.settings-table tbody th code { font-size: 0.8125rem; }
+.settings-table .setting-help { display: block; max-width: 22rem; font-size: 0.8125rem; }
+.settings-table select { min-height: 2.25rem; }
+.settings-table tr.changed select { border-color: var(--housing-ink); border-width: 2px; }
+.settings-table .packed { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+.settings-table fieldset.modes { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; }
+/* Matrices (add-settings-views D1): a table per set of related settings, inside the group's row;
+   wide ones (up to 15 channel modes × 5 columns) scroll sideways within the settings block. */
+.settings-table tr.matrix-row > td { padding: 0.5rem 0 0.75rem; }
+.matrix-scroll { overflow-x: auto; width: 0; min-width: 100%; }  /* adds no width of its own to the outer table: scrolls instead */
+table.matrix { border-collapse: collapse; font-size: 0.9375rem; }
+table.matrix caption { text-align: left; padding-bottom: 0.35rem; }
+table.matrix caption .setting-label { font-weight: 600; }
+table.matrix th, table.matrix td { text-align: left; vertical-align: top; padding: 0.25rem 0.9rem 0.25rem 0; border-bottom: 1px solid var(--frame); }
+table.matrix thead th { font-weight: 600; font-size: 0.875rem; color: var(--housing-muted); border-bottom: 1.5px solid var(--housing-ink); max-width: 12rem; }
+table.matrix thead th code { display: block; font-weight: 400; font-size: 0.75rem; white-space: nowrap; }
+table.matrix code { border: 0; background: none; padding: 0; }
+table.matrix tbody th { font-weight: 400; white-space: nowrap; vertical-align: middle; }
+table.matrix tbody th code { display: block; font-size: 0.75rem; color: var(--housing-muted); }
+table.matrix td .was { display: block; font-size: 0.8125rem; }
+table.matrix input[type='text'] { width: 4.5rem; }
+table.matrix input[type='radio'], table.matrix input[type='checkbox'] { width: 1.15rem; height: 1.15rem; margin: 0.5rem 0; accent-color: var(--accent); }
+table.matrix td.changed input[type='text'], table.matrix td.changed select { border-color: var(--housing-ink); border-width: 2px; }
+table.matrix td.changed input[type='radio'], table.matrix td.changed input[type='checkbox'] { outline: 2px solid var(--housing-ink); outline-offset: 2px; }
+table.matrix td.empty { background: none; }
+/* Ramp axis (add-settings-views D3): theme roles only; the active lane is ink, the others muted. */
+.ramp-axis { max-width: 46rem; }
+.ramp-axis > .hint { margin: 0 0 0.25rem; font-size: 0.8125rem; }
+.ramp-axis-svg { display: block; width: 100%; height: auto; overflow: visible; font-family: inherit; user-select: none; -webkit-user-select: none; }
+.ramp-axis-svg text { font-size: 11px; fill: var(--housing-muted); }
+.ramp-axis-svg .scale text { text-anchor: middle; }
+.ramp-axis-svg .scale line { stroke: var(--frame); stroke-width: 1; }
+.ramp-axis-svg .lane-label.active { fill: var(--housing-ink); font-weight: 640; }
+.ramp-axis-svg .track { stroke: var(--frame); stroke-width: 1; }
+.ramp-axis-svg .span { stroke: var(--housing-muted); stroke-width: 4; stroke-linecap: round; }
+.ramp-axis-svg .lane.active .span { stroke: var(--housing-ink); stroke-width: 6; }
+.ramp-axis-svg .stop { stroke: var(--housing-ink); stroke-width: 1.5; }
+.ramp-axis-svg .handle { fill: var(--panel); stroke: var(--housing-ink); stroke-width: 1.5; cursor: ew-resize; touch-action: none; }
+.ramp-axis-svg .handle:hover { fill: var(--key-hover); }
+.ramp-axis-svg .not-drawn { fill: var(--fault-ink); }
+.ramp-axis-svg .marker line { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 2; }
+.ramp-axis-svg .marker text { fill: var(--accent); text-anchor: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.matrix-notes { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.8125rem; max-width: 40rem; }
+.field-error { margin-left: 0.5rem; color: var(--fault-ink); font-size: 0.875rem; white-space: nowrap; }
+.eeprom-dump { background: var(--display-bg); color: var(--display-ink); border: 1px solid var(--frame); padding: 0.75rem 1rem; overflow-x: auto; line-height: 1.35; font-size: 0.8125rem; }
 /* Overview of all stored lights: one expandable row per light. The name is the row's
    heading; the facts sit below it in fixed columns that align across rows (D6). */
 .overview { background: var(--panel); border: 1px solid var(--frame); padding: 1rem 1.5rem; container-type: inline-size; }
+/* Favourite settings (add-favourite-settings D5, D6) */
+.favourites { background: var(--panel); border: 1px solid var(--frame); padding: 1rem 1.5rem; container-type: inline-size; }
+.favourites > p:first-child { margin-top: 0; }
+.favourites-list { list-style: none; padding: 0; margin: 0.5rem 0; columns: 18rem auto; column-gap: 2rem; }
+.favourites-list li { padding: 0.2rem 0; break-inside: avoid; border-bottom: 1px solid var(--frame); }
+.favourites-list .setting-label { font-weight: 600; margin-right: 0.35rem; }
+.settings-table tr.unmarked td, table.matrix td.unmarked { color: var(--housing-muted); }
+.fav-mark input[type='checkbox'] { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); vertical-align: middle; }
+.fav-toggle { min-height: 1.75rem; min-width: 1.75rem; padding: 0 0.3rem; font-size: 1rem; line-height: 1; background: none; border: 1px solid var(--frame); }
+.fav-toggle[aria-pressed='true'] { border-color: var(--housing-ink); }
+.fav-reason { display: block; font-size: 0.8125rem; }
+.apply-report { border-left: 3px solid var(--housing-ink); padding: 0.25rem 0 0.25rem 0.75rem; margin: 0.75rem 0; }
+.apply-report ul { margin: 0.25rem 0; }
 .overview > .actions:first-child, .overview > p:first-child { margin-top: 0; }
 .persist { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.75rem; font-weight: 560; max-width: none; }
 .persist .hint { font-weight: 400; }
