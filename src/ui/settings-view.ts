@@ -5,13 +5,18 @@
  */
 import { hexDump } from '../lib/issue-link';
 import { isExperimentalMcu } from '../lib/mcu';
-import type { ChoiceOption } from '../lib/semantics';
+import { AXIS_FIELDS, rampAxis } from '../lib/ramp-view';
+import type { ChoiceOption, GroupId } from '../lib/semantics';
 import { GROUPS, SEMANTICS } from '../lib/semantics';
 import { defaultsOf, valuesOf } from '../lib/settings';
-import { describe, rangeOf, validate, valueOf, valueText, type Range, type Setting } from '../lib/settings-model';
+import {
+  describe, elementKey, rangeOf, resolveMatrices, rowElements, validate, valueOf, valueText,
+  type CellRef, type Range, type ResolvedMatrix, type Setting,
+} from '../lib/settings-model';
 import type { SettingsState, State, Workflow } from '../workflow/machine';
 import { html, type Raw } from './dom';
 import { key } from './panel';
+import { rampAxisView, type DragHandle } from './ramp-axis';
 
 const UNKNOWN_REASON: Record<'no-version' | 'no-match' | 'no-layout', string> = {
   'no-version': 'No Anduril version string was found in its flash.',
@@ -63,21 +68,38 @@ interface Row {
 
 const TABLE_ORDER = new Map(Object.keys(SEMANTICS).map((k, i) => [k, i]));
 
-/** Rows in groups, groups in display order, fields in table order (fields without meaning last, in layout order). */
-function groupedRows(st: Editable): { label: string; rows: Row[] }[] {
+interface Group {
+  id: GroupId;
+  label: string;
+  matrices: ResolvedMatrix[];
+  rows: Row[];
+}
+
+/**
+ * Matrices and rows in groups, groups in display order (add-settings-views D1): elements a matrix
+ * shows are not rows; rows in table order (fields without meaning last, in layout order).
+ * `byKey` has the Row of every field element, for the matrix cells.
+ */
+function grouped(st: Editable): { groups: Group[]; byKey: Map<string, Row> } {
   const fieldIndex = new Map(st.layout.fields.map((f, i) => [f, i]));
-  const rows: Row[] = describe(st.layout, st.current).map((setting) => {
+  const byKey = new Map<string, Row>();
+  for (const setting of describe(st.layout, st.current)) {
     const fi = fieldIndex.get(setting.field)!;
     const text = st.inputs[fi][setting.index];
     const v = validate(st.layout, setting.field, setting.index, text, setting.raw);
-    return { setting, fi, text, edited: 'value' in v ? v.value : null, error: 'error' in v ? v.error : null };
-  });
+    byKey.set(elementKey(fi, setting.index), { setting, fi, text, edited: 'value' in v ? v.value : null, error: 'error' in v ? v.error : null });
+  }
+  const matrices = resolveMatrices(st.layout);
+  const rows = rowElements(st.layout, matrices).map((e) => byKey.get(elementKey(e.fi, e.index))!);
   const order = (r: Row) => (r.setting.info.known ? TABLE_ORDER.get(r.setting.field.name) ?? 0 : Infinity);
-  return GROUPS.map((g) => ({
+  const groups = GROUPS.map((g) => ({
+    id: g.id,
     label: g.label,
+    matrices: matrices.filter((m) => m.group === g.id),
     rows: rows.filter((r) => r.setting.info.group === g.id)
       .sort((a, b) => order(a) - order(b) || a.fi - b.fi || a.setting.index - b.setting.index),
-  })).filter((g) => g.rows.length);
+  })).filter((g) => g.rows.length || g.matrices.length);
+  return { groups, byKey };
 }
 
 function options(opts: ChoiceOption[], selected: number | null, value: (o: ChoiceOption) => number = (o) => o.value): Raw {
@@ -112,6 +134,14 @@ function suffix(st: Editable, r: Row, range: Range): Raw | string {
   return parts.length ? html`<span class="hint">${parts.join(' ')}</span>` : '';
 }
 
+/** One nibble of a packed element as a select; `label` when it stands alone (a matrix cell). */
+function packedSelect(st: Editable, r: Row, part: 'hi' | 'lo', label?: string): Raw {
+  const range = rangeOf(st.layout, r.setting.field, r.setting.index);
+  const raw = r.edited ?? r.setting.raw;
+  const opts = range.kind === 'packed' ? range[part] : [];
+  return html`<select id="${inputId(r.fi, r.setting.index)}-${part}" data-field="${r.fi}" data-element="${r.setting.index}" data-control="${part}"${label ? html` aria-label="${label}"` : ''}>${options(opts, part === 'hi' ? raw >> 4 : raw & 0x0f)}</select>`;
+}
+
 /** The control of one field element, by kind (design D5). Ids stay stable per field element. */
 function control(st: Editable, r: Row): Raw {
   const { setting, fi } = r;
@@ -125,10 +155,9 @@ function control(st: Editable, r: Row): Raw {
     case 'choices':
       return html`<select id="${id}" ${data} data-control="set" aria-label="${label}">${options(range.options, r.edited ?? setting.raw)}</select>`;
     case 'packed': {
-      const raw = r.edited ?? setting.raw;
       const k = setting.info.kind.kind === 'auxPacked' ? setting.info.kind : null;
-      return html`<span class="packed"><label>${k?.hi.label ?? 'high'} <select id="${id}-hi" ${data} data-control="hi">${options(range.hi, raw >> 4)}</select></label>
-        <label>${k?.lo.label ?? 'low'} <select id="${id}-lo" ${data} data-control="lo">${options(range.lo, raw & 0x0f)}</select></label></span>`;
+      return html`<span class="packed"><label>${k?.hi.label ?? 'high'} ${packedSelect(st, r, 'hi')}</label>
+        <label>${k?.lo.label ?? 'low'} ${packedSelect(st, r, 'lo')}</label></span>`;
     }
     case 'mask': {
       const raw = r.edited ?? setting.raw;
@@ -169,11 +198,130 @@ function row(st: Editable, r: Row): Raw {
     <td>${control(st, r)}</td></tr>`;
 }
 
+/** Whether a cell differs from the light: the element, or for parts, choices and bits only what the cell shows. */
+function cellChanged(r: Row, c: CellRef): boolean {
+  if (r.edited === null) return false;
+  const was = r.setting.raw;
+  const now = r.edited;
+  switch (c.cell) {
+    case 'element': return now !== was;
+    case 'choice': return now !== was && (now === c.value || was === c.value);
+    case 'bit': return ((now >> c.value) & 1) !== ((was >> c.value) & 1);
+    case 'packed': return c.part === 'hi' ? now >> 4 !== was >> 4 : (now & 0x0f) !== (was & 0x0f);
+  }
+}
+
+/** The control of one cell (design D2): element cells are the row's control, the others one input of it. */
+function cellControl(st: Editable, r: Row, c: CellRef, label: string): Raw {
+  const id = inputId(r.fi, r.setting.index);
+  const data = html`data-field="${r.fi}" data-element="${r.setting.index}"`;
+  const raw = r.edited ?? r.setting.raw;
+  switch (c.cell) {
+    case 'element':
+      return control(st, r);
+    case 'choice':
+      return html`<input type="radio" name="${id}" id="${id}-opt-${c.value}" ${data} data-control="set" value="${c.value}" aria-label="${label}" ${raw === c.value ? 'checked' : ''}>`;
+    case 'bit':
+      return html`<input type="checkbox" id="${id}-bit-${c.value}" ${data} data-control="bit" data-bit="${c.value}" aria-label="${label}" ${(raw >> c.value) & 1 ? 'checked' : ''}>`;
+    case 'packed':
+      return packedSelect(st, r, c.part, label);
+  }
+}
+
+/**
+ * Notes under a matrix: the help of each column, the help of elements that differ from their column,
+ * and values a choice or mask column cannot show.
+ */
+function matrixNotes(st: Editable, m: ResolvedMatrix, byKey: Map<string, Row>): string[] {
+  const notes: string[] = m.columns.flatMap((c) => (c.help ? [`${c.label}: ${c.help}`] : []));
+  for (const col of m.columns) {
+    const first = col.cells.find((c) => c);
+    if (!first) continue;
+    if (first.cell === 'element') {
+      for (const c of col.cells) {
+        const r = c && byKey.get(elementKey(c.fi, c.index));
+        if (r?.setting.info.help && r.setting.info.help !== col.help) notes.push(`${r.setting.info.label}: ${r.setting.info.help}`);
+      }
+    }
+    if (first.cell === 'choice' || first.cell === 'bit') {
+      const r = byKey.get(elementKey(first.fi, first.index))!;
+      const raw = r.edited ?? r.setting.raw;
+      const rows = new Set(m.rows.map((x) => x.index));
+      if (first.cell === 'choice' && !rows.has(raw)) notes.push(`${r.setting.info.label}: ${raw} (${UNNAMED}), kept until you choose a row.`);
+      if (first.cell === 'bit') {
+        const other = raw & ~m.rows.reduce((acc, x) => acc | (1 << x.index), 0);
+        if (other) notes.push(`${r.setting.info.label}: other bits 0x${other.toString(16)} kept.`);
+      }
+    }
+  }
+  return notes;
+}
+
+/** A long Anduril name that may wrap after its underscores (`manual_memory_channel_args[…]`). */
+function breakable(name: string): Raw {
+  return html`${name.split('_').map((part, i) => html`${i ? html`_<wbr>` : ''}${part}`)}`;
+}
+
+/** The Anduril name of a row whose cells are parts of one field (aux: `auxrgb_off_mode`), else nothing. */
+function rowName(st: Editable, m: ResolvedMatrix, ri: number): Raw | string {
+  const names = new Set(m.columns.flatMap((c) => {
+    const x = c.cells[ri];
+    return x?.cell === 'packed' ? [st.layout.fields[x.fi].name] : [];
+  }));
+  return names.size === 1 ? html` <code>${[...names][0]}</code>` : '';
+}
+
+/** A matrix as a table inside its group (design D1, D2). */
+function matrix(st: Editable, m: ResolvedMatrix, byKey: Map<string, Row>): Raw {
+  const notes = matrixNotes(st, m, byKey);
+  return html`<tr class="matrix-row"><td colspan="3"><div class="matrix-scroll"><table class="matrix" id="matrix-${m.id}">
+    <caption><span class="setting-label">${m.label}</span> <span class="hint setting-help">${m.help}</span></caption>
+    <thead><tr><td></td>${m.columns.map((c) => html`<th scope="col"><span class="setting-label">${c.label}</span>${c.name ? html` <code>${breakable(c.name)}</code>` : ''}</th>`)}</tr></thead>
+    <tbody>${m.rows.map((row, ri) => html`<tr><th scope="row">${row.label}${rowName(st, m, ri)}</th>${m.columns.map((col) => {
+      const c = col.cells[ri];
+      if (!c) return html`<td class="empty"></td>`;
+      const r = byKey.get(elementKey(c.fi, c.index))!;
+      const changed = cellChanged(r, c);
+      // a changed element or part says what the light has; choices and bits show it by the other row
+      const was = changed && (c.cell === 'element' || c.cell === 'packed') ? html` <span class="hint was">was ${valueText(r.setting.value, false)}</span>` : '';
+      // the full name of the element, e.g. `channel_mode_args[3]`, on hover; the header has its pattern
+      return html`<td title="${r.setting.info.name}"${changed ? html` class="changed"` : ''}>${cellControl(st, r, c, `${m.label}, ${row.label}, ${col.label}`)}${was}</td>`;
+    })}</tr>`)}</tbody></table></div>
+    ${notes.length ? html`<ul class="hint matrix-notes">${notes.map((n) => html`<li>${n}</li>`)}</ul>` : ''}</td></tr>`;
+}
+
+/**
+ * A floor or ceiling handle of the ramp axis being dragged (design D4): its field's range and the
+ * other end of the same ramp as it is edited now (null while invalid). Null when it is not one.
+ */
+export function dragHandleOf(s: State, fi: number, index: number, end: string): DragHandle | null {
+  const st = s.settings;
+  if (st?.kind !== 'editable' || (end !== 'floor' && end !== 'ceil')) return null;
+  const field = st.layout.fields[fi];
+  const otherName = end === 'floor' ? 'ramp_ceils' : 'ramp_floors';
+  const ofi = st.layout.fields.findIndex((f) => f.name === otherName);
+  if (!field || field.name !== (end === 'floor' ? 'ramp_floors' : 'ramp_ceils') || index >= field.count || ofi < 0 || index >= st.layout.fields[ofi].count) return null;
+  const range = rangeOf(st.layout, field, index);
+  if (range.kind !== 'numeric') return null;
+  const v = validate(st.layout, st.layout.fields[ofi], index, st.inputs[ofi][index], st.current[ofi][index]);
+  return { fi, index, handle: end, lo: range.lo, hi: range.hi, other: 'value' in v ? v.value : null };
+}
+
+/** The ramp axis above the ramp matrix (design D3), from the edited values; nothing without ramps. */
+function axis(st: Editable, byKey: Map<string, Row>): Raw | string {
+  const fields = { floors: st.layout.fields.findIndex((f) => f.name === 'ramp_floors'), ceils: st.layout.fields.findIndex((f) => f.name === 'ramp_ceils') };
+  if (fields.floors < 0 || fields.ceils < 0 || !st.layout.facts || !resolveMatrices(st.layout).some((m) => m.id === 'ramps')) return '';
+  const values = st.layout.fields.map((f, fi) => Array.from({ length: f.count }, (_, i) => byKey.get(elementKey(fi, i))!.edited));
+  const notDrawn = [...byKey.values()].filter((r) => r.edited === null && AXIS_FIELDS.includes(r.setting.field.name)).map((r) => r.setting.info.label);
+  const count = Math.min(st.layout.fields[fields.floors].count, st.layout.fields[fields.ceils].count);
+  return rampAxisView(rampAxis(st.layout, values), fields, count, notDrawn);
+}
+
 function editable(s: State, st: Editable, wf: Workflow): Raw {
   const experimental = !!s.device && isExperimentalMcu(s.device.mcu);
   const changes = wf.settingsChanges();
   const invalid = wf.editedValues() === null;
-  const groups = groupedRows(st);
+  const { groups, byKey } = grouped(st);
   const confirm = st.confirming
     ? html`<div class="confirm" role="alert"><p>Write ${st.confirming.length} ${st.confirming.length === 1 ? 'change' : 'changes'} to the light?</p>
         <ul>${st.confirming.map((c) => html`<li>${c.text.label} <code>${c.text.name}</code>: ${c.text.from} → ${c.text.to}</li>`)}</ul>
@@ -188,7 +336,7 @@ function editable(s: State, st: Editable, wf: Workflow): Raw {
     ${st.saved ? '' : html`<p class="caution">No settings have been saved on this light yet: it runs on the defaults of its firmware, shown below. Writing saves all of them.</p>`}
     ${experimental ? html`<p class="caution"><span class="tag">experimental</span> Writing settings on ${s.device!.mcu} with this page has not yet been confirmed on many lights. Keep your backup.</p>` : ''}
     <table class="settings-table"><thead><tr><th scope="col">setting</th><th scope="col">on the light</th><th scope="col">new value</th></tr></thead>
-    ${groups.map((g) => html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${g.label}</th></tr>${g.rows.map((r) => row(st, r))}</tbody>`)}</table>
+    ${groups.map((g) => html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${g.label}</th></tr>${g.id === 'ramp' ? axis(st, byKey) : ''}${g.matrices.map((m) => matrix(st, m, byKey))}${g.rows.map((r) => row(st, r))}</tbody>`)}</table>
     ${confirm}
     ${st.confirming ? '' : html`<p class="actions">${key(changes.length ? `review ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : 'review changes', 'review-settings', 'primary', !!blocker)}
       ${key('undo edits', 'reset-settings', 'plain', changes.length === 0 && !invalid)}</p>

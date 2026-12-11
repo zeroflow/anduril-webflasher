@@ -9,7 +9,8 @@
  */
 import type { EepromLayout, LayoutField } from './manifest';
 import {
-  factOptions, meaningOf, type ChoiceOption, type ElementMeaning, type FactList, type GroupId, type Kind, type Specials,
+  factOptions, MATRICES, meaningOf, type ChoiceOption, type ElementMeaning, type FactList, type GroupId, type Kind,
+  type MatrixColumn, type MatrixDecl, type Specials,
 } from './semantics';
 import { elementLabel, typeRange, type Change, type Values } from './settings';
 
@@ -312,6 +313,110 @@ export function validate(
   if (n === current && n >= lo && n <= hi) return { value: n };
   if (n < lo || n > hi || !allowed(r, n, current)) return { error: rangeText(r) };
   return { value: n };
+}
+
+// ---- matrices (add-settings-views D1) ----
+
+export interface MatrixRow {
+  key: string;
+  label: string;
+  /** Element index of element cells, value of choice cells, bit of bit cells. */
+  index: number;
+}
+
+/** One cell: the field element it shows (`fi` = field index in the layout) and how. */
+export type CellRef =
+  | { cell: 'element'; fi: number; index: number }
+  | { cell: 'choice' | 'bit'; fi: number; index: number; value: number }
+  | { cell: 'packed'; fi: number; index: number; part: 'hi' | 'lo' };
+
+export interface ResolvedColumn {
+  label: string;
+  /**
+   * Anduril name for the header: a scalar field (`channel_mode`), or an array field whose element
+   * is the row (`channel_mode_args[…]`). Absent when the field differs per row (packed aux cells).
+   */
+  name?: string;
+  help?: string;
+  /** By row; null where the row has no such element. */
+  cells: (CellRef | null)[];
+}
+
+export interface ResolvedMatrix {
+  id: string;
+  group: GroupId;
+  label: string;
+  help: string;
+  rows: MatrixRow[];
+  columns: ResolvedColumn[];
+}
+
+/** Index of a field the build has and the page knows (with its facts), else -1. */
+function knownField(layout: EepromLayout, name: string, index = 0): number {
+  const fi = layout.fields.findIndex((f) => f.name === name);
+  return fi >= 0 && index < layout.fields[fi].count && elementInfo(layout, layout.fields[fi], index).known ? fi : -1;
+}
+
+function matrixRows(layout: EepromLayout, rows: MatrixDecl['rows']): MatrixRow[] {
+  if ('fixed' in rows) return rows.fixed.map((r, index) => ({ ...r, index }));
+  if ('fact' in rows) return (factOptions(layout.facts, rows.fact) ?? []).map((o) => ({ key: o.key, label: o.label, index: o.value }));
+  const fi = knownField(layout, rows.elementsOf);
+  if (fi < 0) return [];
+  const els = meaningOf(rows.elementsOf)?.elements;
+  return Array.from({ length: layout.fields[fi].count }, (_, i) => ({ key: String(i), label: els?.[i]?.label ?? `#${i}`, index: i }));
+}
+
+function matrixColumn(layout: EepromLayout, col: MatrixColumn, rows: MatrixRow[]): ResolvedColumn | null {
+  let cells: (CellRef | null)[];
+  let name: string | undefined;
+  let help: string | undefined;
+  if (col.cell === 'packed') {
+    cells = rows.map((r) => {
+      const p = col.byRow[r.key];
+      const fi = p ? knownField(layout, p.field) : -1;
+      return fi >= 0 && layout.fields[fi].count === 1 ? { cell: 'packed', fi, index: 0, part: p.part } : null;
+    });
+  } else {
+    const field = layout.fields.find((f) => f.name === col.field);
+    help = meaningOf(col.field)?.help;
+    if (col.cell === 'element') {
+      name = `${col.field}[…]`;
+      cells = rows.map((r) => {
+        const fi = knownField(layout, col.field, r.index);
+        return fi >= 0 ? { cell: 'element', fi, index: r.index } : null;
+      });
+    } else {
+      const fi = knownField(layout, col.field);
+      name = col.field;
+      cells = rows.map((r) => (fi >= 0 && field!.count === 1 ? { cell: col.cell, fi, index: 0, value: r.index } : null));
+    }
+  }
+  return cells.some((c) => c) ? { label: col.label, ...(name ? { name } : {}), ...(help ? { help } : {}), cells } : null;
+}
+
+/** The matrices of `layout`'s build: rows and columns from the build, cells by field element (design D1). */
+export function resolveMatrices(layout: EepromLayout): ResolvedMatrix[] {
+  if (!layout.facts) return [];
+  return MATRICES.flatMap((m) => {
+    const rows = matrixRows(layout, m.rows);
+    const columns = rows.length ? m.columns.map((c) => matrixColumn(layout, c, rows)).filter((c): c is ResolvedColumn => !!c) : [];
+    return columns.length ? [{ id: m.id, group: m.group, label: m.label, help: m.help, rows, columns }] : [];
+  });
+}
+
+/** Key of a field element, `<field index>:<element>`. */
+export const elementKey = (fi: number, index: number) => `${fi}:${index}`;
+
+/** The field elements a matrix shows. */
+export function matrixElements(m: ResolvedMatrix): Set<string> {
+  return new Set(m.columns.flatMap((c) => c.cells.flatMap((x) => (x ? [elementKey(x.fi, x.index)] : []))));
+}
+
+/** The field elements shown as rows: every element no matrix shows, in layout order. */
+export function rowElements(layout: EepromLayout, matrices: ResolvedMatrix[]): { fi: number; index: number }[] {
+  const covered = new Set(matrices.flatMap((m) => [...matrixElements(m)]));
+  return layout.fields.flatMap((f, fi) => Array.from({ length: f.count }, (_, index) => ({ fi, index })))
+    .filter((e) => !covered.has(elementKey(e.fi, e.index)));
 }
 
 export interface ChangeText {

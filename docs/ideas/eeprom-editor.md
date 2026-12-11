@@ -298,3 +298,12 @@ Found while capturing:
   `simple_ui_active ? 2 : ramp_style`; with `n` steps, stop `i` is
   `floor + i * (ceil - floor) / (n - 1)` (integer), and `n == 1` gives `(floor + ceil) >> 1`. The axis
   shows levels, not brightness.
+
+### Hardware check: matrices and ramp axis (2026-12-11, `add-settings-views` 5.2)
+FireFlies Lume X1 (attiny1616, UPDI, `fireflies-lume-x1-attiny1616` from r2026-10-26), edited
+through the ramp axis (dragging) and the matrices: 5 changes, "Settings written and verified". The
+maintainer checked on the light by eye: ramp ceilings as set, aux settings as set, the ramp levels
+look as the axis showed. Levels were not read out level by level.
+
+Found while implementing (r2026-10-26 `nearest_level`): steps apply only with `ramp_style` set, so
+the Simple UI ramp is smooth while the ramp style is smooth; the axis draws it that way.

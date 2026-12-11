@@ -67,12 +67,48 @@ readable label with the firmware's own name below it (for example "Ceiling, smoo
 150", "50 °C", "low, red") and a control for the new value. If the light never saved its
 settings, it runs on its firmware's defaults: the page shows those and says so.
 
+**Related settings as tables.** Settings that belong to the same things are shown as one
+table instead of many rows. The firmware's names are in the column headers, with the row as
+the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); hovering a cell shows
+its full name, and the help for each column is listed under the table:
+
+- **Ramps**: the smooth, stepped and Simple UI ramp by floor, ceiling and steps (for the
+  smooth ramp, "steps" is its ramp speed: 1 is full speed).
+- **Aux LEDs**: while off and in lockout, by pattern and colour (a single-colour aux LED by
+  pattern only).
+- **Channel modes**: one row per channel mode of the build, with the mode the light uses now
+  and the manual memory mode as one choice per column, "in rotation" as a checkbox, and the
+  tint and manual memory tint per mode (on builds that have them).
+- **Strobe modes**: one row per strobe mode, with the one the strobe group starts in, its
+  channel mode and, for the party and tactical strobe, its speed.
+
+A cell checks its value like a row and is marked when changed, with "was …" naming the
+value on the light. Everything else stays a row in its group.
+
+**The ramp axis.** Above the ramp table, a drawing shows the levels 1 to the ramp size
+(150 on most lights) with a lane per ramp from its floor to its ceiling. It shows levels,
+not brightness: how bright a level is depends on the light's LEDs and driver. The ramp the
+light uses now is drawn darker and marked "(in use)": the Simple UI ramp when Simple UI is
+on, else the smooth or stepped ramp by the ramp style. A stepped ramp shows the levels it
+stops at, computed as Anduril does (floor 20, ceiling 120 and 5 steps stop at 20, 45, 70, 95
+and 120; one step is the middle). The Simple UI ramp steps only when the ramp style is
+stepped, as on the light. Below the lanes, markers show the other settings that are a level:
+manual memory, jump start, aux low and high ("above" a level), tactical slots that hold a
+level, and the bike flasher. A setting that is off, "never" or a strobe has no marker, and a
+ramp or marker with an invalid value is not drawn until it is corrected. The drawing follows
+every edit at once.
+
+**Dragging.** The floor and ceiling of each ramp can be dragged on the axis to a whole level.
+A floor cannot go above its ceiling, a ceiling not below its floor, and neither beyond the
+ramp. A drag changes the same value as the number in the table and is listed like a typed
+change; the table stays the way to enter an exact value and to edit by keyboard.
+
 **Names come from the build.** Strobe modes, channel modes and aux patterns and colours are
 named and numbered as the matched firmware build has them, because they differ between
 builds: `strobe_type` 2 is lightning storm on one light and police colour strobe on another.
-They are offered as dropdowns; the aux LED settings, which pack pattern and colour into one
-byte, as two dropdowns; the channel modes in rotation as one checkbox per mode; a tactical
-slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
+They are offered as dropdowns or as the rows of their table; the aux LED settings, which pack
+pattern and colour into one byte, as two dropdowns; the channel modes in rotation as one
+checkbox per mode; a tactical slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
 temperatures with their unit.
 
 **Values are checked against their range.** A level must lie within the ramp, a temperature

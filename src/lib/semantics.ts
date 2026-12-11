@@ -298,6 +298,100 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
   },
 };
 
+// ---- matrices (change add-settings-views, design D1) ----
+
+/** Where the rows of a matrix come from. */
+export type MatrixRows =
+  /** One row per element of an array field, labelled like its elements (`ramp_floors`: smooth, stepped, Simple UI). */
+  | { elementsOf: string }
+  /** One row per entry of a build fact list; the row's index is the entry's value. */
+  | { fact: 'channelModes' | 'strobeModes' }
+  /** Fixed rows; the row's index is its position. */
+  | { fixed: { key: string; label: string }[] };
+
+/** One part of a packed byte shown in a cell: which field holds it for a row, and which nibble. */
+export interface PackedCell {
+  field: string;
+  part: 'hi' | 'lo';
+}
+
+export type MatrixColumn = { label: string } & (
+  /** The row's element of an array field (element index = row index). */
+  | { cell: 'element'; field: string }
+  /** A scalar field whose value names a row: a radio per row. */
+  | { cell: 'choice'; field: string }
+  /** One bit of a scalar mask per row (bit = row index): a checkbox per row. */
+  | { cell: 'bit'; field: string }
+  /** One nibble of a packed scalar field, the field chosen per row key (aux off / lockout). */
+  | { cell: 'packed'; byRow: Record<string, PackedCell> }
+);
+
+export interface MatrixDecl {
+  id: string;
+  group: GroupId;
+  /** Caption of the table. */
+  label: string;
+  /** One sentence under the caption; per-column help comes from the fields. */
+  help: string;
+  rows: MatrixRows;
+  columns: MatrixColumn[];
+}
+
+const AUX_ROWS = { fixed: [{ key: 'off', label: 'while off' }, { key: 'lockout', label: 'in lockout' }] };
+
+/**
+ * Settings that share rows, shown as one table each (design D1). A matrix is shown when the build has
+ * its rows and at least one of its columns; columns whose field the build lacks are left out, and a
+ * cell whose element does not exist (`strobe_delays` of a lightning row) is empty.
+ */
+export const MATRICES: MatrixDecl[] = [
+  {
+    id: 'ramps', group: 'ramp', label: 'Ramps', help: 'Each ramp runs from its floor to its ceiling.',
+    rows: { elementsOf: 'ramp_floors' },
+    columns: [
+      { label: 'floor', cell: 'element', field: 'ramp_floors' },
+      { label: 'ceiling', cell: 'element', field: 'ramp_ceils' },
+      { label: 'steps', cell: 'element', field: 'ramp_stepss' },
+    ],
+  },
+  {
+    id: 'aux-rgb', group: 'aux', label: 'Aux LEDs', help: 'Pattern and colour of the aux LEDs when the light is off and when it is locked.',
+    rows: AUX_ROWS,
+    columns: [
+      { label: 'pattern', cell: 'packed', byRow: { off: { field: 'auxrgb_off_mode', part: 'hi' }, lockout: { field: 'auxrgb_lockout_mode', part: 'hi' } } },
+      { label: 'colour', cell: 'packed', byRow: { off: { field: 'auxrgb_off_mode', part: 'lo' }, lockout: { field: 'auxrgb_lockout_mode', part: 'lo' } } },
+    ],
+  },
+  {
+    // aux1_mode packs both rows into one byte: off in the low nibble, lockout in the high one
+    id: 'aux1', group: 'aux', label: 'Aux LED', help: 'Pattern of the single-colour aux LED when the light is off and when it is locked.',
+    rows: AUX_ROWS,
+    columns: [
+      { label: 'pattern', cell: 'packed', byRow: { off: { field: 'aux1_mode', part: 'lo' }, lockout: { field: 'aux1_mode', part: 'hi' } } },
+    ],
+  },
+  {
+    id: 'channels', group: 'channels', label: 'Channel modes', help: 'The channel modes of this build and the settings each one has.',
+    rows: { fact: 'channelModes' },
+    columns: [
+      { label: 'now', cell: 'choice', field: 'channel_mode' },
+      { label: 'manual memory', cell: 'choice', field: 'manual_memory_channel_mode' },
+      { label: 'in rotation', cell: 'bit', field: 'channel_modes_enabled' },
+      { label: 'tint', cell: 'element', field: 'channel_mode_args' },
+      { label: 'manual memory tint', cell: 'element', field: 'manual_memory_channel_args' },
+    ],
+  },
+  {
+    id: 'strobes', group: 'strobes', label: 'Strobe modes', help: 'The strobe modes of this build and the settings each one has.',
+    rows: { fact: 'strobeModes' },
+    columns: [
+      { label: 'start mode', cell: 'choice', field: 'strobe_type' },
+      { label: 'channel', cell: 'element', field: 'strobe_channels' },
+      { label: 'speed', cell: 'element', field: 'strobe_delays' },
+    ],
+  },
+];
+
 /** Meaning of a field name, or undefined. The single lookup used by the page, the test and the ingest. */
 export function meaningOf(name: string): FieldMeaning | undefined {
   return Object.prototype.hasOwnProperty.call(SEMANTICS, name) ? SEMANTICS[name] : undefined;

@@ -24,6 +24,12 @@ Current state:
   `floor + i * (ceil - floor) / (n - 1)` in integer arithmetic for `i = 0 .. n-1`; with `n == 1`
   the single step is `(floor + ceil) >> 1`. `ramp_stepss[0]` is the smooth ramp's speed, not a
   step count.
+- Re-read at r2026-10-26 (task 2.1): `nearest_level` and `ramp_update_config` are unchanged since
+  r2026-09-12 and the formula and active-ramp rule hold, with one refinement: the step rounding (and
+  the one-step midpoint) only applies when `cfg.ramp_style` is set (`if (! cfg.ramp_style) return
+  target;` after clamping). So the Simple UI ramp has stops only when `ramp_style` is stepped; with
+  a smooth ramp style it is a continuous span from its floor to its ceiling. The stepped ramp
+  (index 1) always has its stops. `rampAxis` follows this.
 
 ## Goals / Non-Goals
 
@@ -73,9 +79,15 @@ editor (`add-favourite-settings`) needs the same layout on a different layout ob
 calls it with the same `Row` it would have had, so ids, validation, unnamed options and change
 marking are identical. For `choice` and `bit` columns the cell is a radio input or checkbox carrying
 `data-field`, `data-element` and the row's value, sent through the existing `set` / `bit` controls.
-The Anduril name is shown in the column header for scalar fields (`channel_mode`) and per cell as a
-small `<code>` for array elements (`ramp_ceils[0]`), so the confirmation names still match what the
-user saw.
+The Anduril name is shown once per column, not per cell (revised 2026-12-11 after a look at the
+page: per-cell names made the channel matrix about 1000 px wide, so it scrolled inside the 780 px
+frame). The header shows the scalar field (`channel_mode`) or the array field with the row as its
+index (`channel_mode_args[…]`), and may wrap after its underscores. Where the field differs per row
+(the packed aux cells), the row header names it (`auxrgb_off_mode`). Each cell carries its full
+name (`channel_mode_args[3]`) as a `title`, and the confirmation lists full names as before, so the
+row and the column header still give the name the confirmation shows.
+*Alternative:* widen the page (`.wrap` from 70rem to about 85rem). Rejected: it changes every
+section of the page for one table and still scrolls on laptop widths.
 
 ### D3 Ramp axis as a pure model plus an SVG
 A new module `src/lib/ramp-view.ts` with `rampAxis(layout, values)` returning:
@@ -113,11 +125,12 @@ specials and strobes are excluded without a list of exceptions.
 
 - [Formula drift in a later Anduril release] → the stop formula is checked at r2026-09-12 only;
   task 2.1 re-reads `nearest_level` at r2026-10-26 and cites it in the code.
-- [Matrix hides the per-element help text] → help moves to the matrix caption and column headers;
-  per-element help only where it differs (today only `ramp_stepss[0]`, the speed), shown as a hint
-  under the matrix.
-- [Narrow screens] → the channel matrix has up to 15 rows and 5 columns; the table scrolls
-  horizontally inside its block, and the axis scales to the block width.
+- [Matrix hides the per-element help text] → the matrix has a caption with one sentence of help;
+  the help of each column and per-element help where it differs (today only `ramp_stepss[0]`, the
+  speed) are notes under the matrix, which keeps the column headers narrow.
+- [Narrow screens] → the channel matrix has up to 15 rows and 5 columns; with the compact headers
+  it fits the frame at desktop width, below that the table scrolls horizontally inside its block,
+  and the axis scales to the block width.
 - [Drag on touch devices] → pointer events cover touch; the cells stay the precise way to edit.
 
 ## Open Questions

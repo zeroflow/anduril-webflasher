@@ -10,6 +10,7 @@ import { parseIntelHex } from '../src/lib/ihex';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import type { CatalogSource } from '../src/lib/build-match';
 import { defaultsOf } from '../src/lib/settings';
+import { levelX } from '../src/ui/ramp-axis';
 
 const ROOT = join(__dirname, '..', 'public');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
@@ -350,7 +351,9 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     expect(out).toMatch(/<details class="block" id="settings-details"\s*>\s*<summary>Settings of this light<\/summary>/);
     expect(out).toContain(`Firmware <strong>${LUME.modelNumber} hank-lume-x1</strong> from release r2026-10-26`);
-    expect(out).toMatch(/<span class="setting-label">Ceiling, smooth ramp<\/span>\s*<code>ramp_ceils\[0\]<\/code>.*?<\/th>\s*<td>level 130 of 150<\/td>/s);
+    expect(out).toMatch(new RegExp(`<input type="text" inputmode="numeric" id="setting-${ceil}-0"[^>]*value="130"[^>]*aria-label="Ceiling, smooth ramp"`));
+    expect(out).toContain('<td title="ramp_ceils[0]">');
+    expect(out).toContain('<code>ramp_<wbr>ceils[…]</code>');
     expect(out).toContain(`id="setting-${ceil}-2"`);
     expect(out).not.toContain('No settings have been saved');
     expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
@@ -377,7 +380,8 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     let release!: () => void;
     const t = await light({ flash: hexOf(LUME), eeprom: saved() });
     t.wf.editSetting(ceil, 0, '120');
-    expect(t.out()).toMatch(/<tr class="changed">/);
+    expect(t.out()).toMatch(/<td title="ramp_ceils\[0\]" class="changed"><input[^>]*id="setting-\d+-0"[^>]*value="120"/);
+    expect(t.out()).toContain('<span class="hint was">was level 130</span>');
     expect(t.out()).toContain('review 1 change');
     t.wf.reviewSettings();
     const confirm = t.out();
@@ -398,7 +402,8 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     await done;
     const out = t.out();
     expect(out).toContain('Settings written and verified (1 change)');
-    expect(out).toMatch(/<code>ramp_ceils\[0\]<\/code>.*?<\/th>\s*<td>level 120 of 150<\/td>/s);
+    // the written value is the light's value now: the cell shows it, unchanged
+    expect(cellOf(out, 'ramp_ceils[0]')).toMatch(/^<td title="ramp_ceils\[0\]"><input[^>]*value="120"/);
   });
 
   it('names the first differing field after a failed verify and points to the backup', async () => {
@@ -464,18 +469,29 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(at, name).toBeGreaterThan(0);
     return out.slice(out.lastIndexOf('<tr', at), out.indexOf('</tr>', at));
   };
+  /** The matrix cell of `needle` (an Anduril name, its title, or an id of its control). */
+  const cellOf = (out: string, needle: string) => {
+    const at = out.indexOf(needle.startsWith('setting-') ? `id="${needle}"` : `<td title="${needle}"`);
+    expect(at, needle).toBeGreaterThan(0);
+    return out.slice(out.lastIndexOf('<td', at + 3), out.indexOf('</td>', at) + 5);
+  };
+  const matrixOf = (out: string, id: string) => {
+    const at = out.indexOf(`<table class="matrix" id="matrix-${id}">`);
+    expect(at, id).toBeGreaterThan(0);
+    return out.slice(at, out.indexOf('</table>', at) + 8);
+  };
 
   it('shows groups in table order, each a tbody with a heading row', async () => {
     const t = await light({ flash: hexOf(LUME), eeprom: saved() });
     const out = t.out();
     const heads = [...out.matchAll(/<tbody><tr class="group"><th scope="colgroup" colspan="3">([^<]+)<\/th><\/tr>/g)].map((m) => m[1]);
     expect(heads).toEqual(['Ramp', 'Simple UI', 'Thermal', 'Voltage', 'Aux LEDs', 'Channels', 'Strobes and blinkies', 'Lockout', 'Tactical mode']);
-    const at = (n: string) => out.indexOf(`<code>${n}</code>`);
-    expect(at('ramp_style')).toBeLessThan(at('ramp_floors[0]'));
-    expect(at('ramp_floors[2]')).toBeLessThan(at('ramp_ceils[0]'));
-    expect(at('ramp_ceils[0]')).toBeLessThan(at('simple_ui_active'));
-    expect(rowOf(out, 'ramp_ceils[0]')).toContain('<span class="hint setting-help">The highest level of each ramp.</span>');
-    expect(rowOf(out, 'ramp_ceils[1]')).not.toContain('setting-help');
+    const at = (n: string) => Math.max(out.indexOf(`<code>${n}</code>`), out.indexOf(`<td title="${n}"`));
+    // matrices first in their group, then the rows
+    expect(at('ramp_floors[0]')).toBeLessThan(at('ramp_style'));
+    expect(at('ramp_ceils[0]')).toBeLessThan(at('ramp_floors[1]'));
+    expect(at('ramp_style')).toBeLessThan(at('simple_ui_active'));
+    expect(rowOf(out, 'ramp_style')).toContain('<span class="hint setting-help">Whether holding the button ramps smoothly or in steps.</span>');
     expect(out).toContain('Each setting is shown by what it means in this build');
     expect(out).not.toContain('only checked against their type');
   });
@@ -499,23 +515,24 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     const id = (n: string, i = 0) => `setting-${fieldIx(n)}-${i}`;
     // level: number input with "of N"
-    expect(rowOf(out, 'ramp_ceils[0]')).toMatch(new RegExp(`<input type="text" inputmode="numeric" id="${id('ramp_ceils')}"[^>]*value="130"[^>]*>\\s*<span class="hint">of 150</span>`));
+    expect(cellOf(out, 'ramp_ceils[0]')).toMatch(new RegExp(`<input type="text" inputmode="numeric" id="${id('ramp_ceils')}"[^>]*value="130"[^>]*>\\s*<span class="hint">of 150</span>`));
     // fixed choice
     expect(rowOf(out, 'ramp_style')).toMatch(new RegExp(`<select id="${id('ramp_style')}"[^>]*data-control="set"`));
     expect(rowOf(out, 'ramp_style')).toContain('>stepped</option>');
-    // build choice: the build's strobe modes, including police colour strobe
-    const strobe = rowOf(out, 'strobe_type');
-    expect(strobe).toMatch(/<option value="2" (selected)?>police colour strobe<\/option>/);
-    expect(strobe).toContain('lightning storm</option>');
-    // packed aux: two selects
-    const aux = rowOf(out, 'auxrgb_off_mode');
-    expect(aux).toContain(`id="${id('auxrgb_off_mode')}-hi"`);
-    expect(aux).toContain(`id="${id('auxrgb_off_mode')}-lo"`);
-    expect(aux).toMatch(/data-control="lo">.*voltage<\/option>/s);
-    // channel modes: checkboxes named by the build
-    const modes = rowOf(out, 'channel_modes_enabled');
-    expect(modes).toMatch(new RegExp(`<input type="checkbox" id="${id('channel_modes_enabled')}-bit-0"[^>]*data-control="bit" data-bit="0"`));
-    expect(modes).toContain('> HSV</label>');
+    // build choice: a select of the build's channel modes; in the strobe matrix one row per strobe mode of the build
+    expect(rowOf(out, 'blink_channel')).toContain('>HSV</option>');
+    expect(cellOf(out, 'strobe_channels[2]')).toMatch(/<select id="setting-\d+-2"[^>]*data-control="set"[^>]*>.*>HSV<\/option>/s);
+    const strobes = matrixOf(out, 'strobes');
+    expect(strobes).toContain('<th scope="row">police colour strobe</th>');
+    expect(strobes).toContain('<th scope="row">lightning storm</th>');
+    expect(strobes).toMatch(new RegExp(`<input type="radio" name="${id('strobe_type')}" id="${id('strobe_type')}-opt-2"[^>]*data-control="set" value="2"`));
+    // packed aux: one select per cell
+    expect(cellOf(out, `${id('auxrgb_off_mode')}-hi`)).toMatch(/data-control="hi"[^>]*>.*low<\/option>/s);
+    expect(cellOf(out, `${id('auxrgb_off_mode')}-lo`)).toMatch(/data-control="lo"[^>]*>.*voltage<\/option>/s);
+    // channel modes: a checkbox per row of the build's channel modes
+    const ch = matrixOf(out, 'channels');
+    expect(ch).toContain('<th scope="row">HSV</th>');
+    expect(ch).toMatch(new RegExp(`<input type="checkbox" id="${id('channel_modes_enabled')}-bit-1"[^>]*data-control="bit" data-bit="1" aria-label="Channel modes, HSV, in rotation"`));
     // tactical: kind select plus level input for a level, no input for a strobe
     const tac = (i: number) => rowOf(out, `tactical_levels[${i}]`);
     expect(tac(0)).toMatch(/data-control="tactical"[^>]*>\s*<option value="level" selected>level<\/option>/);
@@ -531,15 +548,184 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
 
   it('shows an unnamed value as a selected extra option and keeps it', async () => {
     const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('auxrgb_off_mode')] = 15; }) });
-    const aux = rowOf(t.out(), 'auxrgb_off_mode');
-    expect(aux).toContain('<td>off</td>');
-    expect(aux).toMatch(/data-control="lo"><option value="15" selected>15 \(not named by this build\)<\/option>/);
+    const lo = `setting-${fieldIx('auxrgb_off_mode')}-0-lo`;
+    expect(cellOf(t.out(), lo)).toMatch(/data-control="lo"[^>]*><option value="15" selected>15 \(not named by this build\)<\/option>/);
     t.wf.editSettingControl(fieldIx('auxrgb_off_mode'), 0, { hi: 1 });
-    const after = rowOf(t.out(), 'auxrgb_off_mode');
-    expect(after).toMatch(/<tr class="changed">/);
-    expect(after).toMatch(/data-control="lo"><option value="15" selected>/);
+    expect(cellOf(t.out(), `setting-${fieldIx('auxrgb_off_mode')}-0-hi`)).toMatch(/^<td title="[^"]*" class="changed">.*<span class="hint was">was off<\/span><\/td>$/s);
+    const after = cellOf(t.out(), lo);
+    expect(after).toMatch(/^<td title="[^"]*">/);
+    expect(after).toMatch(/data-control="lo"[^>]*><option value="15" selected>/);
     t.wf.reviewSettings();
     expect(t.out()).toContain('<li>Aux LEDs while off <code>auxrgb_off_mode</code>: off → low, 15 (not named by this build)</li>');
+  });
+
+  // ---- matrices (add-settings-views 3.1, 3.2) ----
+  const TWO_CH = json<EepromLayout>(`releases/${manifest.tag}/layouts/hank-emisar-2ch-fet.json`);
+  /** A light matched to the hank-emisar-2ch-fet layout, with its defaults saved. */
+  const twoChannel = () => {
+    const e = new Uint8Array(512).fill(0xff);
+    e[0] = 0xa5;
+    e.set(defaultsOf(TWO_CH), 1);
+    return light({ flash: hexOf(LUME), eeprom: e }, { catalog: { ...catalog, layout: async () => TWO_CH } });
+  };
+
+  it('shows the ramps as a 3×3 table instead of nine rows', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const out = t.out();
+    const m = matrixOf(out, 'ramps');
+    expect([...m.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map((x) => x[1])).toEqual(['smooth ramp', 'stepped ramp', 'Simple UI ramp']);
+    expect([...m.matchAll(/<th scope="col"><span class="setting-label">([^<]+)<\/span>/g)].map((x) => x[1])).toEqual(['floor', 'ceiling', 'steps']);
+    for (const n of ['ramp_floors', 'ramp_ceils', 'ramp_stepss']) for (const i of [0, 1, 2]) expect(cellOf(m, `${n}[${i}]`)).toContain(`id="setting-${fieldIx(n)}-${i}"`);
+    expect(out).not.toMatch(/<span class="setting-label">Floor, /);
+    expect(out).not.toMatch(/<span class="setting-label">Steps, /);
+    // the smooth ramp's steps are its speed: its own help under the table
+    expect(out).toContain('<li>Steps, smooth ramp speed: 1 is full speed, 2 half speed, and so on.</li>');
+  });
+
+  it('shows a row per channel mode of a two-channel build, with choices, rotation and tint', async () => {
+    const t = await twoChannel();
+    const m = matrixOf(t.out(), 'channels');
+    const ix = (n: string) => TWO_CH.fields.findIndex((f) => f.name === n);
+    expect([...m.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map((x) => x[1])).toEqual(
+      ['channel 1', 'channel 2', 'both channels', 'blend', 'auto', 'aux red', 'aux yellow', 'aux green', 'aux cyan', 'aux blue', 'aux purple', 'aux white']);
+    expect(m).toContain('<code>channel_<wbr>mode</code>');
+    expect(m).toContain('<code>manual_<wbr>memory_<wbr>channel_<wbr>mode</code>');
+    expect(m).toContain('<code>channel_<wbr>mode_<wbr>args[…]</code>');
+    expect(m.match(new RegExp(`type="radio" name="setting-${ix('channel_mode')}-0"`, 'g'))).toHaveLength(12);
+    expect(m.match(/type="checkbox"/g)).toHaveLength(12);
+    expect(m).toContain('<td title="channel_mode_args[3]">');
+    expect(m).toContain('<td title="manual_memory_channel_args[11]">');
+    expect(t.out()).toContain('<li>tint: Extra value per channel mode, such as the tint of a blend mode.</li>');
+    // choosing a row: both rows' cells are marked
+    t.wf.editSettingControl(ix('channel_mode'), 0, { set: 3 });
+    const after = matrixOf(t.out(), 'channels');
+    const was = TWO_CH.fields[ix('channel_mode')];
+    expect(was.count).toBe(1);
+    expect(cellOf(after, `setting-${ix('channel_mode')}-0-opt-3`)).toMatch(/^<td title="[^"]*" class="changed"><input type="radio"[^>]*checked>/);
+    expect(after.match(/<td title="channel_mode" class="changed">/g)).toHaveLength(2);
+  });
+
+  it('marks an invalid cell with its range and a changed cell', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    t.wf.editSetting(ceil, 0, '160');
+    const bad = cellOf(t.out(), 'ramp_ceils[0]');
+    expect(bad).toContain(`aria-invalid="true" aria-describedby="setting-${ceil}-0-err"`);
+    expect(bad).toContain(`<span class="field-error" id="setting-${ceil}-0-err">1 to 150</span>`);
+    expect(t.out()).toMatch(/data-action="review-settings"[^>]*disabled/);
+    t.wf.editSetting(ceil, 0, '140');
+    expect(cellOf(t.out(), 'ramp_ceils[0]')).toMatch(/^<td title="[^"]*" class="changed">.*<span class="hint was">was level 130<\/span><\/td>$/s);
+    expect(cellOf(t.out(), 'ramp_ceils[1]')).toMatch(/^<td title="[^"]*">/);
+  });
+
+  it('lists a cell edit in the confirmation with its label, name and values', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('ramp_stepss') + 1] = 7; }) });
+    const steps = fieldIx('ramp_stepss');
+    expect(cellOf(t.out(), 'ramp_stepss[1]')).toContain('value="7"');
+    t.wf.editSetting(steps, 1, '5');
+    expect(cellOf(t.out(), 'ramp_stepss[1]')).toMatch(/^<td title="[^"]*" class="changed">/);
+    t.wf.reviewSettings();
+    expect(t.out()).toContain('<li>Steps, stepped ramp <code>ramp_stepss[1]</code>: 7 steps → 5 steps</li>');
+  });
+
+  // ---- ramp axis (add-settings-views 4.1) ----
+  const axisOf = (out: string) => {
+    const at = out.indexOf('<div class="ramp-axis">');
+    expect(at).toBeGreaterThan(0);
+    return out.slice(at, out.indexOf('</div>', at));
+  };
+  const stepped = (s: Uint8Array) => {
+    s[off('ramp_floors') + 1] = 20; s[off('ramp_ceils') + 1] = 120; s[off('ramp_stepss') + 1] = 5;
+    s[off('ramp_floors')] = 1; s[off('ramp_ceils')] = 150;
+    s[off('ramp_style')] = 1; s[off('simple_ui_active')] = 0; s[off('manual_memory')] = 65;
+  };
+
+  it('draws the ramp axis above the ramp matrix, in levels, with the stops of the stepped ramp', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith(stepped) });
+    const out = t.out();
+    expect(out.indexOf('<div class="ramp-axis">')).toBeLessThan(out.indexOf('id="matrix-ramps"'));
+    const a = axisOf(out);
+    expect(a).toContain('Ramp levels 1 to 150 of this build. The axis shows levels, not brightness.');
+    const lane = (i: number) => a.slice(a.indexOf(`data-ramp="${i}"`), a.indexOf('</g>', a.indexOf(`data-ramp="${i}"`)));
+    const stops = [...lane(1).matchAll(/<line class="stop" data-level="(\d+)" x1="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(stops).toEqual([20, 45, 70, 95, 120].map((l) => [l, levelX(l, 150)]));
+    expect(levelX(1, 150)).toBeLessThan(levelX(150, 150));
+    // the smooth ramp: one span, no stops
+    expect(lane(0)).not.toContain('class="stop"');
+    expect(lane(0)).toContain(`<line class="span" x1="${levelX(1, 150)}"`);
+    // the stepped ramp is in use
+    expect(a).toMatch(/<g class="lane active" data-ramp="1">/);
+    expect(a).toContain('stepped ramp (in use)</text>');
+    // the manual memory marker
+    expect(a).toMatch(/<g class="marker" data-field-name="manual_memory" data-level="65">/);
+    // text alternative
+    expect(a).toContain('aria-describedby="ramp-axis-desc"');
+    expect(a).toContain('<li>stepped ramp (in use): level 20 to 120, stops at levels 20, 45, 70, 95, 120.</li>');
+    expect(a).toContain('<li>smooth ramp: level 1 to 150, smooth.</li>');
+    expect(a).toContain('<li>manual memory: level 65.</li>');
+  });
+
+  it('follows edits: Simple UI on makes its ramp the one in use, an invalid value is not drawn', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith(stepped) });
+    t.wf.editSettingControl(fieldIx('simple_ui_active'), 0, { set: 1 });
+    expect(axisOf(t.out())).toMatch(/<g class="lane active" data-ramp="2">/);
+    t.wf.editSetting(ceil, 0, '160');
+    const a = axisOf(t.out());
+    expect(a).toContain('<li>smooth ramp: not drawn, a value is invalid.</li>');
+    expect(a).toContain('Not drawn until corrected: Ceiling, smooth ramp.');
+    expect(a).not.toMatch(/data-handle="ceil" data-field="\d+" data-element="0"/);
+    expect(a).toMatch(/data-handle="ceil" data-field="\d+" data-element="1"/);
+  });
+
+  it('drags floor and ceiling handles to whole levels, within the range and the other end (add-settings-views 4.2)', async () => {
+    const listeners: Record<string, (ev: Record<string, unknown>) => void> = {};
+    let html = '';
+    // the SVG is drawn 320 px wide at x 100: half the viewBox scale
+    const svg = { getBoundingClientRect: () => ({ left: 100, width: 320, top: 0, height: 100 }) };
+    const root = {
+      addEventListener: (type: string, fn: (ev: Record<string, unknown>) => void) => { listeners[type] = fn; },
+      get innerHTML() { return html; }, set innerHTML(v: string) { html = v; },
+      querySelector: (q: string) => (q === '#ramp-axis' ? svg : null), contains: () => true,
+    } as unknown as HTMLElement;
+    const wf = new Workflow({ programmer: async () => new FakeProgrammer({ mcu: 'avr32dd20', flash: hexOf(LUME), eeprom: savedWith(stepped) }), loadHex: async (e) => hexOf(e), catalog });
+    wf.setManifest(manifest);
+    new WizardView(root, wf, { serialSupported: true, onError: () => {} });
+    await wf.connect();
+    await wf.backup();
+    const floors = fieldIx('ramp_floors');
+    const handle = (end: 'floor' | 'ceil', element: number) => {
+      const el = { dataset: { handle: end, field: String(end === 'floor' ? floors : ceil), element: String(element) } };
+      return { closest: () => el };
+    };
+    const clientX = (level: number) => 100 + levelX(level, 150) / 2;
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const drag = async (end: 'floor' | 'ceil', element: number, to: number) => {
+      listeners.pointerdown({ target: handle(end, element), button: 0, preventDefault: () => {} });
+      listeners.pointermove({ clientX: clientX(to) - 7, buttons: 1 });
+      await tick();
+      listeners.pointerup({ type: 'pointerup', clientX: clientX(to) });
+      await tick();
+    };
+    const inputs = () => (wf.state.settings as { inputs: string[][] }).inputs;
+
+    await drag('ceil', 0, 130);
+    expect(inputs()[ceil][0]).toBe('130');
+    expect(cellOf(html, 'ramp_ceils[0]')).toMatch(/^<td title="[^"]*" class="changed"><input[^>]*value="130"/);
+    expect(wf.settingsChanges()).toEqual([expect.objectContaining({ field: layout.fields[ceil], index: 0, old: 150, new: 130 })]);
+    // below level 1: stops at 1 (the smooth floor is 1 already; use the stepped floor at 20)
+    await drag('floor', 1, -40);
+    expect(inputs()[floors][1]).toBe('1');
+    // a floor cannot pass its ceiling (120)
+    await drag('floor', 1, 140);
+    expect(inputs()[floors][1]).toBe('120');
+    // a ceiling cannot go below its floor, nor above the ramp size
+    await drag('ceil', 1, 300);
+    expect(inputs()[ceil][1]).toBe('150');
+    // moving without a pressed button ends the drag
+    listeners.pointerdown({ target: handle('ceil', 2), button: 0, preventDefault: () => {} });
+    listeners.pointermove({ clientX: clientX(10), buttons: 0 });
+    listeners.pointermove({ clientX: clientX(10), buttons: 1 });
+    await tick();
+    expect(inputs()[ceil][2]).toBe(String((wf.state.settings as { current: number[][] }).current[ceil][2]));
   });
 
   it('maps selects and checkboxes to edits', () => {
@@ -583,6 +769,9 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
       await new Promise((r) => setTimeout(r, 0));
       expect((wf.state.settings as { inputs: string[][] }).inputs[ceil][0]).toBe('12');
       expect(html).toContain(`id="setting-${ceil}-0"`);
+      // the input is a cell of the ramp matrix (add-settings-views 3.2)
+      expect(html.indexOf('id="matrix-ramps"')).toBeLessThan(html.indexOf(`id="setting-${ceil}-0"`));
+      expect(html.indexOf(`id="setting-${ceil}-0"`)).toBeLessThan(html.indexOf('</table>', html.indexOf('id="matrix-ramps"')));
       expect(fresh.focused).toBe(true);
       expect(fresh.range).toEqual([2, 2]);
     } finally {

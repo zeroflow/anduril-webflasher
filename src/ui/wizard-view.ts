@@ -9,7 +9,8 @@ import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
-import { settingsBlock } from './settings-view';
+import { dragHandleOf, settingsBlock } from './settings-view';
+import { dragLevel, type DragHandle } from './ramp-axis';
 
 const STEP_TITLE: Record<StepId, string> = {
   connect: 'connect',
@@ -86,6 +87,8 @@ export class WizardView {
   private otherOpen = false;
   /** Open state of "Settings of this light", kept across renders. */
   private settingsOpen = false;
+  /** A ramp axis handle being dragged (add-settings-views D4). */
+  private drag: DragHandle | null = null;
   /** The adapter a "connect" reuses without a chooser; null: offer both adapter keys. */
   private reuse: 'updi' | 'usbasp' | null = null;
   /** The adapter of the last connect, for "try again" and "reconnect". */
@@ -128,8 +131,37 @@ export class WizardView {
         void f.arrayBuffer().then((buf) => this.run(() => this.wf.restoreFile(f.name, new Uint8Array(buf))));
       }
     });
+    // Ramp axis (add-settings-views D4): a handle drag sends the same edit as typing the level.
+    // Listening on the root, not by pointer capture: every edit re-renders and replaces the handle.
+    root.addEventListener('pointerdown', (ev) => {
+      const h = (ev.target as Element | null)?.closest?.('[data-handle]') as HTMLElement | null;
+      if (!h || ev.button !== 0) return;
+      this.drag = dragHandleOf(this.wf.state, Number(h.dataset.field), Number(h.dataset.element), h.dataset.handle ?? '');
+      if (this.drag) ev.preventDefault();
+    });
+    root.addEventListener('pointermove', (ev) => {
+      if (!this.drag) return;
+      if (ev.buttons === 0) { this.drag = null; return; }
+      this.dragTo(ev.clientX);
+    });
+    const end = (ev: PointerEvent) => {
+      if (this.drag && ev.type === 'pointerup') this.dragTo(ev.clientX);
+      this.drag = null;
+    };
+    root.addEventListener('pointerup', end);
+    root.addEventListener('pointercancel', end);
     wf.subscribe((s) => this.render(s));
     void this.refreshGranted();
+  }
+
+  /** Move the dragged handle to the level under `clientX`, as an edit of its input (D4). */
+  private dragTo(clientX: number): void {
+    const d = this.drag!;
+    const st = this.wf.state.settings;
+    const svg = this.root.querySelector('#ramp-axis');
+    if (st?.kind !== 'editable' || !svg || !st.layout.facts) { this.drag = null; return; }
+    const level = dragLevel(clientX, svg.getBoundingClientRect(), st.layout.facts.rampSize, d);
+    if (st.inputs[d.fi][d.index] !== String(level)) void this.run(() => this.wf.editSetting(d.fi, d.index, String(level)));
   }
 
   /** Ask again which adapter is granted and plugged in (on start and on USB plug events). */

@@ -26,8 +26,10 @@ off and lockout by pattern and colour. Rows and columns SHALL come from the matc
 
 ### Requirement: Matrix cells edit like rows
 Each matrix cell SHALL offer the same control, range check, unnamed-value handling and change
-marking as the setting element it replaces, and SHALL show the setting's Anduril name. Settings
-not covered by a matrix SHALL stay rows in their group.
+marking as the setting element it replaces. The setting's Anduril name SHALL be given by its column
+header (with the row as the index of an array field, e.g. `ramp_ceils[…]`) or, where the field
+differs per row, by its row header, and in full on the cell (as its tooltip). Settings not covered
+by a matrix SHALL stay rows in their group.
 
 #### Scenario: Invalid level in a cell
 - **WHEN** the user enters level 160 in the ceiling cell of the smooth ramp on a build with ramp size 150
