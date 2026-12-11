@@ -3,8 +3,8 @@
 ## Purpose
 
 Connects to ISP flashlights (attiny85, attiny1634) through a USBasp in the browser and runs the
-read part of the guided workflow (connect, backup, identify) for them, with guidance for the
-USBasp driver setup on each platform.
+full guided workflow for them (connect, backup, identify, flash, verify, restore), marked
+experimental, with guidance for the USBasp driver setup on each platform.
 
 ## Requirements
 
