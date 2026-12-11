@@ -1,7 +1,9 @@
 # Idea: edit a light's Anduril settings in the browser
 
-Status: explored 2026-12-11 (`/gsd-explore`), spike done the same day (see below). Taken up
-by the OpenSpec change [`add-eeprom-editor`](../../openspec/changes/add-eeprom-editor/) (phase 1).
+Status: explored 2026-12-11 (`/gsd-explore`), spike done the same day (see below). Phase 1 was
+the OpenSpec change [`add-eeprom-editor`](../../openspec/changes/archive/2026-12-11-add-eeprom-editor/)
+(archived 2026-12-11). Phases 2 and 3 explored and DWARF spike done the same day (see
+"Phases 2 and 3" at the end).
 
 ## Question
 Can the page read a light's EEPROM, show its Anduril settings by name, let the user
@@ -107,3 +109,123 @@ instance, UPDI adapter):
 
 The maintainer accepted this spot check in place of the full check of task 6.1 (DA1K,
 `ramp_ceils[0]`, power cycle, second read with the page).
+
+## Phases 2 and 3 (explored 2026-12-11, `/openspec explore`)
+
+### Direction
+- **Phase 2, settings semantics:** a readable editor. Values are shown and edited by meaning:
+  groups, labels, dropdowns, ranges, units, packed fields (pattern + colour) as separate
+  choices. Turning on ISP writes belongs here or right after it (see the hardware spot check
+  above).
+- **Phase 3, presets and explanation:** favourite settings saved by the user, and an interactive
+  editor that explains (for example ramp style, floors and ceilings in context).
+- **Later:** undo, and carrying settings across a firmware update.
+
+### Decision: presets are portable (2026-12-11)
+A favourite is stored by **meaning**, not as bytes. It then applies to any build with a layout,
+not only the exact build it was taken from. Fields the target build lacks are listed as ignored.
+A byte snapshot would be useless after a firmware update or on a second light.
+
+This makes presets, migration and undo variants of one pipeline:
+
+```
+apply preset:  preset (semantic)                          --encode(build B)--> EEPROM B
+migration:     EEPROM A --decode(build A)--> semantic     --encode(build B)--> EEPROM B
+undo:          EEPROM from backup                         -------------------> EEPROM A
+```
+
+**Constraint (maintainer, 2026-12-11): from-version / to-version (migration between builds or
+releases) is not built in phases 2 and 3, but nothing in them may rule it out.** Concretely:
+- The semantic model is independent of a build. Decode and encode take the build's layout and
+  build facts as parameters and never read a global "current build".
+- Preset values are keyed by semantic names and portable value encodings (enum *names*, levels
+  relative to the ramp size; see below), never by offsets or raw build-specific numbers.
+- Per-field semantics may later need a release range (`since` / `until`) when Anduril changes the
+  meaning of a field. The data format leaves room for that, but phases 2 and 3 do not need it.
+- A stored preset carries a format version and where it came from (release, entry), so a later
+  migration knows what it is converting from.
+
+### Three sources of meaning
+1. **Layout** (generated per build, phase 1): where a field is: offset, type, count, defaults.
+2. **Semantics** (hand-written, keyed by field name): kind (level, bool, enum, packed, bitmask,
+   minutes, degrees, ...), label, group, help, ranges as numbers or as references to a build fact.
+   Across all ingested layouts there are only about 40 distinct field names (19 in nearly all
+   builds, about 20 depending on hardware, 4 rare `aw2016_level_*`). A CI test should fail
+   when a layout contains a field name that has no semantics entry. The page falls back to the
+   raw number as in phase 1.
+3. **Build facts** (generated per build at ingest, new): ramp size, channel mode names, strobe
+   mode order, aux patterns and colours. These are what differ between builds, more than the
+   meaning of the fields.
+
+### Spike: build facts from DWARF (2026-12-11)
+Question: can ingest get the build-specific facts from the ELF it already builds for the layout,
+trivially? (Maintainer: if not trivial, then not portable; most lights have ramp size 150
+anyway.)
+
+Method: all 89 targets of `r2026-10-26` built with the existing layout container
+(`anduril-layout`, `scripts/layout/build-in-container.sh`, 89 of 89 built). A throwaway
+pyelftools probe then read, from every ELF, the DWARF array count of every `*_levels` variable and
+every enumeration type whose name or enumerators mention channel modes, strobes or aux. The probe
+was not committed. Results were compared with the published layouts of that release.
+
+Results:
+- **Ramp size: trivial.** Every build has `pwm1_levels` (and further `pwmN_levels`) as a DWARF
+  array with a count. The count is the ramp size, regardless of element width (`u8` tables have
+  150 bytes, `u16` tables 300). All 89 builds: 150, all tables of a build agree. The symbol size
+  alone is not enough, because of the mixed element widths; use the DWARF count.
+- **Channel modes: trivial.** `enum channel_modes_e` is named in DWARF, with names such as
+  `CM_MAIN`, `CM_HSV`, `CM_CH1`, `CM_CH2`, `CM_BOTH`, `CM_BLEND`, `CM_AUTO`, `CM_AUXRED` ...
+  `CM_AUXWHT`. It is present in exactly the 62 builds whose layout has `channel_mode` and absent
+  in the other 27 (no mismatch). There are 6 distinct sets, the most common being
+  `CM_MAIN` + 7 aux colours (28 builds). The enumerator value is the value of
+  `channel_mode` and the bit in `channel_modes_enabled` (`channel_mode_enabled(m)` tests
+  `(cfg.channel_modes_enabled >> m) & 1`, `ui/anduril/channel-modes.c`, `ramp-mode.c`).
+- **Strobe modes: trivial, and necessary.** The strobe enum (anonymous: `party_strobe_e`,
+  `tactical_strobe_e`, ..., `strobe_mode_END`) is in all 89 builds. **Its order differs per build:**
+  `fireflies-e01` has party, tactical, lightning, candle, bike; `hank-emisar-2ch-fet` has
+  party, tactical, **police_color**, lightning, candle, bike. So `strobe_type = 2` is lightning
+  on one light and police strobe on another. Portable presets must store the enumerator name,
+  and that name can only come from the build.
+  Example: a preset stores `strobe_type = "lightning_storm"` (the Anduril enumerator without the
+  `_e` suffix, so no name list of our own). Encoding gives 2 on `fireflies-e01` and 3 on
+  `hank-emisar-2ch-fet`. If the target build has no such enumerator (`police_color_strobe` on
+  the e01), the field is listed as not applicable and never mapped to another value. The same
+  holds for channel modes (`CM_BLEND`) and aux patterns and colours.
+- **Aux patterns and colours: trivial.** The anonymous enums `aux_off_e` ... `aux_num_modes_e`
+  (pattern) and `aux_rgb_red_e` ... `aux_rgb_num_colors_e` (colour) are present in exactly the 78
+  builds whose layout has `auxrgb_off_mode` or `aux1_mode`, absent in the other 11.
+- **Not trivial: brightness per level.** Turning a level into a fraction of the light's output
+  would need the ramp tables per channel, FET or linear stages, DSM and channel modes combined.
+  That is not done. Levels are portable as `level / ramp size`. With every current build at 150,
+  that is exact in practice.
+
+Consequences for phase 2:
+- The layout step at ingest also extracts the build facts (ramp size, channel mode names, strobe
+  order, aux pattern and colour names) into the layout file. Anonymous enums are recognised by
+  their enumerator names (`*_END`, `*_num_*_e` sentinels are dropped). An extended layout schema
+  needs a re-ingest, like phase 1.
+- Not checked: `r2026-09-12` and older releases. The extraction is the same, but the enum names
+  may differ in older source. The CI coverage test would catch unknown ones.
+- Open: ranges that come from macros (for example a maximum thermal ceiling) are not in DWARF.
+  They stay hand-written constants in the semantics table, or are clamped to the type range.
+
+### Hardware check: settings write over USBasp (2026-12-11)
+First settings write on an ISP light, with `ISP_SETTINGS_WRITE_ENABLED` set to `true` locally (dev
+instance, USBasp):
+
+- **Before the update:** a Hank Emisar D4v2 (attiny1634, signature `1E 94 12`) with an older
+  firmware. It was not a known build, so the editor stayed read-only as intended. Its EEPROM holds
+  the marker `A5` at **0x80**, not at 0. That is `EEPROM_SIZE/2` on the attiny1634 (256 bytes), where
+  Anduril puts the config when wear-levelling (`START_AT_MEMORIZED_LEVEL`) is compiled in. Older
+  vendor or release builds can therefore use wear-levelling, which phase 1 deliberately gives no
+  layout. No current release target does.
+- **Update:** flashed `hank-emisar-d4v2` (0113) from r2026-10-26 with the page over the USBasp. This
+  is also the first flash of an attiny1634 with this page on real hardware.
+- **Change:** `auxrgb_off_mode` → 15 (aux off in Off). The page wrote it, read the EEPROM back and
+  reported "Settings written and verified (1 change)". The maintainer reports the result on the light
+  as successful.
+
+So `USBASP_FUNC_WRITEEEPROM` works as implemented, at least with this USBasp and attiny1634.
+Not yet checked: attiny85 over the USBasp, a write to a light whose marker was missing (whole
+block, marker last), and other USBasp clones.
+
