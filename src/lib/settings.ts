@@ -95,15 +95,6 @@ export function decode(layout: EepromLayout, eeprom: Uint8Array): Decoded {
   return { saved, values: valuesOf(layout, struct) };
 }
 
-/** A whole number within the field's type, or null. Accepts surrounding blanks only. */
-export function validate(field: LayoutField, input: string): number | null {
-  const t = input.trim();
-  if (!/^-?\d+$/.test(t)) return null;
-  const v = Number(t);
-  const [lo, hi] = RANGE[field.type];
-  return v >= lo && v <= hi ? v : null;
-}
-
 export function diff(layout: EepromLayout, before: Values, edited: Values): Change[] {
   const out: Change[] = [];
   layout.fields.forEach((field, fi) => {

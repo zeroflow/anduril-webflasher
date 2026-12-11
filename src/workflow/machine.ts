@@ -13,7 +13,8 @@
 import type { Mcu } from '../lib/mcu';
 import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { matchBuild, type CatalogSource } from '../lib/build-match';
-import { decode, diff, planWrite, validate, verify, type Change, type Values } from '../lib/settings';
+import { decode, diff, planWrite, verify, type Change, type Values } from '../lib/settings';
+import { describeChange, validate, type ChangeText } from '../lib/settings-model';
 import { unknownBuildIssueUrl } from '../lib/issue-link';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
@@ -111,13 +112,16 @@ export type Phase =
   | { name: 'settings-writing'; stage: 'write' | 'verify'; progress: Progress }
   | { name: 'settings-failed'; kind: 'verify' | 'connection'; error: string };
 
+/** A change waiting for confirmation, with its text by meaning (add-settings-semantics D4). */
+export interface PendingChange extends Change {
+  text: ChangeText;
+}
+
 /**
- * ISP settings writes wait for a hardware check of USBASP WRITEEEPROM, which add-eeprom-editor
- * closed without running (task 6.3); until one passes, ISP lights show their settings read-only.
+ * An edit from a control, on one field element's raw number (add-settings-semantics D4): a whole
+ * value (number input, select), one nibble of a packed byte, or one bit of a mask.
  */
-export const ISP_SETTINGS_WRITE_ENABLED = false;
-export const ISP_SETTINGS_PENDING =
-  'Writing settings through a USBasp has not been tested on hardware yet, so the settings of this light are shown read-only.';
+export type SettingEdit = { set: number } | { hi: number } | { lo: number } | { bit: number; on: boolean };
 
 /** The settings editor of the session (add-eeprom-editor D7). */
 export type SettingsState =
@@ -132,12 +136,10 @@ export type SettingsState =
     /** The marker is present (else the values are the build's defaults). */
     saved: boolean;
     current: Values;
-    /** The text in each input, per field and element. */
+    /** The edit state: raw numbers as text, per field and element (number inputs keep what is typed). */
     inputs: string[][];
-    /** Why writing is not offered (ISP before its hardware check); null when it is. */
-    readOnly: string | null;
     /** Changes waiting for the user's confirmation. */
-    confirming: Change[] | null;
+    confirming: PendingChange[] | null;
   }
   | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout'; eeprom: Uint8Array; issueUrl: string }
   | { kind: 'error'; message: string };
@@ -534,11 +536,9 @@ export class Workflow {
       const m = await matchBuild({ flash: backup.sections.flash.data, versionString: backup.versionString }, this.deps.catalog);
       if (m.kind === 'matched') {
         const { saved, values } = decode(m.layout, eeprom);
-        const isp = protocolOf(device) === 'isp';
         settings = {
           kind: 'editable', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
           inputs: values.map((v) => v.map(String)), confirming: null,
-          readOnly: isp && !ISP_SETTINGS_WRITE_ENABLED ? ISP_SETTINGS_PENDING : null,
         };
       } else {
         const issueUrl = unknownBuildIssueUrl({
@@ -564,17 +564,17 @@ export class Workflow {
     return st as Extract<SettingsState, { kind: 'editable' }>;
   }
 
-  /** Edited values, or null while any input is not a valid value of its type. */
+  /** Edited values, or null while any input is outside its field's range (add-settings-semantics D4). */
   editedValues(): Values | null {
     const st = this.s.settings;
     if (st?.kind !== 'editable') return null;
     const out: Values = [];
     for (let f = 0; f < st.layout.fields.length; f++) {
       const row: number[] = [];
-      for (const text of st.inputs[f]) {
-        const v = validate(st.layout.fields[f], text);
-        if (v === null) return null;
-        row.push(v);
+      for (let i = 0; i < st.inputs[f].length; i++) {
+        const v = validate(st.layout, st.layout.fields[f], i, st.inputs[f][i], st.current[f][i]);
+        if ('error' in v) return null;
+        row.push(v.value);
       }
       out.push(row);
     }
@@ -596,19 +596,36 @@ export class Workflow {
     this.set({ settings: { ...st, inputs, confirming: null } });
   }
 
+  /**
+   * An edit from a select or checkbox: sets the element's raw number, or one nibble or bit of it.
+   * A nibble or bit edit starts from the edited value, or the light's value while the input is invalid.
+   */
+  editSettingControl(field: number, element: number, edit: SettingEdit): void {
+    const st = this.editable();
+    const f = st.layout.fields[field];
+    this.require(!!f && element >= 0 && element < f.count, 'No such setting');
+    const v = validate(st.layout, f, element, st.inputs[field][element], st.current[field][element]);
+    const base = 'value' in v ? v.value : st.current[field][element];
+    let raw: number;
+    if ('set' in edit) raw = edit.set;
+    else if ('hi' in edit) raw = ((edit.hi & 0x0f) << 4) | (base & 0x0f);
+    else if ('lo' in edit) raw = (base & 0xf0) | (edit.lo & 0x0f);
+    else raw = edit.on ? base | (1 << edit.bit) : base & ~(1 << edit.bit);
+    this.editSetting(field, element, String(raw));
+  }
+
   resetSettingsEdits(): void {
     this.set({ settings: this.discardEdits(this.editable()) });
   }
 
-  /** Show the change list for confirmation (spec: "Changes are confirmed before writing"). */
+  /** Show the change list by meaning for confirmation (spec: "Changes are confirmed before writing"). */
   reviewSettings(): void {
     const st = this.editable();
-    this.require(st.readOnly === null, st.readOnly ?? '');
     this.require(this.s.phase.name === 'ready' && !!this.prog, 'Not ready');
     const changes = this.settingsChanges();
     this.require(this.editedValues() !== null, 'Correct the marked values first');
     this.require(changes.length > 0, 'Nothing to write');
-    this.set({ settings: { ...st, confirming: changes } });
+    this.set({ settings: { ...st, confirming: changes.map((c) => ({ ...c, text: describeChange(st.layout, c) })) } });
   }
 
   cancelSettingsWrite(): void {
@@ -619,7 +636,7 @@ export class Workflow {
   /** Write the confirmed changes, then read back and compare (add-eeprom-editor D5, D7). */
   async writeSettings(): Promise<void> {
     const st = this.editable();
-    this.require(!!st.confirming && st.readOnly === null, 'Confirm the changes first');
+    this.require(!!st.confirming, 'Confirm the changes first');
     this.require(this.s.phase.name === 'ready' && !!this.prog && !!this.s.device && !!this.s.backup, 'Not ready');
     const edited = this.editedValues()!;
     const prog = this.prog!;

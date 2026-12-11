@@ -27,6 +27,11 @@ const LAYOUT: ExtractOutput = {
     eepStart: 0, marker: 0xa5, size: 3,
     fields: [{ name: 'ramp_style', offset: 0, type: 'u8', count: 1 }, { name: 'channel_modes_enabled', offset: 1, type: 'u16', count: 1 }],
     defaults: '000100',
+    facts: {
+      rampSize: 150,
+      channelModes: [{ name: 'CM_CH1', value: 0 }, { name: 'CM_CH2', value: 1 }],
+      strobeModes: [{ name: 'party_strobe_e', value: 0 }, { name: 'lightning_storm_e', value: 1 }],
+    },
   },
 };
 
@@ -85,7 +90,8 @@ describe('addLayouts', () => {
     expect(s.withLayout).toEqual(['fireflies-lume10']);
     expect(entry('fireflies-lume10').layout).toBe('layouts/fireflies-lume10.json');
     const l = JSON.parse(readFileSync(join(rel, 'layouts', 'fireflies-lume10.json'), 'utf8')) as EepromLayout;
-    expect(l).toMatchObject({ schema: 1, eepStart: 0, marker: 0xa5, size: 3, defaults: '000100', build: { commit: TAG } });
+    expect(l).toMatchObject({ schema: 2, eepStart: 0, marker: 0xa5, size: 3, defaults: '000100', build: { commit: TAG } });
+    expect(l.facts).toEqual('layout' in LAYOUT && LAYOUT.layout.facts);
     expect(entry('thefreeman-avr32dd20-devkit').layoutNote).toBe('no layout: build differs from the published hex');
     expect(entry('sofirn-sp10-pro').layoutNote).toMatch(/^no layout: build failed \(avr-gcc: error: x\)$/);
     expect(existsSync(join(rel, 'layouts', 'sofirn-sp10-pro.json'))).toBe(false);
@@ -108,6 +114,15 @@ describe('addLayouts', () => {
     expect(entry('fireflies-lume10').layoutNote).toBe('no layout: wear-levelling build (eeprom_wl present)');
     expect(entry('sofirn-sp10-pro').layoutNote).toMatch(/larger than the attiny1616 EEPROM \(256 bytes\)/);
     expect(entry('thefreeman-avr32dd20-devkit').layoutNote).toMatch(/not built/);
+  });
+
+  it('turns missing build facts into a layout note', async () => {
+    const s = await addLayouts(rel, new StubBuilder({
+      'fireflies-lume10': { status: 'ok', hex: hexOf('fireflies-lume10'), extract: { noLayout: 'build fact strobeModes not found, needed by field strobe_type' } },
+    }));
+    expect(s.withLayout).toEqual([]);
+    expect(entry('fireflies-lume10').layoutNote).toBe('no layout: build fact strobeModes not found, needed by field strobe_type');
+    expect(existsSync(join(rel, 'layouts', 'fireflies-lume10.json'))).toBe(false);
   });
 
   it('does not fail when the builder fails', async () => {

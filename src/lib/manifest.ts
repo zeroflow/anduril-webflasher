@@ -36,9 +36,32 @@ export interface LayoutField {
   count: number;
 }
 
-/** `layouts/<name>.json` of a release (add-eeprom-editor D3). */
+/** One enumerator of a build, as the build spells it (`lightning_storm_e`, `CM_CH1`). */
+export interface BuildFactItem {
+  name: string;
+  value: number;
+}
+
+/**
+ * Facts of a build that give settings their meaning (add-settings-semantics D1, D2). Read from
+ * the build's debug info at ingest; a list the build does not have is absent.
+ */
+export interface BuildFacts {
+  /** Number of ramp levels (`pwm1_levels` count). */
+  rampSize: number;
+  /** `enum channel_modes_e`, without `NUM_CHANNEL_MODES`. */
+  channelModes?: BuildFactItem[];
+  /** The strobe enum (with `strobe_mode_END`), in build order, without the sentinel. */
+  strobeModes?: BuildFactItem[];
+  /** The aux pattern enum (with `aux_num_modes_e`), without the sentinel. */
+  auxPatterns?: BuildFactItem[];
+  /** The aux RGB colour enum (with `aux_rgb_num_colors_e`), without the sentinel. */
+  auxColours?: BuildFactItem[];
+}
+
+/** `layouts/<name>.json` of a release (add-eeprom-editor D3; schema 2 adds `facts`). */
 export interface EepromLayout {
-  schema: 1;
+  schema: 1 | 2;
   /** EEPROM offset of the marker byte; the struct follows it. */
   eepStart: number;
   /** Anduril's EEP_MARKER (0xA5). */
@@ -49,6 +72,8 @@ export interface EepromLayout {
   /** The build's defaults (the `cfg` initializer) as lowercase hex, `size` bytes. */
   defaults: string;
   build: { commit: string; toolchain: string };
+  /** Schema 2: the build's facts. Without them the page shows raw values (D2). */
+  facts?: BuildFacts;
 }
 
 export interface UnmatchedHex {

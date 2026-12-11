@@ -19,7 +19,7 @@ import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';
 import { IngestError, UPSTREAM_REPO, ingestZip, readIndex } from './ingest-lib';
-import { DockerLayoutBuilder, addLayouts } from './layout-build';
+import { DockerLayoutBuilder, addLayouts, layoutReport } from './layout-build';
 
 interface GhRelease {
   tag_name: string;
@@ -53,8 +53,7 @@ async function gh<T>(path: string): Promise<T> {
 async function layouts(releaseDir: string): Promise<void> {
   console.log('Building EEPROM layouts ...');
   const s = await addLayouts(releaseDir, new DockerLayoutBuilder(values['layout-cache']!));
-  console.log(`  layouts (commit ${s.commit}): ${s.withLayout.length} with layout, ${s.without.length} without`);
-  for (const w of s.without) console.log(`    ${w.name}: ${w.note}`);
+  for (const line of layoutReport(s)) console.log(line);
 }
 
 async function main(): Promise<void> {

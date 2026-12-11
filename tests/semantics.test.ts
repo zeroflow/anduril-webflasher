@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { ingestedLayouts } from './helpers';
+import { factKey, factLabel, factOptions, fieldsWithoutMeaning, meaningOf } from '../src/lib/semantics';
+
+describe('fact keys and labels', () => {
+  it('drops the _e suffix and lower-cases', () => {
+    expect(factKey('lightning_storm_e')).toBe('lightning_storm');
+    expect(factKey('CM_BLEND')).toBe('cm_blend');
+    expect(factKey('aux_rgb_red_e')).toBe('aux_rgb_red');
+  });
+  it('derives labels, with overrides', () => {
+    expect(factLabel('lightning_storm')).toBe('lightning storm');
+    expect(factLabel('cm_blend')).toBe('blend');
+    expect(factLabel('aux_rgb_red')).toBe('red');
+    expect(factLabel('aux_off')).toBe('off');
+    expect(factLabel('aux_blinking_2')).toBe('blinking 2');
+    expect(factLabel('cm_ch1')).toBe('channel 1');
+    expect(factLabel('police_color_strobe')).toBe('police colour strobe');
+  });
+  it('labels an unknown future name sensibly', () => {
+    expect(factLabel(factKey('sunset_dimmer_mode_e'))).toBe('sunset dimmer mode');
+    expect(factLabel(factKey('CM_UV'))).toBe('uv');
+    expect(factLabel(factKey('CM_AUXORG'))).toBe('aux org');
+    expect(factLabel(factKey('aux_rgb_orange_e'))).toBe('orange');
+  });
+  it('turns a fact list into options and is undefined without it', () => {
+    const facts = { rampSize: 150, strobeModes: [{ name: 'party_strobe_e', value: 0 }, { name: 'lightning_storm_e', value: 1 }] };
+    expect(factOptions(facts, 'strobeModes')).toEqual([
+      { value: 0, key: 'party_strobe', label: 'party strobe' },
+      { value: 1, key: 'lightning_storm', label: 'lightning storm' },
+    ]);
+    expect(factOptions(facts, 'channelModes')).toBeUndefined();
+    expect(factOptions(undefined, 'strobeModes')).toBeUndefined();
+  });
+});
+
+describe('semantics coverage (design D6)', () => {
+  const layouts = ingestedLayouts();
+  const missing = (extra: { entry: string; fields: { name: string }[] }[] = []) =>
+    fieldsWithoutMeaning([...layouts.map((l) => ({ entry: l.entry, fields: l.layout.fields })), ...extra]);
+  const report = (m: Map<string, string[]>) => [...m].map(([f, e]) => `${f} (e.g. ${e[0]})`).join(', ');
+
+  it('reads the ingested layouts', () => {
+    expect(layouts.length).toBeGreaterThan(100);
+  });
+  it('has a meaning for every field name of every ingested layout', () => {
+    const m = missing();
+    expect(m.size, `fields without meaning in src/lib/semantics.ts: ${report(m)}`).toBe(0);
+  });
+  it('fails on a field without meaning, naming the field and an entry', () => {
+    const m = missing([{ entry: 'r2099-01-01/fake-light', fields: [{ name: 'ramp_style' }, { name: 'fancy_new_setting' }] }]);
+    expect([...m.keys()]).toEqual(['fancy_new_setting']);
+    expect(report(m)).toBe('fancy_new_setting (e.g. r2099-01-01/fake-light)');
+  });
+  it('does not treat object prototype names as meanings', () => {
+    expect(meaningOf('constructor')).toBeUndefined();
+    expect(meaningOf('toString')).toBeUndefined();
+  });
+});

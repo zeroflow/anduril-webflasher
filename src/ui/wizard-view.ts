@@ -4,7 +4,7 @@ import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
 import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
-import { protocolOf, STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
+import { protocolOf, STEPS, type Phase, type SettingEdit, type State, type StepId, type Workflow } from '../workflow/machine';
 import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
 import { download, html, revealIfHidden, type Raw } from './dom';
@@ -106,12 +106,18 @@ export class WizardView {
     // Settings inputs: every keystroke updates the edits; render gives the focus back.
     root.addEventListener('input', (ev) => {
       const t = ev.target as HTMLElement;
-      if (t instanceof HTMLInputElement && t.dataset.field !== undefined && t.dataset.element !== undefined) {
+      if (t instanceof HTMLInputElement && t.type === 'text' && t.dataset.field !== undefined && t.dataset.element !== undefined) {
         void this.run(() => this.wf.editSetting(Number(t.dataset.field), Number(t.dataset.element), t.value));
       }
     });
     root.addEventListener('change', (ev) => {
       const t = ev.target as HTMLElement;
+      // Settings controls (add-settings-semantics D5): selects and checkboxes set raw numbers.
+      if ((t instanceof HTMLSelectElement || t instanceof HTMLInputElement) && t.dataset.control && t.dataset.field !== undefined) {
+        const edit = settingEdit(t);
+        if (edit) void this.run(() => this.wf.editSettingControl(Number(t.dataset.field), Number(t.dataset.element), edit));
+        return;
+      }
       if (t instanceof HTMLSelectElement && t.id === 'manual-select') {
         const entry = this.wf.choices().find((e) => e.file === t.value) ?? null;
         this.wf.select(entry);
@@ -232,15 +238,15 @@ export class WizardView {
     // Re-rendering replaces the inputs: keep the focused settings input and its caret.
     const doc = typeof document === 'undefined' ? null : document;
     const active = doc?.activeElement;
-    const focus = doc && active instanceof HTMLInputElement && active.id && this.root.contains(active)
-      ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+    const focus = doc && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && active.id && this.root.contains(active)
+      ? { id: active.id, start: active instanceof HTMLInputElement ? active.selectionStart : null, end: active instanceof HTMLInputElement ? active.selectionEnd : null } : null;
     const previous = this.lastPhase;
     this.root.innerHTML = this.markup(s);
     if (focus) {
       const el = doc!.getElementById(focus.id);
-      if (el instanceof HTMLInputElement && !el.disabled) {
+      if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && !el.disabled) {
         el.focus({ preventScroll: true });
-        if (focus.start !== null) el.setSelectionRange(focus.start, focus.end);
+        if (el instanceof HTMLInputElement && el.type === 'text' && focus.start !== null) el.setSelectionRange(focus.start, focus.end);
       }
     }
     // Scroll rules (design D4): a new fault is brought into view; otherwise a phase change
@@ -567,5 +573,19 @@ export class WizardView {
           : s.backup ? key('restore backup', 'restore-session') : ''}</p></div>`;
     }
     return html``;
+  }
+}
+
+/** The edit a settings select or checkbox stands for (add-settings-semantics D5), or null. */
+export function settingEdit(t: HTMLSelectElement | HTMLInputElement): SettingEdit | null {
+  const n = Number(t.value);
+  switch (t.dataset.control) {
+    case 'set': return { set: n };
+    case 'hi': return { hi: n };
+    case 'lo': return { lo: n };
+    case 'bit': return t instanceof HTMLInputElement ? { bit: Number(t.dataset.bit), on: t.checked } : null;
+    // "level" keeps a level: the light's, else the build default's, else 1 (data-level)
+    case 'tactical': return { set: t.value === 'level' ? Number(t.dataset.level) : n };
+    default: return null;
   }
 }

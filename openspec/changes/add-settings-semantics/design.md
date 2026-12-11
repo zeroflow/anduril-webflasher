@@ -195,8 +195,27 @@ editable, marked experimental".
 2. Ship the page with the semantics table, model, view and ISP writes.
 3. Rollback: revert the page. Schema 2 layouts are read by the phase 1 page as before.
 
+## Re-ingest result (task 1.3, 2026-12-11)
+
+`--layouts-only` on `r2026-10-26` and `r2026-09-12` with the facts step: 89 and 59 entries with a
+layout, as before; the 26 entries of `r2026-09-12` without one keep their phase 1 note (build
+differs from the published hex). A script over the git diff confirmed that both manifests are
+byte-identical and every `layouts/*.json` differs only in `schema` (now 2) and the new `facts`;
+fields, offsets and defaults are unchanged, no hex file changed. Every layout has `rampSize` 150.
+The recognition of D1 needed no change for `r2026-09-12`. Variants seen across the 148 layouts:
+5 or 6 strobe modes (police colour strobe only in some builds), 0, 2, 5, 6, 8, 9, 12 or 15 channel
+modes, 4, 6 or 9 aux patterns (9 with the AW2016 breathing patterns), 0 or 11 aux colours.
+
 ## Open Questions
 
 - Ranges from per-hardware macros (`MAX_THERM_CEIL`, default 70 in `fsm/adc.h`, can be overridden
   per target). Options: a global default with the type range as the hard limit, or extracting
   them later. Decided while writing the table. Neither changes the model or the specs.
+
+  **Decided (task 2.2):** fixed ranges in the table, from the source at r2026-10-26. No target
+  overrides `MAX_THERM_CEIL` there (`git grep` over `hw/`), so `therm_ceil` is 30 to 70 °C, the
+  range `thermal_config_save` allows. `MAX_BIKING_LEVEL` (120) is a plain `#define` in
+  `strobe-modes.h`, so `bike_flasher_brightness` is level 2 to 120. Should a target override one
+  of them later, the value is read from the build like the ramp size (a new fact), not guessed. A
+  value already on the light outside its range is shown and kept, because only changed values are
+  checked: a light whose settings are outside the table's range stays editable.

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { IngestError, ingestZip } from '../scripts/ingest-lib';
+import { addLayouts, layoutReport, type BuildResult, type ExtractOutput } from '../scripts/layout-build';
 import type { ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import { fixture } from './helpers';
 
@@ -126,5 +127,43 @@ describe('ingestZip', () => {
     it('rejects unsafe tags', async () => {
       await expect(ingestZip(releaseZip(), { tag: '../evil', zipName: 'x.zip', outDir: out })).rejects.toThrow(/Unsafe/);
     });
+  });
+});
+
+describe('ingest report of fields without meaning (add-settings-semantics 2.4)', () => {
+  const extract = (names: string[]): ExtractOutput => ({
+    layout: {
+      eepStart: 0, marker: 0xa5, size: names.length,
+      fields: names.map((name, offset) => ({ name, offset, type: 'u8' as const, count: 1 })),
+      defaults: '00'.repeat(names.length), facts: { rampSize: 150 },
+    },
+  });
+  const build = async (fields: Record<string, string[]>) => {
+    await ingestZip(releaseZip(), { tag: TAG, zipName: `anduril.${TAG}.zip`, outDir: out });
+    const rel = join(out, 'releases', TAG);
+    const results = new Map<string, BuildResult>(Object.entries(fields).map(([n, f]) => [n, {
+      status: 'ok', hex: fixture(TAG, `anduril.${TAG}.${n}.hex`), extract: extract(f),
+    }]));
+    const summary = await addLayouts(rel, { build: async () => results });
+    return { summary, manifest: read<ReleaseManifest>('releases', TAG, 'manifest.json') };
+  };
+
+  it('lists an extra field with its entries, and the entries still get layouts', async () => {
+    const { summary, manifest } = await build({
+      'fireflies-lume10': ['ramp_style', 'fancy_new_setting'],
+      'sofirn-sp10-pro': ['fancy_new_setting', 'ramp_style'],
+      'thefreeman-avr32dd20-devkit': ['ramp_style'],
+    });
+    expect(summary.withoutMeaning).toEqual([{ field: 'fancy_new_setting', entries: ['fireflies-lume10', 'sofirn-sp10-pro'] }]);
+    expect(manifest.entries.filter((e) => e.layout).map((e) => e.name).sort()).toEqual(HEX.slice().sort());
+    const lines = layoutReport(summary);
+    expect(lines).toContain('  fields without meaning in src/lib/semantics.ts (shown as raw numbers): 1');
+    expect(lines).toContain('    fancy_new_setting: fireflies-lume10, sofirn-sp10-pro');
+  });
+
+  it('prints no such line when every field has a meaning', async () => {
+    const { summary } = await build({ 'fireflies-lume10': ['ramp_style', 'therm_ceil'] });
+    expect(summary.withoutMeaning).toEqual([]);
+    expect(layoutReport(summary).some((l) => /without meaning/.test(l))).toBe(false);
   });
 });

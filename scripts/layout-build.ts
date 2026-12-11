@@ -8,17 +8,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseIntelHex } from '../src/lib/ihex';
-import type { EepromLayout, LayoutField, ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
+import type { BuildFacts, EepromLayout, LayoutField, ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
 import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { isIspMcu, isUpdiMcu } from '../src/lib/mcu';
 import { buildCommit, describeFallback } from './layout-lib';
+import { fieldsWithoutMeaning } from '../src/lib/semantics';
 
 export const LAYOUT_IMAGE = 'anduril-layout';
 export const TOOLCHAIN = 'gcc-avr (ubuntu:26.04, upstream DFPs)';
 
 /** What extract.py prints. */
 export type ExtractOutput =
-  | { layout: { eepStart: number; marker: number; size: number; fields: LayoutField[]; defaults: string } }
+  | { layout: { eepStart: number; marker: number; size: number; fields: LayoutField[]; defaults: string; facts: BuildFacts } }
   | { noLayout: string };
 
 export type BuildResult =
@@ -96,11 +97,15 @@ export function decideLayout(
   if (!sameImage(result.hex, published)) return { note: 'no layout: build differs from the published hex' };
   if ('noLayout' in result.extract) return { note: `no layout: ${result.extract.noLayout}` };
   const l = result.extract.layout;
+  if (!l.facts) return { note: 'no layout: extractor gave no build facts' };
   const size = eepromSize(entry.mcu);
   if (size === null) return { note: 'no layout: MCU not read by the page' };
   if (l.eepStart + 1 + l.size > size) return { note: `no layout: settings (${l.size + 1} bytes) larger than the ${entry.mcu} EEPROM (${size} bytes)` };
   return {
-    layout: { schema: 1, eepStart: l.eepStart, marker: l.marker, size: l.size, fields: l.fields, defaults: l.defaults, build: { commit, toolchain: TOOLCHAIN } },
+    layout: {
+      schema: 2, eepStart: l.eepStart, marker: l.marker, size: l.size, fields: l.fields, defaults: l.defaults,
+      build: { commit, toolchain: TOOLCHAIN }, facts: l.facts,
+    },
   };
 }
 
@@ -108,6 +113,19 @@ export interface LayoutSummary {
   commit: string;
   withLayout: string[];
   without: { name: string; note: string }[];
+  /** Layout field names the page has no meaning for (add-settings-semantics D6), with their entries. */
+  withoutMeaning: { field: string; entries: string[] }[];
+}
+
+/** Ingest output lines for a layout summary. */
+export function layoutReport(s: LayoutSummary): string[] {
+  const lines = [`  layouts (commit ${s.commit}): ${s.withLayout.length} with layout, ${s.without.length} without`];
+  for (const w of s.without) lines.push(`    ${w.name}: ${w.note}`);
+  if (s.withoutMeaning.length) {
+    lines.push(`  fields without meaning in src/lib/semantics.ts (shown as raw numbers): ${s.withoutMeaning.length}`);
+    for (const m of s.withoutMeaning) lines.push(`    ${m.field}: ${m.entries.join(', ')}`);
+  }
+  return lines;
 }
 
 /**
@@ -133,7 +151,8 @@ export async function addLayouts(releaseDir: string, builder: LayoutBuilder): Pr
 
   const layoutsDir = join(releaseDir, 'layouts');
   rmSync(layoutsDir, { recursive: true, force: true });
-  const summary: LayoutSummary = { commit, withLayout: [], without: [] };
+  const summary: LayoutSummary = { commit, withLayout: [], without: [], withoutMeaning: [] };
+  const written: { entry: string; fields: LayoutField[] }[] = [];
   for (const entry of manifest.entries) {
     delete entry.layout;
     delete entry.layoutNote;
@@ -145,11 +164,13 @@ export async function addLayouts(releaseDir: string, builder: LayoutBuilder): Pr
       writeFileSync(join(layoutsDir, `${entry.name}.json`), JSON.stringify(d.layout, null, 2) + '\n');
       entry.layout = `layouts/${entry.name}.json`;
       summary.withLayout.push(entry.name);
+      written.push({ entry: entry.name, fields: d.layout.fields });
     } else {
       entry.layoutNote = d.note;
       summary.without.push({ name: entry.name, note: d.note });
     }
   }
+  summary.withoutMeaning = [...fieldsWithoutMeaning(written)].map(([field, entries]) => ({ field, entries }));
   const tmp = `${manifestPath}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n');
   renameSync(tmp, manifestPath);

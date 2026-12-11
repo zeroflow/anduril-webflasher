@@ -229,3 +229,39 @@ So `USBASP_FUNC_WRITEEEPROM` works as implemented, at least with this USBasp and
 Not yet checked: attiny85 over the USBasp, a write to a light whose marker was missing (whole
 block, marker last), and other USBasp clones.
 
+
+### How meaning is derived (phase 2, `add-settings-semantics`)
+Three sources, each kept where it cannot drift:
+
+- **Build facts, from the build.** The ingest container reads them from the ELF it already
+  builds (`scripts/layout/extract.py`): the ramp size (DWARF count of `pwm1_levels`), `enum
+  channel_modes_e`, and the anonymous strobe, aux pattern and aux colour enums, found by their
+  sentinels `strobe_mode_END`, `aux_num_modes_e` and `aux_rgb_num_colors_e`. They are stored as
+  `facts` in `layouts/<name>.json` (schema 2), names spelled as the build spells them. A layout
+  whose fields need a missing fact is refused at ingest.
+- **Meaning per field name, from a table in the repository** (`src/lib/semantics.ts`): label,
+  group, help, kind (level, tactical slot, fixed choice, build choice, packed aux, channel
+  mask, number with unit, raw) and range, each entry citing the Anduril source it was read
+  from at r2026-10-26. A coverage test fails when an ingested layout has a field name the
+  table lacks; the ingest lists such fields, and the page shows them as raw numbers.
+- **Names for the page, derived from the facts:** `lightning_storm_e` → key `lightning_storm`
+  → label "lightning storm", `CM_BLEND` → `cm_blend` → "blend", with a small override map. A
+  new mode in a future release gets a sensible label without a code change.
+
+`src/lib/settings-model.ts` combines them. It takes the layout as a parameter and carries named
+values by key, so a value read from one build can later be encoded for another (phase 3).
+Values a build does not name stay numbers, so decoding and encoding one build is byte-exact
+(round-trip tested over every ingested layout). The editor keeps raw numbers as its edit
+state, and the write path of phase 1 is unchanged.
+
+### Hardware check: settings by meaning (2026-12-11, `add-settings-semantics` 6.1)
+Emisar D4v2 (attiny1634, USBasp, `hank-emisar-d4v2` from r2026-10-26), through the new controls:
+`ramp_style` (ramp mode), `ramp_ceils[0]` (smooth ramp ceiling), `strobe_type` (strobe mode) and
+the aux settings. The maintainer reports everything as working: written, verified, and as expected
+on the light.
+
+The same check on a matched UPDI light passed too (maintainer, same settings: ramp mode, smooth
+ramp ceiling, strobe mode, aux settings).
+
+Follow-up for later (maintainer, 2026-12-11): the UI/UX when the programmer loses contact, for
+example when the clip is lifted off the light, needs refinement.

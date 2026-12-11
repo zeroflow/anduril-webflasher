@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ISP_SETTINGS_PENDING, Workflow, type SettingsState } from '../src/workflow/machine';
+import { Workflow, type SettingsState } from '../src/workflow/machine';
+import { isExperimentalMcu } from '../src/lib/mcu';
 import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import type { CatalogSource } from '../src/lib/build-match';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
@@ -23,12 +24,15 @@ const LUME = entry('hank-lume-x1');
 const layout = json<EepromLayout>('releases/r2026-10-26/layouts/hank-lume-x1.json');
 const idx = (name: string) => layout.fields.findIndex((f) => f.name === name);
 
-function savedEeprom(size = 256): Uint8Array {
+function savedEeprom(size = 256, tweak?: (struct: Uint8Array) => void): Uint8Array {
   const e = new Uint8Array(size).fill(0xff);
   e[0] = 0xa5;
-  e.set(defaultsOf(layout), 1);
+  const s = defaultsOf(layout);
+  tweak?.(s);
+  e.set(s, 1);
   return e;
 }
+const offsetOf = (name: string) => layout.fields[idx(name)].offset;
 
 async function connected(opts: FakeOptions) {
   const fake = new FakeProgrammer(opts);
@@ -46,7 +50,7 @@ describe('settings editor in the workflow (add-eeprom-editor 4.1, 4.2)', () => {
   it('offers the settings of a light that runs a release hex', async () => {
     const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom: savedEeprom() });
     const st = editable(wf.state.settings);
-    expect(st).toMatchObject({ entry: { name: 'hank-lume-x1' }, release: 'r2026-10-26', saved: true, readOnly: null });
+    expect(st).toMatchObject({ entry: { name: 'hank-lume-x1' }, release: 'r2026-10-26', saved: true });
     expect(st.current[idx('ramp_ceils')]).toEqual([130, 130, 110]);
   });
 
@@ -146,17 +150,71 @@ describe('settings editor in the workflow (add-eeprom-editor 4.1, 4.2)', () => {
   });
 });
 
-describe('ISP settings stay read-only until the hardware check (add-eeprom-editor 4.3)', () => {
-  it('shows the settings of an ISP light without a write', async () => {
+describe('settings by meaning in the workflow (add-settings-semantics 4.1)', () => {
+  it('confirms a packed aux change by meaning', async () => {
+    const eeprom = savedEeprom(256, (st) => { st[offsetOf('auxrgb_off_mode')] = 16; });
+    const { wf, fake } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom });
+    wf.editSettingControl(idx('auxrgb_off_mode'), 0, { hi: 0 });
+    expect(editable(wf.state.settings).inputs[idx('auxrgb_off_mode')][0]).toBe('0');
+    wf.reviewSettings();
+    expect(editable(wf.state.settings).confirming!.map((c) => c.text)).toEqual([
+      { label: 'Aux LEDs while off', name: 'auxrgb_off_mode', from: 'low, red', to: 'off' },
+    ]);
+    await wf.writeSettings();
+    expect(fake.eepromWrites).toEqual([`${1 + offsetOf('auxrgb_off_mode')}:1`]);
+    expect(editable(wf.state.settings).current[idx('auxrgb_off_mode')][0]).toBe(0);
+  });
+
+  it('keeps an unnamed colour when another field is written', async () => {
+    const eeprom = savedEeprom(256, (st) => { st[offsetOf('auxrgb_off_mode')] = 15; });
+    const { wf, fake } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom });
+    wf.editSetting(idx('ramp_ceils'), 0, '120');
+    wf.reviewSettings();
+    expect(editable(wf.state.settings).confirming!.map((c) => c.text.name)).toEqual(['ramp_ceils[0]']);
+    await wf.writeSettings();
+    expect(fake.eepromWrites).toEqual(['6:1']);
+    expect(editable(wf.state.settings).current[idx('auxrgb_off_mode')][0]).toBe(15);
+  });
+
+  it('edits nibbles and mask bits from controls, keeping the rest', async () => {
+    const eeprom = savedEeprom(256, (st) => { st[offsetOf('auxrgb_off_mode')] = 0x0f; });
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom });
+    const aux = idx('auxrgb_off_mode');
+    wf.editSettingControl(aux, 0, { hi: 1 });
+    expect(editable(wf.state.settings).inputs[aux][0]).toBe(String(0x1f));
+    expect(wf.editedValues()).not.toBeNull(); // the unnamed colour is kept, so the value is valid
+    wf.editSettingControl(aux, 0, { lo: 4 });
+    expect(editable(wf.state.settings).inputs[aux][0]).toBe(String(0x14));
+    const mask = idx('channel_modes_enabled');
+    const before = editable(wf.state.settings).current[mask][0];
+    wf.editSettingControl(mask, 0, { bit: 1, on: !(before & 2) });
+    expect(Number(editable(wf.state.settings).inputs[mask][0])).toBe(before ^ 2);
+    wf.editSettingControl(idx('strobe_type'), 0, { set: 3 });
+    expect(wf.settingsChanges().map((c) => c.label)).toEqual(['channel_modes_enabled', 'strobe_type', 'auxrgb_off_mode']);
+  });
+
+  it('refuses a level above the ramp size', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom: savedEeprom() });
+    wf.editSetting(idx('ramp_ceils'), 0, '160');
+    expect(wf.editedValues()).toBeNull();
+    expect(() => wf.reviewSettings()).toThrow(/Correct the marked values/);
+  });
+});
+
+describe('ISP settings are editable, marked experimental (add-settings-semantics 4.2)', () => {
+  it('writes the settings of an attiny1634 light', async () => {
     const isp = manifest.entries.find((e) => e.mcu === 'attiny1634' && e.layout)!;
     const ispLayout = json<EepromLayout>(`releases/r2026-10-26/${isp.layout}`);
     const eeprom = new Uint8Array(256).fill(0xff);
     eeprom[0] = 0xa5;
     eeprom.set(defaultsOf(ispLayout), 1);
-    const { wf } = await connected({ mcu: 'attiny1634', flash: image(isp), eeprom });
-    const st = editable(wf.state.settings);
-    expect(st.readOnly).toBe(ISP_SETTINGS_PENDING);
-    wf.editSetting(0, 0, String((st.current[0][0] + 1) & 0xff));
-    expect(() => wf.reviewSettings()).toThrow(/not been tested/);
+    const { wf, fake } = await connected({ mcu: 'attiny1634', flash: image(isp), eeprom });
+    expect(isExperimentalMcu('attiny1634')).toBe(true);
+    const ceil = ispLayout.fields.findIndex((f) => f.name === 'ramp_ceils');
+    wf.editSetting(ceil, 0, String(editable(wf.state.settings).current[ceil][0] - 1));
+    wf.reviewSettings();
+    await wf.writeSettings();
+    expect(fake.eepromWrites).toEqual([`${1 + ispLayout.fields[ceil].offset}:1`]);
+    expect(wf.state.notice?.text).toMatch(/written and verified/);
   });
 });

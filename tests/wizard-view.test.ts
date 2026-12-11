@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Workflow, type WorkflowDeps } from '../src/workflow/machine';
-import { WizardView, type WizardOptions } from '../src/ui/wizard-view';
+import { WizardView, settingEdit, type WizardOptions } from '../src/ui/wizard-view';
 import { AdapterError } from '../src/workflow/programmer';
 import { MemoryLibrary } from '../src/lib/library';
 import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
@@ -350,7 +350,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     expect(out).toMatch(/<details class="block" id="settings-details"\s*>\s*<summary>Settings of this light<\/summary>/);
     expect(out).toContain(`Firmware <strong>${LUME.modelNumber} hank-lume-x1</strong> from release r2026-10-26`);
-    expect(out).toMatch(/<code>ramp_ceils\[0\]<\/code><\/label><\/th>\s*<td class="num">130<\/td>/);
+    expect(out).toMatch(/<span class="setting-label">Ceiling, smooth ramp<\/span>\s*<code>ramp_ceils\[0\]<\/code>.*?<\/th>\s*<td>level 130 of 150<\/td>/s);
     expect(out).toContain(`id="setting-${ceil}-2"`);
     expect(out).not.toContain('No settings have been saved');
     expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
@@ -365,11 +365,10 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
 
   it('marks an out-of-range value invalid and blocks the review', async () => {
     const t = await light({ flash: hexOf(LUME), eeprom: saved() });
-    t.wf.editSetting(ceil, 0, '300');
+    t.wf.editSetting(ceil, 0, '160');
     const out = t.out();
     expect(out).toContain(`aria-invalid="true" aria-describedby="setting-${ceil}-0-err"`);
-    expect(out).toContain('<span class="field-error" id="setting-0-0-err">'.replace('0-0', `${ceil}-0`));
-    expect(out).toContain('0 to 255');
+    expect(out).toContain(`<span class="field-error" id="setting-${ceil}-0-err">1 to 150</span>`);
     expect(out).toContain('Correct the marked values first.');
     expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
   });
@@ -384,7 +383,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const confirm = t.out();
     expect(confirm).toMatch(/<details class="block" id="settings-details"\s*open/);
     expect(confirm).toContain('Write 1 change to the light?');
-    expect(confirm).toContain('<li><code>ramp_ceils[0]</code>: <span class="num">130 → 120</span></li>');
+    expect(confirm).toContain('<li>Ceiling, smooth ramp <code>ramp_ceils[0]</code>: level 130 → level 120</li>');
     expect(confirm).toContain('data-action="write-settings"');
     expect(confirm).toContain('data-action="cancel-settings"');
     // hold the read-back to see the writing phase
@@ -399,7 +398,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     await done;
     const out = t.out();
     expect(out).toContain('Settings written and verified (1 change)');
-    expect(out).toMatch(/<code>ramp_ceils\[0\]<\/code><\/label><\/th>\s*<td class="num">120<\/td>/);
+    expect(out).toMatch(/<code>ramp_ceils\[0\]<\/code>.*?<\/th>\s*<td>level 120 of 150<\/td>/s);
   });
 
   it('names the first differing field after a failed verify and points to the backup', async () => {
@@ -449,5 +448,147 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     await locked.wf.connect();
     expect(locked.out()).not.toContain('Settings of this light');
     expect(locked.out()).not.toContain('issues/new');
+  });
+
+  // ---- settings by meaning (add-settings-semantics 5.1-5.3) ----
+  const off = (name: string) => layout.fields.find((f) => f.name === name)!.offset;
+  const fieldIx = (name: string) => layout.fields.findIndex((f) => f.name === name);
+  const savedWith = (tweak: (struct: Uint8Array) => void) => {
+    const e = saved();
+    const s = e.subarray(1, 1 + layout.size);
+    tweak(s);
+    return e;
+  };
+  const rowOf = (out: string, name: string) => {
+    const at = out.indexOf(`<code>${name}</code>`);
+    expect(at, name).toBeGreaterThan(0);
+    return out.slice(out.lastIndexOf('<tr', at), out.indexOf('</tr>', at));
+  };
+
+  it('shows groups in table order, each a tbody with a heading row', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const out = t.out();
+    const heads = [...out.matchAll(/<tbody><tr class="group"><th scope="colgroup" colspan="3">([^<]+)<\/th><\/tr>/g)].map((m) => m[1]);
+    expect(heads).toEqual(['Ramp', 'Simple UI', 'Thermal', 'Voltage', 'Aux LEDs', 'Channels', 'Strobes and blinkies', 'Lockout', 'Tactical mode']);
+    const at = (n: string) => out.indexOf(`<code>${n}</code>`);
+    expect(at('ramp_style')).toBeLessThan(at('ramp_floors[0]'));
+    expect(at('ramp_floors[2]')).toBeLessThan(at('ramp_ceils[0]'));
+    expect(at('ramp_ceils[0]')).toBeLessThan(at('simple_ui_active'));
+    expect(rowOf(out, 'ramp_ceils[0]')).toContain('<span class="hint setting-help">The highest level of each ramp.</span>');
+    expect(rowOf(out, 'ramp_ceils[1]')).not.toContain('setting-help');
+    expect(out).toContain('Each setting is shown by what it means in this build');
+    expect(out).not.toContain('only checked against their type');
+  });
+
+  it('shows a field without meaning with its raw value and a type-range input', async () => {
+    const renamed: EepromLayout = { ...layout, fields: layout.fields.map((f) => (f.name === 'beacon_seconds' ? { ...f, name: 'fancy_new_setting' } : f)) };
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('beacon_seconds')] = 7; }) },
+      { catalog: { ...catalog, layout: async () => renamed } });
+    const out = t.out();
+    expect(out).toContain('<tbody><tr class="group"><th scope="colgroup" colspan="3">Other</th></tr>');
+    const row = rowOf(out, 'fancy_new_setting');
+    expect(row).toMatch(/<span class="setting-label">fancy_new_setting<\/span>/);
+    expect(row).toContain('<td>7</td>');
+    expect(row).toMatch(/<input type="text"[^>]*value="7"/);
+    t.wf.editSetting(fieldIx('beacon_seconds'), 0, '300');
+    expect(rowOf(t.out(), 'fancy_new_setting')).toContain('>0 to 255</span>');
+  });
+
+  it('renders one control per kind', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const out = t.out();
+    const id = (n: string, i = 0) => `setting-${fieldIx(n)}-${i}`;
+    // level: number input with "of N"
+    expect(rowOf(out, 'ramp_ceils[0]')).toMatch(new RegExp(`<input type="text" inputmode="numeric" id="${id('ramp_ceils')}"[^>]*value="130"[^>]*>\\s*<span class="hint">of 150</span>`));
+    // fixed choice
+    expect(rowOf(out, 'ramp_style')).toMatch(new RegExp(`<select id="${id('ramp_style')}"[^>]*data-control="set"`));
+    expect(rowOf(out, 'ramp_style')).toContain('>stepped</option>');
+    // build choice: the build's strobe modes, including police colour strobe
+    const strobe = rowOf(out, 'strobe_type');
+    expect(strobe).toMatch(/<option value="2" (selected)?>police colour strobe<\/option>/);
+    expect(strobe).toContain('lightning storm</option>');
+    // packed aux: two selects
+    const aux = rowOf(out, 'auxrgb_off_mode');
+    expect(aux).toContain(`id="${id('auxrgb_off_mode')}-hi"`);
+    expect(aux).toContain(`id="${id('auxrgb_off_mode')}-lo"`);
+    expect(aux).toMatch(/data-control="lo">.*voltage<\/option>/s);
+    // channel modes: checkboxes named by the build
+    const modes = rowOf(out, 'channel_modes_enabled');
+    expect(modes).toMatch(new RegExp(`<input type="checkbox" id="${id('channel_modes_enabled')}-bit-0"[^>]*data-control="bit" data-bit="0"`));
+    expect(modes).toContain('> HSV</label>');
+    // tactical: kind select plus level input for a level, no input for a strobe
+    const tac = (i: number) => rowOf(out, `tactical_levels[${i}]`);
+    expect(tac(0)).toMatch(/data-control="tactical"[^>]*>\s*<option value="level" selected>level<\/option>/);
+    expect(tac(0)).toContain(`id="${id('tactical_levels', 0)}"`);
+    expect(tac(2)).not.toContain(`id="${id('tactical_levels', 2)}"`);
+    expect(tac(2)).toMatch(/<option value="152" selected>tactical strobe<\/option>/);
+    expect(tac(2)).toMatch(/<option value="153" >police colour strobe<\/option>/);
+    // number with unit, number with converted display
+    expect(rowOf(out, 'therm_ceil')).toMatch(/<td>50 °C<\/td>/);
+    expect(rowOf(out, 'therm_ceil')).toContain('<span class="hint">°C</span>');
+    expect(rowOf(out, 'voltage_correction')).toContain('<span class="hint">= +0.00 V</span>');
+  });
+
+  it('shows an unnamed value as a selected extra option and keeps it', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('auxrgb_off_mode')] = 15; }) });
+    const aux = rowOf(t.out(), 'auxrgb_off_mode');
+    expect(aux).toContain('<td>off</td>');
+    expect(aux).toMatch(/data-control="lo"><option value="15" selected>15 \(not named by this build\)<\/option>/);
+    t.wf.editSettingControl(fieldIx('auxrgb_off_mode'), 0, { hi: 1 });
+    const after = rowOf(t.out(), 'auxrgb_off_mode');
+    expect(after).toMatch(/<tr class="changed">/);
+    expect(after).toMatch(/data-control="lo"><option value="15" selected>/);
+    t.wf.reviewSettings();
+    expect(t.out()).toContain('<li>Aux LEDs while off <code>auxrgb_off_mode</code>: off → low, 15 (not named by this build)</li>');
+  });
+
+  it('maps selects and checkboxes to edits', () => {
+    const el = (props: Record<string, unknown>, dataset: Record<string, string>) => ({ ...props, dataset }) as unknown as HTMLSelectElement;
+    expect(settingEdit(el({ value: '3' }, { control: 'set' }))).toEqual({ set: 3 });
+    expect(settingEdit(el({ value: '0' }, { control: 'hi' }))).toEqual({ hi: 0 });
+    expect(settingEdit(el({ value: '9' }, { control: 'lo' }))).toEqual({ lo: 9 });
+    expect(settingEdit(el({ value: 'level' }, { control: 'tactical', level: '120' }))).toEqual({ set: 120 });
+    expect(settingEdit(el({ value: '152' }, { control: 'tactical', level: '120' }))).toEqual({ set: 152 });
+  });
+
+  it('keeps the focus and caret in a level input while typing', async () => {
+    // a minimal DOM: the view checks `instanceof HTMLInputElement` and asks `document` for the focus
+    class FakeInput { type = 'text'; id = ''; value = ''; selectionStart: number | null = 2; selectionEnd: number | null = 2; disabled = false; dataset: Record<string, string> = {}; focused = false; range: [number | null, number | null] | null = null;
+      focus() { this.focused = true; } setSelectionRange(a: number | null, b: number | null) { this.range = [a, b]; } }
+    class FakeSelect {}
+    const g = globalThis as Record<string, unknown>;
+    const saved_ = { input: g.HTMLInputElement, select: g.HTMLSelectElement, document: g.document };
+    const listeners: Record<string, (ev: { target: unknown }) => void> = {};
+    let html = '';
+    const typed = new FakeInput();
+    const fresh = new FakeInput();
+    g.HTMLInputElement = FakeInput;
+    g.HTMLSelectElement = FakeSelect;
+    try {
+      const wf = new Workflow({ programmer: async () => new FakeProgrammer({ mcu: 'avr32dd20', flash: hexOf(LUME), eeprom: saved() }), loadHex: async (e) => hexOf(e), catalog });
+      wf.setManifest(manifest);
+      const root = {
+        addEventListener: (type: string, fn: (ev: { target: unknown }) => void) => { listeners[type] = fn; },
+        get innerHTML() { return html; }, set innerHTML(v: string) { html = v; },
+        querySelector: () => null, contains: () => true,
+      } as unknown as HTMLElement;
+      new WizardView(root, wf, { serialSupported: true, onError: () => {} });
+      await wf.connect();
+      await wf.backup();
+      typed.id = fresh.id = `setting-${ceil}-0`;
+      typed.dataset = { field: String(ceil), element: '0' };
+      typed.value = '12';
+      g.document = { activeElement: typed, getElementById: (x: string) => (x === typed.id ? fresh : null) };
+      listeners.input({ target: typed });
+      await new Promise((r) => setTimeout(r, 0));
+      expect((wf.state.settings as { inputs: string[][] }).inputs[ceil][0]).toBe('12');
+      expect(html).toContain(`id="setting-${ceil}-0"`);
+      expect(fresh.focused).toBe(true);
+      expect(fresh.range).toEqual([2, 2]);
+    } finally {
+      g.HTMLInputElement = saved_.input;
+      g.HTMLSelectElement = saved_.select;
+      g.document = saved_.document;
+    }
   });
 });

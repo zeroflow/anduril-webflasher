@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "eepStart": 0,
   "marker": 165,
   "size": 25,
@@ -117,5 +117,48 @@
   "build": {
     "commit": "66a469d",
     "toolchain": "gcc-avr (ubuntu:26.04, upstream DFPs)"
+  },
+  "facts": {
+    "rampSize": 150,
+    "strobeModes": [
+      {
+        "name": "party_strobe_e",
+        "value": 0
+      },
+      {
+        "name": "tactical_strobe_e",
+        "value": 1
+      },
+      {
+        "name": "lightning_storm_e",
+        "value": 2
+      },
+      {
+        "name": "candle_mode_e",
+        "value": 3
+      },
+      {
+        "name": "bike_flasher_e",
+        "value": 4
+      }
+    ],
+    "auxPatterns": [
+      {
+        "name": "aux_off_e",
+        "value": 0
+      },
+      {
+        "name": "aux_low_e",
+        "value": 1
+      },
+      {
+        "name": "aux_high_e",
+        "value": 2
+      },
+      {
+        "name": "aux_blinking_e",
+        "value": 3
+      }
+    ]
   }
 }

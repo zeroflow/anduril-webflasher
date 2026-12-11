@@ -60,16 +60,31 @@ settings are written: the firmware stays as it is.
 
 **What is shown.** The page compares the flash from the backup byte for byte with every
 release hex it knows. If one matches and its settings layout is known, the section names
-that firmware and release and lists every setting by the firmware's own name (for example
-`ramp_ceils[0]`), one row per value, with the value on the light and a field for the new
-one. If the light never saved its settings, it runs on its firmware's defaults: the page
-shows those and says so.
+that firmware and release and lists its settings in groups (ramp, Simple UI, thermal,
+voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row shows a
+readable label with the firmware's own name below it (for example "Ceiling, smooth ramp" and
+`ramp_ceils[0]`), a short help line, the value on the light by what it means ("level 130 of
+150", "50 °C", "low, red") and a control for the new value. If the light never saved its
+settings, it runs on its firmware's defaults: the page shows those and says so.
 
-Values are only checked against their type (0 to 255, −128 to 127 or 0 to 65535); a value
-outside it is marked and must be corrected. The light's own limits are not checked yet.
+**Names come from the build.** Strobe modes, channel modes and aux patterns and colours are
+named and numbered as the matched firmware build has them, because they differ between
+builds: `strobe_type` 2 is lightning storm on one light and police colour strobe on another.
+They are offered as dropdowns; the aux LED settings, which pack pattern and colour into one
+byte, as two dropdowns; the channel modes in rotation as one checkbox per mode; a tactical
+slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
+temperatures with their unit.
 
-**Writing.** "review changes" lists every change as `name: old → new`; "write settings"
-writes only after that confirmation, and "cancel" keeps the edits. Only the changed bytes
+**Values are checked against their range.** A level must lie within the ramp, a temperature
+limit between 30 and 70 °C, a choice must be one the build offers; a value outside is marked
+with the allowed range and must be corrected. A value the build does not name, such as aux
+colour 15, is shown as "15 (not named by this build)" and is kept as it is unless you pick
+another one. A setting the page has no meaning for yet (from a newer release) is shown by its
+name with its raw number, checked only against its type (0 to 255, −128 to 127 or 0 to 65535).
+
+**Writing.** "review changes" lists every change by label, name and meaning (for example
+"Aux LEDs while off `auxrgb_off_mode`: low, red → off"); "write settings" writes only after
+that confirmation, and "cancel" keeps the edits. Only the changed bytes
 are written. On a light that never saved its settings, the page writes all of them, with
 the defaults for the rest, and the marker that tells Anduril they are saved last. Then
 it reads the EEPROM back and compares it. If that succeeds, the page shows the new values
@@ -91,8 +106,9 @@ this build on GitHub**. The link opens GitHub's issue form with the MCU, model n
 version string, the flash checksum and the EEPROM bytes filled in; nothing is sent until you
 submit it there. Locked and empty lights show no settings.
 
-ISP lights (attiny85, attiny1634) show their settings read-only for now: writing EEPROM
-through a USBasp has not been tested on hardware yet.
+ISP lights (attiny85, attiny1634, through a USBasp) can be edited like UPDI lights. Writing
+their settings is marked **experimental**: it has been checked on few lights so far, so keep
+the backup.
 
 ## Backups in this browser
 

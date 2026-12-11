@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EepromLayout } from '../src/lib/manifest';
-import { decode, defaultsOf, diff, encode, planWrite, validate, verify, type Values } from '../src/lib/settings';
+import { decode, defaultsOf, diff, encode, planWrite, verify, type Values } from '../src/lib/settings';
+import { validate } from '../src/lib/settings-model';
 
 const layout = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'public', 'releases', 'r2026-10-26', 'layouts', 'hank-lume-x1.json'), 'utf8')) as EepromLayout;
 const field = (name: string) => layout.fields.find((f) => f.name === name)!;
@@ -45,18 +46,38 @@ describe('decode', () => {
   });
 });
 
-describe('validate', () => {
-  it('checks the type range only', () => {
-    expect(validate(field('ramp_ceils'), '120')).toBe(120);
-    expect(validate(field('ramp_ceils'), '300')).toBeNull();
-    expect(validate(field('ramp_ceils'), '-1')).toBeNull();
-    expect(validate(field('therm_cal_offset'), '-128')).toBe(-128);
-    expect(validate(field('therm_cal_offset'), '-129')).toBeNull();
-    expect(validate(field('channel_modes_enabled'), '65535')).toBe(65535);
-    expect(validate(field('channel_modes_enabled'), '65536')).toBeNull();
-    expect(validate(field('ramp_ceils'), '1.5')).toBeNull();
-    expect(validate(field('ramp_ceils'), '')).toBeNull();
-    expect(validate(field('ramp_ceils'), ' 7 ')).toBe(7);
+describe('validate by range (add-settings-semantics 3.3)', () => {
+  const ok = (name: string, input: string, current?: number, index = 0) => validate(layout, field(name), index, input, current);
+  it('checks levels against the ramp size and states the range', () => {
+    expect(ok('ramp_ceils', '120')).toEqual({ value: 120 });
+    expect(ok('ramp_ceils', ' 7 ')).toEqual({ value: 7 });
+    expect(ok('ramp_ceils', '160')).toEqual({ error: '1 to 150' });
+    expect(ok('ramp_ceils', '0')).toEqual({ error: '1 to 150' });
+    expect(ok('ramp_ceils', '1.5')).toEqual({ error: '1 to 150' });
+    expect(ok('ramp_ceils', '')).toEqual({ error: '1 to 150' });
+    expect(ok('manual_memory', '0')).toEqual({ value: 0 });
+    expect(ok('manual_memory', '151')).toEqual({ error: '1 to 150, or 0 = off (last level)' });
+  });
+  it('checks choices, units and packed fields', () => {
+    expect(ok('therm_ceil', '71')).toEqual({ error: '30 to 70' });
+    expect(ok('therm_cal_offset', '-128')).toEqual({ value: -128 });
+    expect(ok('therm_cal_offset', '-129')).toHaveProperty('error');
+    expect(ok('strobe_type', '5')).toEqual({ value: 5 });
+    expect(ok('strobe_type', '6')).toHaveProperty('error');
+    expect(ok('auxrgb_off_mode', '15')).toHaveProperty('error');
+    expect(ok('auxrgb_off_mode', '31', 15)).toEqual({ value: 31 }); // pattern changed, unnamed colour kept
+    expect(ok('channel_modes_enabled', '511')).toEqual({ value: 511 });
+    expect(ok('channel_modes_enabled', '65535')).toHaveProperty('error');
+  });
+  it('accepts the value already on the light, even outside the range', () => {
+    expect(ok('therm_ceil', '90', 90)).toEqual({ value: 90 });
+    expect(ok('therm_ceil', '91', 90)).toHaveProperty('error');
+  });
+  it('checks fields without meaning against their type', () => {
+    const raw = { name: 'fancy_new_setting', offset: layout.size, type: 'u8' as const, count: 1 };
+    const l: EepromLayout = { ...layout, fields: [...layout.fields, raw] };
+    expect(validate(l, raw, 0, '255')).toEqual({ value: 255 });
+    expect(validate(l, raw, 0, '300')).toEqual({ error: '0 to 255' });
   });
 });
 

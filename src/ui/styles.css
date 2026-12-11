@@ -259,6 +259,14 @@ table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 
 .settings-table input[type='text'] { min-height: 2.25rem; padding: 0.2rem 0.45rem; width: 6.5rem; }
 .settings-table tr.changed th code, .settings-table tr.changed input { border-color: var(--housing-ink); border-width: 2px; }
 .settings-table input[aria-invalid='true'] { border: 2px solid var(--lamp-fault); }
+.settings-table tr.group th { font-weight: 640; padding-top: 1rem; border-bottom: 1.5px solid var(--housing-ink); }
+.settings-table tbody th .setting-label { display: block; }
+.settings-table tbody th code { font-size: 0.8125rem; }
+.settings-table .setting-help { display: block; max-width: 22rem; font-size: 0.8125rem; }
+.settings-table select { min-height: 2.25rem; }
+.settings-table tr.changed select { border-color: var(--housing-ink); border-width: 2px; }
+.settings-table .packed { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+.settings-table fieldset.modes { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; }
 .field-error { margin-left: 0.5rem; color: var(--fault-ink); font-size: 0.875rem; white-space: nowrap; }
 .eeprom-dump { background: var(--display-bg); color: var(--display-ink); border: 1px solid var(--frame); padding: 0.75rem 1rem; overflow-x: auto; line-height: 1.35; font-size: 0.8125rem; }
 /* Overview of all stored lights: one expandable row per light. The name is the row's

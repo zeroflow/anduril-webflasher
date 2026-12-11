@@ -3,7 +3,8 @@
     python3 -I extract.py <anduril.elf> <anduril.hex> <anduril source dir>
 
 Prints one JSON object to stdout, either
-    {"layout": {"eepStart": 0, "marker": 165, "size": 65, "fields": [...], "defaults": "<hex>"}}
+    {"layout": {"eepStart": 0, "marker": 165, "size": 65, "fields": [...], "defaults": "<hex>",
+                "facts": {"rampSize": 150, "strobeModes": [{"name": "party_strobe_e", "value": 0}, ...], ...}}}
 or
     {"noLayout": "<reason>"}
 Exits non-zero only on unexpected errors. Runs inside the layout container (pyelftools).
@@ -78,6 +79,84 @@ def config_struct(elf):
             if die.tag == 'DW_TAG_structure_type' and name_of(die) == 'Config' and 'DW_AT_byte_size' in die.attributes:
                 return die
     raise NoLayout('no struct Config in the debug info')
+
+
+# Build facts (add-settings-semantics, design D1): the names and numbers that give settings their
+# meaning and differ between builds. Each list is [{"name", "value"}] as the build spells it.
+# Enums are found by a unique enumerator, because the strobe and aux enums are anonymous.
+FACT_ENUMS = {
+    # fact: (how the enum is recognised, enumerator dropped from the list)
+    'channelModes': ('tag', 'channel_modes_e', 'NUM_CHANNEL_MODES'),
+    'strobeModes': ('member', 'strobe_mode_END', 'strobe_mode_END'),
+    'auxPatterns': ('member', 'aux_num_modes_e', 'aux_num_modes_e'),
+    'auxColours': ('member', 'aux_rgb_num_colors_e', 'aux_rgb_num_colors_e'),
+}
+
+# Fields whose meaning needs a fact; a layout with such a field but without the fact is refused.
+FACTS_NEEDED = {
+    'strobe_type': ['strobeModes'],
+    'tactical_levels': ['strobeModes'],
+    'strobe_channels': ['strobeModes', 'channelModes'],
+    'channel_mode': ['channelModes'],
+    'channel_modes_enabled': ['channelModes'],
+    'manual_memory_channel_mode': ['channelModes'],
+    'blink_channel': ['channelModes'],
+    'aux1_mode': ['auxPatterns'],
+    'auxrgb_off_mode': ['auxPatterns', 'auxColours'],
+    'auxrgb_lockout_mode': ['auxPatterns', 'auxColours'],
+}
+
+
+def array_count(die):
+    """Element count of a variable of array type, or None."""
+    t = follow(die)
+    while t is not None and t.tag in ('DW_TAG_typedef', 'DW_TAG_volatile_type', 'DW_TAG_const_type'):
+        t = follow(t)
+    if t is None or t.tag != 'DW_TAG_array_type':
+        return None
+    count = 1
+    for sub in t.iter_children():
+        if sub.tag != 'DW_TAG_subrange_type':
+            continue
+        if 'DW_AT_count' in sub.attributes:
+            count *= sub.attributes['DW_AT_count'].value
+        elif 'DW_AT_upper_bound' in sub.attributes:
+            count *= sub.attributes['DW_AT_upper_bound'].value + 1
+        else:
+            return None
+    return count
+
+
+def enumerators(die):
+    return [{'name': name_of(e), 'value': e.attributes['DW_AT_const_value'].value}
+            for e in die.iter_children() if e.tag == 'DW_TAG_enumerator']
+
+
+def build_facts(elf, field_names):
+    ramp_size = None
+    found = {}
+    for cu in elf.get_dwarf_info().iter_CUs():
+        for die in cu.iter_DIEs():
+            if die.tag == 'DW_TAG_variable' and name_of(die) == 'pwm1_levels' and ramp_size is None:
+                ramp_size = array_count(die)
+            elif die.tag == 'DW_TAG_enumeration_type':
+                items = enumerators(die)
+                names = {i['name'] for i in items}
+                for fact, (how, key, drop) in FACT_ENUMS.items():
+                    hit = name_of(die) == key if how == 'tag' else key in names
+                    if hit and fact not in found:
+                        found[fact] = [i for i in items if i['name'] != drop]
+    if not ramp_size:
+        raise NoLayout('ramp size not found (no array pwm1_levels in the debug info)')
+    facts = {'rampSize': ramp_size}
+    for fact in FACT_ENUMS:
+        if found.get(fact):
+            facts[fact] = found[fact]
+    for field in field_names:
+        for fact in FACTS_NEEDED.get(field, []):
+            if fact not in facts:
+                raise NoLayout(f'build fact {fact} not found, needed by field {field}')
+    return facts
 
 
 def symbol(elf, name):
@@ -159,8 +238,10 @@ def extract(elf_path, hex_path, src):
         if any(at + i not in flash for i in range(size)) or bytes(flash[at + i] for i in range(size)) != defaults:
             raise NoLayout(f'cfg defaults not found in the hex at 0x{lma + off:X}')
 
+        facts = build_facts(elf, [f['name'] for f in fields])
+
     return {'eepStart': 0, 'marker': marker, 'size': size, 'fields': fields,
-            'defaults': defaults.hex(), 'defaultsAt': lma + off}
+            'defaults': defaults.hex(), 'defaultsAt': lma + off, 'facts': facts}
 
 
 def main():

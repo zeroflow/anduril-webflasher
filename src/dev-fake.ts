@@ -15,6 +15,12 @@
  * `?fake=avr32dd20&hex=hank-lume-x1`. `unknown` flips one flash byte after the hex (same
  * version string, other build: read-only). `settings=saved` puts the marker and the build's
  * defaults into the EEPROM; without it the light runs on its defaults (first write).
+ * `settings=unnamed` (add-settings-semantics 5.4) is `saved` with an aux colour the build does not
+ * name: aux off with colour 15 in `auxrgb_off_mode`, or 15 as the off pattern of `aux1_mode`.
+ * Lights for the editor by meaning:
+ *   two channels, RGB aux, ISP: `?fake=attiny1634&hex=hank-emisar-2ch-fet&settings=unnamed`
+ *   ISP, Emisar D4v2:           `?fake=attiny1634&hex=hank-emisar-d4v2&settings=unnamed`
+ *   UPDI, channel modes + aux:  `?fake=avr32dd20&hex=hank-lume-x1&settings=unnamed`
  */
 import { isIspMcu, type Mcu } from './lib/mcu';
 import { MEMORY_MAPS } from './workflow/memory-map';
@@ -33,10 +39,18 @@ async function catalogLight(q: URLSearchParams, mcu: Mcu): Promise<{ flash: Uint
   const flash = (await loadHexImage(entry, m)).slice();
   if (q.has('unknown')) flash[flash.length - 1] ^= 0x01;
   const eeprom = new Uint8Array(MEMORY_MAPS[mcu].regions.eeprom.size).fill(0xff);
-  if (q.get('settings') === 'saved' && entry.layout) {
+  const settings = q.get('settings');
+  if ((settings === 'saved' || settings === 'unnamed') && entry.layout) {
     const layout = await loadLayout(m, entry.layout);
+    const struct = defaultsOf(layout);
+    if (settings === 'unnamed') {
+      const rgb = layout.fields.find((f) => f.name === 'auxrgb_off_mode');
+      const aux1 = layout.fields.find((f) => f.name === 'aux1_mode');
+      if (rgb) struct[rgb.offset] = 0x0f;
+      else if (aux1) struct[aux1.offset] = (struct[aux1.offset] & 0xf0) | 0x0f;
+    }
     eeprom[layout.eepStart] = layout.marker;
-    eeprom.set(defaultsOf(layout), layout.eepStart + 1);
+    eeprom.set(struct, layout.eepStart + 1);
   }
   return { flash, eeprom };
 }
