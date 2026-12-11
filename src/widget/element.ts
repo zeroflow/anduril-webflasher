@@ -1,0 +1,285 @@
+/**
+ * `<anduril-light>` (add-embeddable-widget D2, D4, D9, D10, D11): the custom element a host page
+ * uses to read a light and write its settings. A thin shell over the headless `Session`: it owns
+ * the shadow root, the adapter choice and the user gesture, the trusted "write" key, and turns
+ * session changes into `state` and `backup` events.
+ */
+import {
+  AndurilLightError, Session, type BackupHandover, type ReadOptions, type ReadResult, type SessionState,
+  type WriteOptions, type WriteResult,
+} from '../core/session';
+import { catalogSource } from '../lib/catalog-source';
+import type { CatalogSource } from '../lib/build-match';
+import { grantedAdapters, openAdapter, singleGranted, type AdapterEnv } from '../workflow/adapter';
+import type { Programmer } from '../workflow/programmer';
+import type { UsbDeviceLike, UsbLike } from '../workflow/usbasp-programmer';
+import { download } from '../ui/dom';
+import { UNSUPPORTED_TEXT, view } from './view';
+import css from './widget.css?inline';
+
+/**
+ * Test hooks (unit tests only; null in every build): programmers for granted or chosen devices,
+ * and a stand-in for `event.isTrusted`.
+ */
+export const testHooks: {
+  makeUpdi?: (port: SerialPort) => Programmer;
+  makeUsbasp?: (device: UsbDeviceLike) => Programmer;
+  trusted?: (e: Event) => boolean;
+} | null = import.meta.env.MODE === 'test' ? {} : null;
+
+/** The catalog base: the site the module was loaded from (`widget/v1/anduril-light.js` -> site root). */
+export function defaultCatalogBase(moduleUrl: string): string {
+  return new URL('../../', moduleUrl).href;
+}
+
+type Choice = 'updi' | 'usbasp';
+
+interface NavigatorLike {
+  serial?: AdapterEnv['serial'];
+  usb?: UsbLike;
+  userActivation?: { isActive: boolean };
+  platform?: string;
+}
+
+export class AndurilLightElement extends HTMLElement {
+  static observedAttributes = ['catalog'];
+
+  private readonly shadow: ShadowRoot;
+  private readonly session: Session;
+  private catalogSrc: CatalogSource | null = null;
+  private catalogBase: string | null = null;
+  /** The pending connect-key choice of a call made without a user gesture. */
+  private waiting: { resolve: (c: Choice) => void; reject: (e: AndurilLightError) => void } | null = null;
+  /** The call that started the current operation had user activation (D4). */
+  private activated = false;
+  /** The adapter the widget's own connect key asked for. */
+  private preferred: Choice | null = null;
+  private styleEl: HTMLStyleElement | null = null;
+  /** Development only: the fake light of `?fake=...`, or false without one. */
+  private devFake: (() => Promise<Programmer>) | false | undefined;
+  private lastPhase: string | null = null;
+  private lastProgress = '';
+
+  constructor() {
+    super();
+    this.shadow = this.attachShadow({ mode: 'open' });
+    const delegating: CatalogSource = {
+      index: () => this.catalog().index(),
+      manifest: (p) => this.catalog().manifest(p),
+      hexImage: (e, m) => this.catalog().hexImage(e, m),
+      layout: (m, p) => this.catalog().layout(m, p),
+    };
+    this.session = new Session({ open: () => this.open(), catalog: delegating });
+    this.adoptStyles();
+    this.shadow.addEventListener('click', (e) => this.onClick(e));
+    this.session.onBackup((h) => this.dispatchEvent(new CustomEvent<BackupHandover>('backup', { detail: h })));
+    this.session.subscribe((s) => this.onState(s));
+  }
+
+  attributeChangedCallback(name: string): void {
+    if (name === 'catalog') this.catalogSrc = null;
+  }
+
+  // ---------------------------------------------------------------- host API
+
+  /** Connect if needed and read the light (D11). */
+  read(opts?: ReadOptions): Promise<ReadResult> {
+    this.noteActivation();
+    return this.session.read(opts);
+  }
+
+  /** Write the settings of an EEPROM image after the user confirms them here (D6–D9). */
+  write(opts: WriteOptions): Promise<WriteResult> {
+    this.noteActivation();
+    return this.session.write(opts);
+  }
+
+  /** Called with each new backup and awaited before the confirmation; its result is the keep lamp's word (D10). */
+  get keepBackup(): Session['keepBackup'] {
+    return this.session.keepBackup;
+  }
+
+  set keepBackup(fn: Session['keepBackup']) {
+    this.session.keepBackup = typeof fn === 'function' ? fn : null;
+  }
+
+  /** The session state, read-only (for hosts that render their own progress). */
+  get state(): SessionState {
+    return this.session.state;
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  private base(): string {
+    return this.getAttribute('catalog')?.trim() || defaultCatalogBase(import.meta.url);
+  }
+
+  private catalog(): CatalogSource {
+    const base = this.base();
+    if (!this.catalogSrc || this.catalogBase !== base) {
+      this.catalogSrc = catalogSource(base);
+      this.catalogBase = base;
+    }
+    return this.catalogSrc;
+  }
+
+  private nav(): NavigatorLike {
+    return (globalThis.navigator ?? {}) as NavigatorLike;
+  }
+
+  private apis(): { serial: boolean; usb: boolean } {
+    const n = this.nav();
+    return { serial: !!n.serial, usb: !!n.usb };
+  }
+
+  private noteActivation(): void {
+    this.activated = !!this.nav().userActivation?.isActive;
+  }
+
+  private env(): AdapterEnv {
+    const n = this.nav();
+    return {
+      serial: n.serial ?? null, usb: n.usb ?? null, platform: n.platform,
+      ...(testHooks?.makeUpdi ? { makeUpdi: testHooks.makeUpdi } : {}),
+      ...(testHooks?.makeUsbasp ? { makeUsbasp: testHooks.makeUsbasp } : {}),
+    };
+  }
+
+  /**
+   * The session's adapter (D4): the one adapter already granted to this origin, else the
+   * browser's chooser, opened directly inside the host's gesture or after a connect key.
+   */
+  private async open(): Promise<Programmer> {
+    // Development only (removed from every build): `?fake=...` on the page is a fake light (src/dev-fake.ts).
+    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+      const { fakeProgrammerFromUrl } = await import('../dev-fake');
+      this.devFake ??= fakeProgrammerFromUrl(location.search, this.base()) ?? false;
+      if (this.devFake) return this.devFake();
+    }
+    const env = this.env();
+    if (!env.serial && !env.usb) throw new AndurilLightError('unsupported-browser', UNSUPPORTED_TEXT);
+    const activated = this.activated;
+    const preferred = this.preferred;
+    this.activated = false;
+    this.preferred = null;
+    if (preferred) return openAdapter(preferred, env);
+    if (singleGranted(await grantedAdapters(env))) return openAdapter('auto', env);
+    if (activated) {
+      try {
+        return await openAdapter(env.serial ? 'updi' : 'usbasp', env);
+      } catch (e) {
+        // The gesture expired before the chooser could open: ask with the connect key instead.
+        if ((e as Error).name !== 'SecurityError') throw e;
+      }
+    }
+    return openAdapter(await this.connectKey(), env);
+  }
+
+  /** Show the connect keys and wait for the user's choice. */
+  private connectKey(): Promise<Choice> {
+    return new Promise<Choice>((resolve, reject) => {
+      this.waiting = { resolve, reject };
+      this.render();
+    });
+  }
+
+  private settleWaiting(c: Choice | null): void {
+    const w = this.waiting;
+    this.waiting = null;
+    if (!w) return;
+    if (c) w.resolve(c);
+    else w.reject(new AndurilLightError('no-adapter', 'No adapter was chosen.'));
+    this.render();
+  }
+
+  private isTrusted(e: Event): boolean {
+    return testHooks?.trusted ? testHooks.trusted(e) : e.isTrusted;
+  }
+
+  private onClick(e: Event): void {
+    const btn = (e.target as Element | null)?.closest?.('button[data-action]') as HTMLButtonElement | null;
+    if (!btn || btn.disabled) return;
+    const action = btn.dataset.action;
+    switch (action) {
+      case 'connect-updi':
+      case 'connect-usbasp': {
+        const choice: Choice = action === 'connect-updi' ? 'updi' : 'usbasp';
+        if (this.waiting) this.settleWaiting(choice);
+        else if (!this.session.busy) {
+          // A connect from the widget's own key: read the light; the outcome shows here.
+          this.activated = true;
+          this.preferred = choice;
+          this.session.read().catch(() => undefined);
+        }
+        return;
+      }
+      case 'connect-cancel':
+        this.settleWaiting(null);
+        return;
+      case 'confirm-write':
+        // D9: only the user's own press writes; a click dispatched by a script does nothing.
+        if (this.isTrusted(e)) this.session.confirm();
+        return;
+      case 'confirm-cancel':
+        this.session.cancel();
+        return;
+      case 'download-backup': {
+        const h = this.session.handover();
+        if (!h) return;
+        download(h.zipName, h.zip(), 'application/zip');
+        this.session.markZipSaved();
+        return;
+      }
+      case 'start-over':
+        this.settleWaiting(null);
+        void this.session.startOver();
+        return;
+    }
+  }
+
+  private adoptStyles(): void {
+    const Sheet = (globalThis as { CSSStyleSheet?: typeof CSSStyleSheet }).CSSStyleSheet;
+    try {
+      // Constructed sheets are not subject to the host's style-src CSP.
+      const sheet = new Sheet!();
+      sheet.replaceSync(css);
+      this.shadow.adoptedStyleSheets = [sheet];
+      return;
+    } catch {
+      // older browsers (and jsdom): a <style> element
+    }
+    this.styleEl = document.createElement('style');
+    this.styleEl.textContent = css;
+  }
+
+  private onState(s: SessionState): void {
+    this.render();
+    const p = s.phase;
+    const progress = 'progress' in p ? p.progress : null;
+    const key = `${p.name}:${'section' in p ? p.section : ''}:${progress ? `${progress.done}/${progress.total}` : ''}`;
+    if (p.name === this.lastPhase && key === this.lastProgress) return;
+    this.lastPhase = p.name;
+    this.lastProgress = key;
+    this.dispatchEvent(new CustomEvent('state', {
+      detail: {
+        phase: p.name,
+        ...('section' in p ? { section: p.section } : {}),
+        ...(progress ? { done: progress.done, total: progress.total } : {}),
+        ...(p.name === 'failed' ? { code: p.code, message: p.message } : {}),
+      },
+    }));
+  }
+
+  private render(): void {
+    const html = view({
+      state: this.session.state, apis: this.apis(), waitingForConnect: !!this.waiting, busy: this.session.busy,
+    }).html;
+    this.shadow.innerHTML = html;
+    if (this.styleEl) this.shadow.prepend(this.styleEl);
+    for (const el of this.shadow.querySelectorAll<HTMLElement>('.progress-fill[data-width]')) el.style.width = `${el.dataset.width}%`;
+  }
+
+  connectedCallback(): void {
+    this.render();
+  }
+}

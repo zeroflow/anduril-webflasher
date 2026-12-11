@@ -1,7 +1,7 @@
 import type { ReleaseManifest } from '../lib/manifest';
 import { isIspMcu } from '../lib/mcu';
 import { catalogRows, filterRows, statusText, type CatalogFilter, type CatalogRow } from './catalog-model';
-import { hexUrl, readmeUrl } from './data';
+import { hexUrl, readmeUrl } from '../lib/catalog-source';
 import { html, type Raw } from './dom';
 
 

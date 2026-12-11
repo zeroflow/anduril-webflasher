@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>&lt;anduril-light&gt; example</title>
+  <!--
+    The smallest integration of <anduril-light> (docs/widget.md): one module script, one
+    element, read() and write(). A host on another site loads the module from
+    https://zeroflow.github.io/anduril-webflasher/widget/v1/anduril-light.js instead.
+  -->
+  <script type="module" src="../widget/v1/anduril-light.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    fieldset { margin: 1rem 0; }
+    label { display: block; margin: 0.4rem 0; }
+    pre { background: #f2f2f2; padding: 0.5rem; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>&lt;anduril-light&gt; example</h1>
+  <p>A host page that reads a light and writes an EEPROM image to it. Everything below the
+    widget is this page's own code.</p>
+
+  <anduril-light id="light"></anduril-light>
+
+  <fieldset>
+    <legend>Read</legend>
+    <button type="button" id="read">read the light</button>
+    <pre id="read-result">nothing read yet</pre>
+  </fieldset>
+
+  <fieldset>
+    <legend>Write an EEPROM image</legend>
+    <label>EEPROM file (Intel HEX or binary) <input type="file" id="file" accept=".hex,.eep,.bin"></label>
+    <label>made for model <input id="model" placeholder="0461" size="8"></label>
+    <label>made for build <input id="build" placeholder="2026-10-26" size="12"></label>
+    <button type="button" id="write">write</button>
+    <pre id="write-result">nothing written yet</pre>
+  </fieldset>
+
+  <fieldset>
+    <legend>Backup</legend>
+    <p id="backup">The widget hands this page every backup it reads, before any write.</p>
+  </fieldset>
+
+  <script type="module">
+    const light = document.getElementById('light');
+    const show = (id, value) => { document.getElementById(id).textContent = value; };
+    const failure = (e) => `${e.code ?? 'error'}: ${e.message}`;
+
+    document.getElementById('read').addEventListener('click', async () => {
+      try {
+        const r = await light.read();
+        show('read-result', [
+          `model ${r.model ?? 'unknown'} (${r.name ?? 'not in the catalog'}), build ${r.build ?? 'unknown'}`,
+          `${r.mcu}, serial ${r.serial ?? 'none'}`,
+          r.layout ? `settings layout: ${r.layout.fields.length} fields, ${r.layout.size} bytes from EEPROM address ${r.layout.eepStart}` : 'no settings layout for this build',
+        ].join('\n'));
+        if (r.model) document.getElementById('model').value = r.model;
+        if (r.build) document.getElementById('build').value = r.build;
+      } catch (e) {
+        show('read-result', failure(e));
+      }
+    });
+
+    document.getElementById('write').addEventListener('click', async () => {
+      const file = document.getElementById('file').files[0];
+      if (!file) return show('write-result', 'choose an EEPROM file first');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      // Intel HEX is text starting with ':'; anything else is raw bytes from EEPROM address 0.
+      const eeprom = bytes[0] === 0x3a ? new TextDecoder().decode(bytes) : bytes;
+      const madeFor = { model: document.getElementById('model').value.trim(), build: document.getElementById('build').value.trim() };
+      try {
+        const r = await light.write({ eeprom, madeFor });
+        show('write-result', r.changes.length
+          ? r.changes.map((c) => `${c.label}: ${c.from} → ${c.to}`).join('\n')
+          : 'nothing changed');
+      } catch (e) {
+        show('write-result', failure(e));
+      }
+    });
+
+    light.addEventListener('backup', (e) => {
+      const { zipName, zip } = e.detail;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([zip()], { type: 'application/zip' }));
+      a.download = zipName;
+      a.textContent = `download ${zipName}`;
+      document.getElementById('backup').replaceChildren('Backup read: ', a);
+    });
+  </script>
+</body>
+</html>
