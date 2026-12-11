@@ -18,6 +18,37 @@ export interface ManifestEntry {
   /** Path relative to the release directory, e.g. `readme/readme.fireflies-lume10.md`. */
   readme?: string;
   note?: string;
+  /** EEPROM settings layout, path relative to the release directory (add-eeprom-editor D3). */
+  layout?: string;
+  /** Why the entry has no layout (build differs, build failed, unsupported field, ...). */
+  layoutNote?: string;
+}
+
+export type FieldType = 'u8' | 'i8' | 'u16';
+
+export interface LayoutField {
+  /** C member name of Anduril's `Config`, e.g. `ramp_ceils`. */
+  name: string;
+  /** Byte offset in the struct; the EEPROM address is `eepStart + 1 + offset`. */
+  offset: number;
+  type: FieldType;
+  /** Element count; 1 for scalars. */
+  count: number;
+}
+
+/** `layouts/<name>.json` of a release (add-eeprom-editor D3). */
+export interface EepromLayout {
+  schema: 1;
+  /** EEPROM offset of the marker byte; the struct follows it. */
+  eepStart: number;
+  /** Anduril's EEP_MARKER (0xA5). */
+  marker: number;
+  /** sizeof(Config). */
+  size: number;
+  fields: LayoutField[];
+  /** The build's defaults (the `cfg` initializer) as lowercase hex, `size` bytes. */
+  defaults: string;
+  build: { commit: string; toolchain: string };
 }
 
 export interface UnmatchedHex {

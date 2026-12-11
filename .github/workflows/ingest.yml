@@ -13,6 +13,10 @@ on:
         description: 'Re-ingest even if the tag is already present'
         type: boolean
         default: false
+      layouts_only:
+        description: 'Only (re)build the EEPROM layouts of an ingested tag (needs tag)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # commit release data to main
@@ -35,15 +39,26 @@ jobs:
           cache: npm
       - run: npm ci
 
+      # Anduril clone and Atmel DFPs for the EEPROM layout builds (add-eeprom-editor D1).
+      - uses: actions/cache@v4
+        with:
+          path: .cache/layout
+          key: layout-${{ hashFiles('scripts/layout/**') }}-${{ github.run_id }}
+          restore-keys: |
+            layout-${{ hashFiles('scripts/layout/**') }}-
+            layout-
+
       - id: ingest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
           FORCE: ${{ inputs.force }}
+          LAYOUTS_ONLY: ${{ inputs.layouts_only }}
         run: |
           args=()
           [ -n "$TAG" ] && args+=(--tag "$TAG")
           [ "$FORCE" = "true" ] && args+=(--force)
+          [ "$LAYOUTS_ONLY" = "true" ] && args+=(--layouts-only)
           npx tsx scripts/ingest.ts "${args[@]}"
 
       - name: Commit release data

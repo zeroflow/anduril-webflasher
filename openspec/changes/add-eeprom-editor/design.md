@@ -145,9 +145,26 @@ MCU, model number and version string (or "none"), flash SHA-256 from the backup,
 dump (≤ 512 bytes, about 1.5 KB of text, well within URL limits), and the page version. Nothing is
 sent: the link opens GitHub's issue form, and the user submits it.
 
+### Layout results (task 1.6, 2026-12-11)
+Layouts were built with `npm run ingest -- --tag <tag> --layouts-only`, about 70 s per release
+once the DFPs were cached.
+
+| Release | Entries | With layout | Without |
+|---|---|---|---|
+| r2026-10-26 | 89 | 89 | 0 |
+| r2026-09-12 | 85 | 59 | 26, "build differs from the published hex" |
+
+The r2026-09-12 hexes name the commit `r2026-09-12-1-g66a469d`, which is not published upstream:
+it is on no branch and in no pull request ref. The container therefore falls back to the tag and the
+version string upstream would derive from the describe name (`2026-09-12+1`; `FALLBACK_TAG` /
+`FALLBACK_VERSION`). For 59 entries the result is identical to the published hex. The 26 that differ
+(attiny1616 targets such as wurkkos-ts10, sofirn-sp10-pro and the thefreeman boards) differ in 2
+bytes (`0x2924`, `0x2926` for wurkkos-ts10). The unpublished commit evidently changed them, so
+they stay read-only, as D1 intends.
+
 ## Risks / Trade-offs
 
-- [Older releases were built with an older toolchain and do not reproduce] → those entries get no
+- [Older releases were built with an older toolchain or from an unpublished commit and do not reproduce (seen for 26 entries of r2026-09-12)] → those entries get no
   layout, and the ingest output says so. Lights stay read-only rather than wrong. If it hits many
   entries, pinning an older container image per release is a follow-up.
 - [Most stock lights run vendor builds and will be read-only] → this is what we want for safety. The issue link
