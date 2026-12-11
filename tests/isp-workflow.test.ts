@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ISP_NO_MODEL_NOTICE, ISP_NO_SERIAL_NOTICE, ISP_READ_ONLY, chipIdOf, SERIAL_UNREADABLE_NOTICE, Workflow, type WorkflowDeps } from '../src/workflow/machine';
+import { ISP_NO_MODEL_NOTICE, ISP_NO_SERIAL_NOTICE, chipIdOf, recoveryNotice, SERIAL_UNREADABLE_NOTICE, Workflow, type WorkflowDeps } from '../src/workflow/machine';
 import { MemoryLibrary } from '../src/lib/library';
 import { buildBackupZip } from '../src/lib/backup';
 import { unzipSync } from 'fflate';
 import { TARGET_NOT_ANSWERING } from '../src/workflow/usbasp-programmer';
 import { fakeProgrammerFromUrl } from '../src/dev-fake';
 import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
-import { isBrowserFlashable, type ReleaseManifest } from '../src/lib/manifest';
+import { isBrowserFlashable, type ManifestEntry, type ReleaseManifest } from '../src/lib/manifest';
+import { parseIntelHex, toIntelHex } from '../src/lib/ihex';
 
 const ROOT = join(__dirname, '..', 'public');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
+const hexOf = (e: ManifestEntry) => parseIntelHex(readFileSync(join(ROOT, 'releases', manifest.tag, 'hex', e.file), 'utf8')).data;
 
 /** A flash image with an Anduril version string at 0x80. */
 function firmware(version: string, size = 0x1000): Uint8Array {
@@ -24,7 +26,7 @@ function setup(opts: FakeOptions, extra: Partial<WorkflowDeps> = {}) {
   const fake = new FakeProgrammer(opts);
   const wf = new Workflow({
     programmer: async () => fake,
-    loadHex: async () => new Uint8Array(0),
+    loadHex: async (e) => hexOf(e),
     now: () => new Date(2026, 11, 11, 7, 0, 0),
     autoBackup: true,
     ...extra,
@@ -33,29 +35,29 @@ function setup(opts: FakeOptions, extra: Partial<WorkflowDeps> = {}) {
   return { wf, fake };
 }
 
-describe('ISP lights: catalog stays download-only in stage 1 (task 2.3)', () => {
-  it('keeps attiny85 and attiny1634 entries out of browser flashing', () => {
+describe('ISP lights: catalog is flashable over a USBasp (add-isp-flashing 3.1)', () => {
+  it('offers attiny85 and attiny1634 entries for browser flashing', () => {
     const isp = manifest.entries.filter((e) => e.mcu === 'attiny85' || e.mcu === 'attiny1634');
-    expect(isp.length).toBeGreaterThan(0);
-    expect(isp.some(isBrowserFlashable)).toBe(false);
+    expect(isp).toHaveLength(59);
+    expect(isp.every((e) => e.flashable === 'isp' && isBrowserFlashable(e))).toBe(true);
   });
 
-  it('identifies an attiny85 light as not flashable in the browser, with model and date', async () => {
+  it('identifies an attiny85 light with model 0111, and selects its hex', async () => {
     const t = setup({ mcu: 'attiny85', flash: firmware('0111.2025-01-01') });
     await t.wf.connect();
-    expect(t.wf.state.identification).toMatchObject({ kind: 'not-flashable', version: { modelNumber: '0111', buildDate: '2025-01-01' }, entry: { modelNumber: '0111' } });
-    expect(t.wf.state.selected).toBeNull();
-    expect(t.wf.choices()).toEqual([]);
+    expect(t.wf.state.identification).toMatchObject({ kind: 'identified', version: { modelNumber: '0111', buildDate: '2025-01-01' }, entry: { modelNumber: '0111' } });
+    expect(t.wf.state.selected?.modelNumber).toBe('0111');
+    expect(t.wf.choices().length).toBeGreaterThan(0);
+    expect(t.wf.choices().every((e) => e.mcu === 'attiny85')).toBe(true);
   });
 
   it('identifies the legacy version string of the spike light (0113, attiny1634)', async () => {
     const t = setup({ mcu: 'attiny1634', flash: firmware('202112130113') });
     await t.wf.connect();
-    expect(t.wf.state.identification).toMatchObject({ kind: 'not-flashable', version: { modelNumber: '0113', buildDate: '2021-12-13' } });
+    expect(t.wf.state.identification).toMatchObject({ kind: 'identified', version: { modelNumber: '0113', buildDate: '2021-12-13' } });
     expect(t.wf.state.backup?.modelNumber).toBe('0113');
   });
 });
-
 
 describe('ISP lights: read path on the fake (task 4.2)', () => {
   it('backs up flash, EEPROM, fuses and lock, without a user row', async () => {
@@ -115,30 +117,10 @@ describe('ISP lights: read path on the fake (task 4.2)', () => {
     await expect(library.rename('attiny1634:model-0113', 'D4v2')).rejects.toThrow(/cannot be named/);
   });
 
-  it('reports a read-protected light as locked and offers no erase', async () => {
-    const t = setup({ mcu: 'attiny85', locked: true });
-    await t.wf.connect();
-    expect(t.wf.state.phase).toEqual({ name: 'locked', protocol: 'isp', family: undefined, nvm: undefined });
-    expect(t.wf.state.backup).toBeNull();
-    await expect(t.wf.confirmEraseLocked()).rejects.toThrow(ISP_READ_ONLY);
-    expect(t.fake.log).not.toContain('chipErase');
-  });
-
   it('reports a target that does not answer with the pogo hint', async () => {
     const t = setup({ mcu: 'attiny1634', absent: true });
     await t.wf.connect();
     expect(t.wf.state.phase).toEqual({ name: 'no-device', error: TARGET_NOT_ANSWERING, protocol: 'isp' });
-  });
-
-  it('offers neither flashing nor restore', async () => {
-    const t = setup({ mcu: 'attiny85', flash: firmware('0111.2025-01-01') });
-    await t.wf.connect();
-    expect(t.wf.flashBlocker()).toBe(ISP_READ_ONLY);
-    await expect(t.wf.flash()).rejects.toThrow(ISP_READ_ONLY);
-    await expect(t.wf.restoreSessionBackup()).rejects.toThrow(ISP_READ_ONLY);
-    const zip = buildBackupZip(t.wf.state.backup!);
-    await expect(t.wf.restoreFile(zip.name, zip.bytes)).rejects.toThrow(ISP_READ_ONLY);
-    expect(t.fake.log.some((l) => l.startsWith('write') || l === 'chipErase')).toBe(false);
   });
 
   it('saves a backup ZIP with flash, EEPROM, fuses and lock hex files', async () => {
@@ -150,6 +132,246 @@ describe('ISP lights: read path on the fake (task 4.2)', () => {
   });
 });
 
+const LIGHT_0273 = () => firmware('0273.2024-04-20', 0x4000);
+
+describe('ISP lights: flash and verify (add-isp-flashing 2.1)', () => {
+  it('flashes an identified attiny1634 light, verifies it and reports the fuses unchanged', async () => {
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273(), eeprom: new Uint8Array([9, 9]), fuses: new Uint8Array([0xe2, 0xde, 0xff]) });
+    await t.wf.connect();
+    expect(t.wf.state.selected?.modelNumber).toBe('0273');
+    expect(t.wf.flashBlocker()).toBeNull();
+    await t.wf.flash();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'update', entry: { modelNumber: '0273' } }, fusesUnchanged: true });
+    const hex = hexOf(t.wf.state.selected!);
+    expect(t.fake.flashImage().subarray(0, hex.length)).toEqual(hex);
+    expect(t.fake.flashImage().subarray(hex.length).every((b) => b === 0xff)).toBe(true);
+    expect(t.fake.region('eeprom').every((b) => b === 0xff)).toBe(true); // chip erase clears the settings
+    expect(t.fake.region('fuses')).toEqual(new Uint8Array([0xe2, 0xde, 0xff]));
+    expect(t.fake.log.filter((l) => l.startsWith('write')).every((l) => l.endsWith(' 32'))).toBe(true);
+  });
+
+  it('reports the first differing offset when the read-back differs', async () => {
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() });
+    await t.wf.connect();
+    t.fake.corruptWrites = true;
+    await t.wf.flash();
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'verify', error: expect.stringMatching(/^Verify failed at flash offset 0x0:/) });
+  });
+
+  it('restores the session backup after a failed verify without asking', async () => {
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() });
+    await t.wf.connect();
+    t.fake.corruptWrites = true;
+    await t.wf.flash();
+    t.fake.corruptWrites = false;
+    await t.wf.restoreSessionBackup();
+    expect(t.wf.state.restorePending).toBeNull();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore', label: 'backup from this session' } });
+    expect(t.fake.flashImage()).toEqual(LIGHT_0273());
+  });
+});
+
+describe('ISP lights: restore asks for stored and file backups (add-isp-flashing 2.2)', () => {
+  it('asks before restoring a stored state of the model group, naming the source', async () => {
+    const library = new MemoryLibrary();
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library });
+    await t.wf.connect();
+    await t.wf.flash();
+    const before = t.wf.state.library!.states.at(-1)!;
+    await t.wf.restoreState(before.contentId);
+    expect(t.wf.state.restorePending).toEqual({
+      label: expect.stringMatching(/^stored backup of /),
+      backupChip: 'stored backup of model 0273',
+      connectedChip: 'the connected light',
+      unknownOrigin: true,
+    });
+    expect(t.wf.state.restorePending!.backupChip).not.toMatch(/unknown serial/);
+    expect(t.wf.state.phase.name).toBe('verified'); // nothing written yet
+    await t.wf.confirmRestore();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(LIGHT_0273());
+  });
+
+  it('asks before restoring a backup ZIP and a flash hex file, naming the file', async () => {
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() });
+    await t.wf.connect();
+    const zip = buildBackupZip(t.wf.state.backup!);
+    await t.wf.restoreFile(zip.name, zip.bytes);
+    expect(t.wf.state.restorePending).toMatchObject({ label: zip.name, backupChip: `file ${zip.name}`, unknownOrigin: true });
+    t.wf.cancelRestore();
+    const hexName = '0273_attiny1634_20261211-070000_flash.hex';
+    await t.wf.restoreFile(hexName, new TextEncoder().encode(toIntelHex(LIGHT_0273())));
+    expect(t.wf.state.restorePending).toMatchObject({ label: hexName, backupChip: `file ${hexName}`, unknownOrigin: true });
+    expect(t.fake.log.some((l) => l.startsWith('write') || l === 'chipErase')).toBe(false);
+    t.wf.cancelRestore();
+    expect(t.fake.log.some((l) => l.startsWith('write') || l === 'chipErase')).toBe(false);
+  });
+});
+
+describe('ISP lights: recovery after a failed write and a reconnect (add-isp-flashing 2.4)', () => {
+  it('starts a new session, lists the pre-write backup in the model group and restores it after confirmation', async () => {
+    const library = new MemoryLibrary();
+    let clock = new Date(2026, 11, 11, 7, 0, 0);
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library, now: () => clock });
+    await t.wf.connect();
+    const before = t.wf.state.library!.current!;
+    t.fake.failWriteAfter = 100; // the pogo adapter slips after 100 pages (past the version string)
+    await t.wf.flash();
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+    expect(t.fake.flashImage()).not.toEqual(LIGHT_0273());
+
+    clock = new Date(2026, 11, 11, 7, 5, 0);
+    await t.wf.connect();
+    expect(t.wf.state.backup!.createdAt).toEqual(clock); // a new backup of the half-written light
+    expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0273');
+    const ids = t.wf.state.library!.states.map((st) => st.contentId);
+    expect(ids).toContain(before);
+    expect(t.wf.state.library!.current).not.toBe(before);
+
+    await t.wf.restoreState(before);
+    expect(t.wf.state.restorePending).toMatchObject({ backupChip: 'stored backup of model 0273', unknownOrigin: true });
+    await t.wf.confirmRestore();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(LIGHT_0273());
+  });
+});
+
+describe('ISP lights: the pre-write model group stays linked after a failed write (add-isp-flashing D4)', () => {
+  async function failedThenReconnected(failAfter: number, other?: string) {
+    const library = new MemoryLibrary();
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library });
+    await t.wf.connect();
+    const before = t.wf.state.library!.current!;
+    if (other) {
+      t.wf.select(manifest.entries.find((e) => e.modelNumber === other)!);
+      t.wf.confirmOtherModel();
+    }
+    t.fake.failWriteAfter = failAfter;
+    await t.wf.flash();
+    expect(t.wf.state.recovery).toEqual({ chipId: 'attiny1634:model-0273', mcu: 'attiny1634', modelNumber: '0273' });
+    await t.wf.connect();
+    return { ...t, library, before };
+  }
+
+  it('lists the earlier backup when the write failed before the version string (no model number now)', async () => {
+    const t = await failedThenReconnected(3); // version string of 0273 is at offset 112, page 3
+    expect(t.wf.state.backup!.modelNumber).toBeNull();
+    expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0273');
+    expect(t.wf.state.library!.states.map((st) => st.contentId)).toContain(t.before);
+    expect(t.wf.state.notice?.text).toBe(`${ISP_NO_MODEL_NOTICE} ${recoveryNotice('0273')}`);
+    await t.wf.restoreState(t.before);
+    await t.wf.confirmRestore();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(LIGHT_0273());
+    expect(t.wf.state.recovery).toBeNull();
+  });
+
+  it('lists the earlier backup when another model was being flashed, and stores the new backup in its own group', async () => {
+    const t = await failedThenReconnected(100, '0264');
+    expect(t.wf.state.backup!.modelNumber).toBe('0264');
+    expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0273');
+    expect(t.wf.state.library!.states.map((st) => st.contentId)).toContain(t.before);
+    expect(t.wf.state.library!.stored).toBe('added');
+    expect(await t.library.states('attiny1634:model-0264')).toHaveLength(1);
+    expect(t.wf.state.notice?.text).toBe(recoveryNotice('0273'));
+  });
+
+  it('ends after a verified write, and shows the light\'s own group again', async () => {
+    const t = await failedThenReconnected(100, '0264');
+    await t.wf.flash(); // 0264 is selected by identification of the half-written light
+    expect(t.wf.state.phase.name).toBe('verified');
+    expect(t.wf.state.recovery).toBeNull();
+    expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0264');
+  });
+
+  it('ends on start over and when a light with another MCU connects', async () => {
+    const t = await failedThenReconnected(3);
+    await t.wf.startOver();
+    expect(t.wf.state.recovery).toBeNull();
+    const u = await failedThenReconnected(3);
+    (u.wf as unknown as { deps: WorkflowDeps }).deps.programmer = async () => new FakeProgrammer({ mcu: 'attiny85', flash: firmware('0111.2025-01-01') });
+    await u.wf.connect();
+    expect(u.wf.state.recovery).toBeNull();
+    expect(u.wf.state.library?.chip?.chipId ?? null).not.toBe('attiny1634:model-0273');
+  });
+
+  it('keeps the group of the first failure when a second write fails too', async () => {
+    const t = await failedThenReconnected(100, '0264');
+    t.fake.failWriteAfter = 100;
+    await t.wf.flash();
+    expect(t.wf.state.recovery?.modelNumber).toBe('0273');
+  });
+
+  it('sets no recovery group on UPDI lights', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny1616', flash: firmware('0631.2025-01-01') });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    await wf.connect();
+    fake.failWriteAfter = 5;
+    await wf.flash();
+    expect(wf.state.recovery).toBeNull();
+  });
+});
+
+describe('ISP lights: unlocking a locked light (add-isp-flashing 2.3)', () => {
+  it('erases after confirmation, reads the lock bits as unlocked and offers flashing without a backup', async () => {
+    const t = setup({ mcu: 'attiny85', locked: true });
+    await t.wf.connect();
+    expect(t.wf.state.phase).toEqual({ name: 'locked', protocol: 'isp', family: undefined, nvm: undefined });
+    expect(t.wf.state.backup).toBeNull();
+    await t.wf.confirmEraseLocked();
+    expect(t.fake.log).toContain('chipErase');
+    expect(t.wf.state).toMatchObject({ phase: { name: 'ready' }, lockedPath: true, backup: null, device: { mcu: 'attiny85', serial: null }, notice: null });
+    expect(t.wf.state.library).toBeNull();
+    t.wf.select(manifest.entries.find((e) => e.modelNumber === '0111')!);
+    expect(t.wf.flashBlocker()).toBeNull();
+    await t.wf.flash();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', fusesUnchanged: null });
+  });
+
+  it('fails when the lock bits still prevent reading after the erase', async () => {
+    const t = setup({ mcu: 'attiny85', locked: true });
+    await t.wf.connect();
+    t.fake.eraseKeepsLock = true;
+    await t.wf.confirmEraseLocked();
+    expect(t.wf.state.phase).toEqual({ name: 'no-device', protocol: 'isp', error: expect.stringMatching(/^Erase failed: the lock bits still prevent reading \(lock byte 0xfc\)/) });
+    expect(t.wf.state.lockedPath).toBe(false);
+  });
+
+  it('writes nothing when the user declines', async () => {
+    const t = setup({ mcu: 'attiny85', locked: true });
+    await t.wf.connect();
+    t.wf.declineEraseLocked();
+    expect(t.wf.state.notice?.text).toMatch(/Nothing was written/);
+    expect(t.fake.log).not.toContain('chipErase');
+  });
+});
+
+describe('FakeProgrammer in ISP mode writes (add-isp-flashing 1.3)', () => {
+  it('erases flash, EEPROM and the lock byte to FF and writes pages', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny1634', flash: firmware('0273.2024-04-20'), eeprom: new Uint8Array([1, 2]), lock: 0xfc, locked: true });
+    await fake.connect();
+    await fake.chipErase();
+    expect(fake.locked).toBe(false);
+    expect(fake.region('flash').every((b) => b === 0xff)).toBe(true);
+    expect(fake.region('eeprom').every((b) => b === 0xff)).toBe(true);
+    expect(fake.region('lock')).toEqual(new Uint8Array([0xff]));
+    await fake.writeFlashPage(0x20, new Uint8Array(32).fill(0x42));
+    expect(fake.flashImage().subarray(0x20, 0x40).every((b) => b === 0x42)).toBe(true);
+  });
+
+  it('keeps the lock byte with eraseKeepsLock, and still reads signature and lock while locked', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny85', locked: true });
+    fake.eraseKeepsLock = true;
+    await fake.connect();
+    await fake.chipErase();
+    expect(fake.locked).toBe(true);
+    expect(await fake.readSignature()).toEqual(new Uint8Array([0x1e, 0x93, 0x0b]));
+    expect(await fake.readSection('lock', 'attiny85', 0, 1)).toEqual(new Uint8Array([0xfc]));
+    await expect(fake.readSection('flash', 'attiny85', 0, 1)).rejects.toThrow(/locked/);
+  });
+});
+
 describe('dev path ?fake=<isp mcu> (task 4.1)', () => {
   it('walks connect, backup and identify for ?fake=attiny85&model=0111&date=2025-01-01', async () => {
     const programmer = fakeProgrammerFromUrl('?fake=attiny85&model=0111&date=2025-01-01')!;
@@ -158,7 +380,7 @@ describe('dev path ?fake=<isp mcu> (task 4.1)', () => {
     await wf.connect();
     expect(wf.state.device?.mcu).toBe('attiny85');
     expect(wf.state.backup?.sections.lock).toBeDefined();
-    expect(wf.state.identification).toMatchObject({ kind: 'not-flashable', version: { modelNumber: '0111' } });
+    expect(wf.state.identification).toMatchObject({ kind: 'identified', version: { modelNumber: '0111' } });
   });
 
   it('accepts a legacy version string for ?fake=attiny1634', async () => {
@@ -166,6 +388,6 @@ describe('dev path ?fake=<isp mcu> (task 4.1)', () => {
     const wf = new Workflow({ programmer, loadHex: async () => new Uint8Array(0), autoBackup: true });
     wf.setManifest(manifest);
     await wf.connect();
-    expect(wf.state.identification).toMatchObject({ kind: 'not-flashable', version: { modelNumber: '0113', buildDate: '2021-12-13' } });
+    expect(wf.state.identification).toMatchObject({ kind: 'identified', version: { modelNumber: '0113', buildDate: '2021-12-13' } });
   });
 });

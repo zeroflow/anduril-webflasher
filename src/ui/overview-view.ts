@@ -64,13 +64,11 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
           chipId: c.chipId,
           pendingDelete: p?.kind === 'state' ? p.contentId : null,
           caption: `Stored states of ${label}`,
-          ...(conn ? { ...(conn.readOnly ? {} : { restore: conn.canRestore ? 'enabled' as const : 'disabled' as const }), current: conn.current } : {}),
+          ...(conn ? { restore: conn.canRestore ? 'enabled' as const : 'disabled' as const, current: conn.current } : {}),
         })
         : html`<p class="muted">No backups of this light are stored.</p>`}
-    ${conn?.readOnly
-      ? html`<p class="hint">This light is connected through a USBasp. Restoring a backup to it is not supported yet; download a backup and write it with avrdude.</p>`
-      : conn
-      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}</p>`
+    ${conn
+      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${group ? ' The page asks first, because it cannot tell which light of this model a backup was taken from.' : ''}${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}</p>`
       : group ? '' : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
     <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">${group ? 'delete these backups' : 'delete this light'}</button></p>
     ${p?.kind === 'chip' ? html`<div class="confirm" role="alert">

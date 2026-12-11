@@ -1,5 +1,5 @@
 /**
- * USBasp programmer over WebUSB (change add-isp-usbasp, design D4). Stage 1: read only.
+ * USBasp programmer over WebUSB (change add-isp-usbasp, design D4; writes: add-isp-flashing).
  *
  * Written from the USBasp protocol (vendor control requests), not from avrdude's or the
  * USBasp firmware's code. Behaviour of the old Hank-kit firmware measured in the spike
@@ -7,7 +7,7 @@
  * target needs a pause after CONNECT before ENABLEPROG succeeds.
  */
 import type { Mcu } from '../lib/mcu';
-import { MEMORY_MAPS, regionOf, type Section } from './memory-map';
+import { MEMORY_MAPS, mcuForSignature, regionOf, type Section } from './memory-map';
 import { AdapterError, NoDeviceError, type ConnectResult, type Programmer } from './programmer';
 
 export const USBASP_VENDOR_ID = 0x16c0;
@@ -20,6 +20,7 @@ export const REQ = {
   TRANSMIT: 3,
   READFLASH: 4,
   ENABLEPROG: 5,
+  WRITEFLASH: 6,
   READEEPROM: 7,
   SETISPSCK: 10,
   GETCAPABILITIES: 127,
@@ -29,6 +30,16 @@ export const REQ = {
 export const READ_BLOCK = 200;
 /** Pause after CONNECT, then the retry pauses before ENABLEPROG (spike: 0 ms failed, 20 ms worked). */
 export const ENABLE_PAUSES_MS = [50, 100, 300] as const;
+
+/** WRITEFLASH block flags (high byte of wIndex, low nibble). */
+export const BLOCKFLAG = { FIRST: 1, LAST: 2 } as const;
+
+/**
+ * Pause after the chip erase instruction (add-isp-flashing D1): datasheet tWD_ERASE
+ * (attiny85 4.5 ms, attiny1634 9 ms) with margin. Unknown parts get the longer one.
+ */
+export const ERASE_PAUSE_MS: Partial<Record<Mcu, number>> = { attiny85: 10, attiny1634: 20 };
+const ERASE_PAUSE_DEFAULT_MS = 20;
 
 /** What the driver uses of a WebUSB `USBDevice` (kept minimal so tests can mock it). */
 export interface UsbDeviceLike {
@@ -43,6 +54,10 @@ export interface UsbDeviceLike {
     setup: { requestType: 'vendor'; recipient: 'device'; request: number; value: number; index: number },
     length: number,
   ): Promise<{ status: string; data?: DataView }>;
+  controlTransferOut(
+    setup: { requestType: 'vendor'; recipient: 'device'; request: number; value: number; index: number },
+    data: Uint8Array,
+  ): Promise<{ status: string; bytesWritten: number }>;
 }
 
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -117,6 +132,21 @@ export class UsbaspTransport {
     return out;
   }
 
+  /**
+   * WRITEFLASH of one whole page at byte address `address` (add-isp-flashing D2): wValue is the
+   * address, wIndex low byte the page size, high byte the block flags FIRST | LAST plus the page
+   * size bits 8–11 in the upper nibble. With LAST the firmware writes the page and waits for it.
+   */
+  async writeFlashPage(address: number, page: Uint8Array): Promise<void> {
+    if (address < 0 || address + page.length > 0x10000) throw new Error('Addresses above 64 KiB need SETLONGADDRESS (not needed for attiny85/1634)');
+    const size = page.length;
+    const index = (size & 0xff) | (((BLOCKFLAG.FIRST | BLOCKFLAG.LAST) + ((size & 0xf00) >> 4)) << 8);
+    const r = await this.device.controlTransferOut(
+      { requestType: 'vendor', recipient: 'device', request: REQ.WRITEFLASH, value: address, index }, page);
+    if (r.status !== 'ok') throw new Error(`USBasp flash write at 0x${address.toString(16)} failed (${r.status})`);
+    if (r.bytesWritten !== size) throw new Error(`Short flash write at 0x${address.toString(16)} (${r.bytesWritten}/${size} bytes)`);
+  }
+
   /** GETCAPABILITIES; null when the firmware does not support it (old firmware: empty `ok`). */
   async capabilities(): Promise<number | null> {
     try {
@@ -145,6 +175,7 @@ const ISP = {
   hfuse: [0x58, 0x08, 0x00, 0x00] as const,
   efuse: [0x50, 0x08, 0x00, 0x00] as const,
   lock: [0x58, 0x00, 0x00, 0x00] as const,
+  chipErase: [0xac, 0x80, 0x00, 0x00] as const,
 };
 
 /**
@@ -162,9 +193,13 @@ export class UsbaspProgrammer implements Programmer {
   readonly protocol = 'isp' as const;
   readonly usb: UsbaspTransport;
   private readonly platform: string | undefined;
+  private readonly sleep: (ms: number) => Promise<void>;
+  /** The connected part, from its signature (null before connect or for an unknown part). */
+  private mcu: Mcu | null = null;
 
   constructor(device: UsbDeviceLike, opts: { sleep?: (ms: number) => Promise<void>; platform?: string } = {}) {
-    this.usb = new UsbaspTransport(device, opts.sleep);
+    this.sleep = opts.sleep ?? sleepMs;
+    this.usb = new UsbaspTransport(device, this.sleep);
     this.platform = opts.platform;
   }
 
@@ -187,6 +222,7 @@ export class UsbaspProgrammer implements Programmer {
   async readSignature(): Promise<Uint8Array> {
     const sig = new Uint8Array(3);
     for (let i = 0; i < 3; i++) sig[i] = await this.usb.transmit(...ISP.signature(i));
+    this.mcu = mcuForSignature(sig);
     return sig;
   }
 
@@ -213,12 +249,26 @@ export class UsbaspProgrammer implements Programmer {
     return null;
   }
 
+  /**
+   * Chip erase as avrdude does it on a USBasp (add-isp-flashing D1): the erase instruction,
+   * the erase pause, then programming mode again with the connect retries. Clears flash,
+   * EEPROM (EESAVE not programmed) and the lock bits; fuses stay.
+   */
   async chipErase(): Promise<void> {
-    throw new Error('Erasing ISP lights is not supported yet.');
+    await this.usb.transmit(...ISP.chipErase);
+    await this.sleep((this.mcu && ERASE_PAUSE_MS[this.mcu]) ?? ERASE_PAUSE_DEFAULT_MS);
+    if (!(await this.usb.enterProgmode())) throw new NoDeviceError(TARGET_NOT_ANSWERING);
   }
 
-  async writeFlashPage(): Promise<void> {
-    throw new Error('Flashing ISP lights is not supported yet.');
+  /** Write one whole flash page; `address` is the byte address in flash (page aligned). */
+  async writeFlashPage(address: number, page: Uint8Array): Promise<void> {
+    if (!this.mcu) throw new Error('No supported ISP part connected');
+    const pageSize = MEMORY_MAPS[this.mcu].flashPageSize;
+    if (page.length !== pageSize || address % pageSize !== 0) {
+      throw new Error(`${this.mcu} flash pages are ${pageSize} bytes at page-aligned addresses (got ${page.length} bytes at 0x${address.toString(16)})`);
+    }
+    if (address + pageSize > MEMORY_MAPS[this.mcu].regions.flash.size) throw new Error(`Page at 0x${address.toString(16)} is outside the ${this.mcu} flash`);
+    await this.usb.writeFlashPage(address, page);
   }
 
   /** Always releases the ISP lines and the device, even after a failure. */

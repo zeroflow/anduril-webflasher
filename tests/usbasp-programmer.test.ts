@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isReadProtected, platformKind, REQ, TARGET_NOT_ANSWERING, USBASP_BUSY, UsbaspProgrammer, UsbaspTransport,
+  BLOCKFLAG, isReadProtected, platformKind, REQ, TARGET_NOT_ANSWERING, USBASP_BUSY, UsbaspProgrammer, UsbaspTransport,
   usbaspDriverNote, usbaspOpenError, grantedUsbasps, type UsbDeviceLike,
 } from '../src/workflow/usbasp-programmer';
 import { AdapterError, NoDeviceError } from '../src/workflow/programmer';
 
-interface Call { request: number; value: number; index: number; length: number }
+interface Call { request: number; value: number; index: number; length: number; out?: Uint8Array }
 
 /**
  * A USBasp with an ISP target behind it, answering like the old Hank-kit firmware
@@ -29,6 +29,11 @@ class MockUsbasp implements UsbDeviceLike {
   failAt: number | null = null;
   openError: Error | null = null;
   claimError: Error | null = null;
+  /** Answer of WRITEFLASH: status and how many bytes were taken (default all). */
+  writeStatus = 'ok';
+  writeShort = false;
+  /** Order of requests and pauses, when a test records them together. */
+  trace: string[] = [];
 
   async open() { if (this.openError) throw this.openError; this.opened = true; }
   async close() { this.opened = false; }
@@ -36,9 +41,19 @@ class MockUsbasp implements UsbDeviceLike {
   async claimInterface() { if (this.claimError) throw this.claimError; this.claimed = true; }
   async releaseInterface() { this.claimed = false; }
 
+  async controlTransferOut(setup: { request: number; value: number; index: number }, data: Uint8Array) {
+    if (this.failAt !== null && this.calls.length === this.failAt) throw Object.assign(new Error('A transfer error has occurred.'), { name: 'NetworkError' });
+    this.calls.push({ request: setup.request, value: setup.value, index: setup.index, length: data.length, out: new Uint8Array(data) });
+    this.trace.push(`out ${setup.request}`);
+    if (setup.request !== REQ.WRITEFLASH) return { status: 'stall', bytesWritten: 0 };
+    if (this.writeStatus === 'ok' && !this.writeShort) this.flash.set(data, setup.value);
+    return { status: this.writeStatus, bytesWritten: this.writeShort ? data.length - 1 : data.length };
+  }
+
   async controlTransferIn(setup: { request: number; value: number; index: number }, length: number) {
     if (this.failAt !== null && this.calls.length === this.failAt) throw Object.assign(new Error('A transfer error has occurred.'), { name: 'NetworkError' });
     this.calls.push({ request: setup.request, value: setup.value, index: setup.index, length });
+    this.trace.push(setup.request === REQ.TRANSMIT ? `transmit ${(setup.value & 0xff).toString(16)} ${(setup.value >> 8).toString(16)}` : `in ${setup.request}`);
     const ok = (bytes: number[]) => ({ status: 'ok', data: new DataView(new Uint8Array(bytes).buffer) });
     switch (setup.request) {
       case REQ.CONNECT: case REQ.DISCONNECT: case REQ.SETISPSCK: return ok([]);
@@ -55,6 +70,7 @@ class MockUsbasp implements UsbDeviceLike {
         else if (b0 === 0x58 && b1 === 0x08) v = this.fuses.h;
         else if (b0 === 0x50 && b1 === 0x08) v = this.fuses.e;
         else if (b0 === 0x58 && b1 === 0x00) v = this.lock;
+        else if (b0 === 0xac && b1 === 0x80) { this.flash.fill(0xff); this.eeprom.fill(0xff); this.lock = 0xff; }
         return ok([0, b0, b1, v]);
       }
       case REQ.READFLASH: return ok([...this.flash.subarray(setup.value, setup.value + length)]);
@@ -112,6 +128,35 @@ describe('UsbaspTransport (task 3.1)', () => {
     const d = new MockUsbasp();
     d.capabilities = [0x01, 0x00, 0x00, 0x00];
     expect(await new UsbaspTransport(d).capabilities()).toBe(1);
+  });
+
+  it('packs WRITEFLASH for an attiny85 page (64 B): address in wValue, size and FIRST|LAST in wIndex', async () => {
+    const d = new MockUsbasp();
+    const page = new Uint8Array(64).fill(0x5a);
+    await new UsbaspTransport(d).writeFlashPage(0x1fc0, page);
+    expect(d.calls).toEqual([{ request: 6, value: 0x1fc0, index: 0x0340, length: 64, out: page }]);
+    expect(BLOCKFLAG.FIRST | BLOCKFLAG.LAST).toBe(3);
+  });
+
+  it('packs WRITEFLASH for an attiny1634 page (32 B)', async () => {
+    const d = new MockUsbasp();
+    await new UsbaspTransport(d).writeFlashPage(0x3fe0, new Uint8Array(32));
+    expect(d.calls[0]).toMatchObject({ request: 6, value: 0x3fe0, index: 0x0320, length: 32 });
+  });
+
+  it('puts page size bits 8–11 in the upper nibble of the flags byte', async () => {
+    const d = new MockUsbasp();
+    await new UsbaspTransport(d).writeFlashPage(0, new Uint8Array(0x100));
+    expect(d.calls[0].index).toBe(0x1300);
+  });
+
+  it('throws on a failed or short flash write', async () => {
+    const d = new MockUsbasp();
+    d.writeStatus = 'stall';
+    await expect(new UsbaspTransport(d).writeFlashPage(0x40, new Uint8Array(64))).rejects.toThrow(/flash write at 0x40 failed \(stall\)/);
+    const d2 = new MockUsbasp();
+    d2.writeShort = true;
+    await expect(new UsbaspTransport(d2).writeFlashPage(0x40, new Uint8Array(64))).rejects.toThrow(/Short flash write at 0x40 \(63\/64 bytes\)/);
   });
 
   it('throws on a stalled request', async () => {
@@ -185,10 +230,52 @@ describe('UsbaspProgrammer (task 3.2)', () => {
     await expect(p.readSection('flash', 'attiny1634', 0, 0x4000)).rejects.toThrow(/transfer error/);
   });
 
-  it('does not write in stage 1', async () => {
-    const p = new UsbaspProgrammer(new MockUsbasp(), { sleep: noSleep });
-    await expect(p.chipErase()).rejects.toThrow(/not supported yet/);
-    await expect(p.writeFlashPage()).rejects.toThrow(/not supported yet/);
+  it('chip erase: erase instruction, erase pause, then CONNECT and ENABLEPROG again (attiny1634: 20 ms)', async () => {
+    const d = new MockUsbasp();
+    const p = new UsbaspProgrammer(d, { sleep: async (ms) => { d.trace.push(`sleep ${ms}`); } });
+    await p.connect();
+    d.trace = [];
+    await p.chipErase();
+    expect(d.trace).toEqual(['transmit ac 80', 'sleep 20', `in ${REQ.CONNECT}`, 'sleep 50', `in ${REQ.ENABLEPROG}`]);
+    expect(d.flash.every((b) => b === 0xff)).toBe(true);
+  });
+
+  it('chip erase pauses 10 ms on an attiny85', async () => {
+    sleeps.length = 0;
+    const d = new MockUsbasp();
+    d.signature = [0x1e, 0x93, 0x0b];
+    const p = new UsbaspProgrammer(d, { sleep: recordSleep });
+    await p.connect();
+    sleeps.length = 0;
+    await p.chipErase();
+    expect(sleeps).toEqual([10, 50]);
+  });
+
+  it('reports a target that stops answering after the erase as NoDeviceError', async () => {
+    const d = new MockUsbasp();
+    const p = new UsbaspProgrammer(d, { sleep: noSleep });
+    await p.connect();
+    d.enableAnswers = [1];
+    const err = await p.chipErase().catch((e) => e);
+    expect(err).toBeInstanceOf(NoDeviceError);
+    expect(err.message).toBe(TARGET_NOT_ANSWERING);
+  });
+
+  it('writes whole pages of the connected part and refuses other sizes or unaligned addresses', async () => {
+    const d = new MockUsbasp();
+    const p = new UsbaspProgrammer(d, { sleep: noSleep });
+    await p.connect();
+    const page = new Uint8Array(32).map((_, i) => i);
+    await p.writeFlashPage(0x20, page);
+    expect(d.flash.subarray(0x20, 0x40)).toEqual(page);
+    expect(d.calls.at(-1)).toMatchObject({ request: REQ.WRITEFLASH, value: 0x20, index: 0x0320 });
+    await expect(p.writeFlashPage(0, new Uint8Array(64))).rejects.toThrow(/attiny1634 flash pages are 32 bytes/);
+    await expect(p.writeFlashPage(0x10, page)).rejects.toThrow(/page-aligned/);
+    await expect(p.writeFlashPage(0x4000, page)).rejects.toThrow(/outside/);
+  });
+
+  it('refuses to write before a supported part is connected', async () => {
+    await expect(new UsbaspProgrammer(new MockUsbasp(), { sleep: noSleep }).writeFlashPage(0, new Uint8Array(32))).rejects.toThrow(/No supported ISP part/);
   });
 
   it('always sends DISCONNECT and releases the device, even when the device is gone', async () => {

@@ -44,7 +44,9 @@ ISP lights (attiny85, attiny1634 over a USBasp) have no serial number, so their 
 kept by model instead: one entry per MCU and model number found in the flash, named after
 the model as in the readout (e.g. "hank noctigon-dm11-boost"), which can hold backups of
 several lights and has no name of its own. A backup
-without a model number is only offered as ZIP.
+without a model number is only offered as ZIP. Restoring a stored state or a file onto an ISP
+light always asks first, since the page cannot tell which light it came from; every reconnect
+of an ISP light starts a new session with a new backup.
 
 **Backups in this browser**, below the wizard, lists every stored light with its name (or
 MCU) as heading and MCU, serial number, number of states and last seen in aligned columns,
@@ -72,16 +74,16 @@ Privacy: serial numbers, chip names and backup data stay in your browser. The pa
 sends them anywhere; they only leave the browser in files you download.
 
 The catalog lists every hex of each ingested release with model number, MCU and name from the
-release's `MODELS` file. Lights with ISP-only MCUs (attiny85, attiny1634) are download-only
-for flashing: the page can back them up and identify their firmware over a USBasp
-(experimental, WebUSB), but flash them with avrdude.
+release's `MODELS` file. Lights with ISP MCUs (attiny85, attiny1634) are flashed over a USBasp
+(experimental, WebUSB) with the same backup, flash, verify and restore steps as UPDI lights;
+avrdude remains an alternative.
 
 | MCU        | Interface | In-browser flashing                          |
 |------------|-----------|----------------------------------------------|
 | attiny1616 | UPDI      | yes                                          |
 | avr32dd20  | UPDI      | yes                                          |
-| attiny1634 | ISP       | download only; backup over USBasp (experimental) |
-| attiny85   | ISP       | download only; backup over USBasp (experimental) |
+| attiny1634 | ISP       | yes, over a USBasp (experimental)            |
+| attiny85   | ISP       | yes, over a USBasp (experimental)            |
 
 ### Look
 
@@ -106,8 +108,8 @@ and **dark**. The choice is stored in the browser and applied before the page fi
 - For UPDI lights, a serial UPDI adapter: a USB-serial adapter with a 1k–4.7k resistor
   between TX and RX, or a ready-made one such as the thefreeman UPDI pogo adapter.
 - For ISP lights (attiny85, attiny1634), a USBasp such as the classic Hank/Emisar kit, and a
-  browser with WebUSB (Chrome, Edge). It reads backups and identifies firmware (experimental);
-  flashing ISP lights still needs avrdude. A USBasp cannot flash UPDI lights. Browser access:
+  browser with WebUSB (Chrome, Edge). It backs up, flashes and verifies ISP lights
+  (experimental); avrdude remains an alternative. A USBasp cannot flash UPDI lights. Browser access:
   WinUSB driver via Zadig on Windows (avrdude 7+ keeps working, avrdude 6 does not), the udev rule
   `SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"`
   on Linux, nothing on macOS.

@@ -203,20 +203,21 @@ const base = (over: Partial<OverviewState> = {}): OverviewState => ({
 });
 
 describe('overview template', () => {
-  it('shows an ISP model group by model, without serial, name form or restore (D8)', () => {
+  it('shows an ISP model group by model, without serial or name form, with "restore flash" (D8, add-isp-flashing 4.2)', () => {
     const G = 'attiny1634:model-0113';
     const state = { chipId: G, contentId: 'c1', firstSeen: day(4), lastSeen: day(4), signature: '1E 94 12', modelNumber: '0113', versionString: '202112130113', flashEmpty: false,
       sections: { flash: { address: 0, size: 1, sha256: 'a'.repeat(64) }, eeprom: { address: 0, size: 1, sha256: 'b'.repeat(64) }, fuses: { address: 0, size: 3, sha256: 'c'.repeat(64) } } };
     const out = overviewSection(base({
       chips: [{ chipId: G, mcu: 'attiny1634', serial: null, modelNumber: '0113', name: null, firstSeen: day(4), lastSeen: day(4), stateCount: 1 }],
-      connected: G, connectedInfo: { suggestedName: null, canRestore: true, current: 'c1', readOnly: true }, expanded: new Map([[G, [state]]]),
+      connected: G, connectedInfo: { suggestedName: null, canRestore: true, current: 'c1' }, expanded: new Map([[G, [state]]]),
     })).html;
     expect(out).toContain('<h3 class="chip-name">model 0113</h3>'); // not in the catalog
     expect(out).toContain('none, grouped by model');
     expect(out).not.toContain('name="chip-name"');
-    expect(out).not.toContain('state-restore');
+    expect(out).toContain('state-restore');
     expect(out).toContain('delete these backups');
-    expect(out).toContain('Restoring a backup to it is not supported yet');
+    expect(out).toContain('cannot tell which light of this model a backup was taken from');
+    expect(out).not.toContain('not supported yet');
   });
 
   it('names a model group by its catalog name, vendor set apart, as in the device readout', () => {

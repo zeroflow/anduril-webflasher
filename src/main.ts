@@ -1,7 +1,7 @@
 import '@fontsource-variable/archivo/wdth.css';
 import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
-import { Workflow, chipIdOf, protocolOf } from './workflow/machine';
+import { Workflow, chipIdOf } from './workflow/machine';
 import { IdbLibrary } from './lib/library-idb';
 import { LibraryStore } from './lib/library-store';
 import { storagePersistence } from './lib/persistence';
@@ -67,11 +67,11 @@ wf.subscribe((s) => {
   if (!s.device) return overview.setConnected(null);
   const id = s.identification;
   const suggestedName = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}` : s.backup?.modelNumber ?? null;
-  overview.setConnected(chipIdOf(s.device, s.backup?.modelNumber ?? null), {
+  // After a failed ISP write the light stays linked to its pre-write model group (add-isp-flashing D4).
+  overview.setConnected(s.recovery?.chipId ?? chipIdOf(s.device, s.backup?.modelNumber ?? null), {
     suggestedName,
     canRestore: !wf.busy() && ['ready', 'failed', 'verified'].includes(s.phase.name),
     current: s.library?.current ?? null,
-    readOnly: protocolOf(s.device) === 'isp',
   });
 });
 

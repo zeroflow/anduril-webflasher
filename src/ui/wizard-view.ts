@@ -4,10 +4,9 @@ import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
 import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
-import { ISP_READ_ONLY, protocolOf, STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
+import { protocolOf, STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
 import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
-import { hexUrl } from './data';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
 
@@ -63,10 +62,14 @@ export interface WizardOptions {
   onError(message: string): void;
 }
 
-/** Whether the session backup is kept in this browser (its state is stored). */
+/**
+ * Whether the session backup is kept in this browser (its state is stored). During ISP recovery
+ * the view shows the pre-write group, and the session backup may be stored in another one.
+ */
 function keptInBrowser(s: State): boolean {
   const l = s.library;
-  return !!l && !!l.current && l.states.some((st) => st.contentId === l.current);
+  if (!l || !l.current || l.error) return false;
+  return l.states.some((st) => st.contentId === l.current) || (!!s.recovery && l.stored !== null);
 }
 
 /** Start over would lose the only copy of the session backup (design D5). */
@@ -278,12 +281,8 @@ export class WizardView {
         return html`<h3 data-focus>This chip is not supported</h3>
           <p>Signature <span class="num">${p.signature}</span>${p.deviceName ? html` (${p.deviceName})` : ''} does not belong to any light in the catalog. Nothing will be written.</p>`;
       case 'locked':
-        if (p.protocol === 'isp') {
-          return html`<h3 data-focus>The light is locked</h3>
-            <p>Its lock bits prevent reading memory, so <strong>no backup can be made</strong>. Unlocking erases flash and EEPROM; this page cannot unlock ISP lights yet. Nothing was written.</p>`;
-        }
         return html`<h3 data-focus>The light is locked</h3>
-          <p>Its lock bits prevent reading memory (${p.family}, NVM P:${p.nvm}), so <strong>no backup can be made</strong>.
+          <p>Its lock bits prevent reading memory${p.protocol === 'isp' ? '' : ` (${p.family}, NVM P:${p.nvm})`}, so <strong>no backup can be made</strong>.
           Unlocking erases flash and EEPROM. After that you choose the model by hand and flash it.</p>
           <p class="actions">${key('erase flash and EEPROM without backup', 'erase-locked', 'danger')}
           ${key('leave the light unchanged', 'decline-erase')}</p>`;
@@ -307,7 +306,6 @@ export class WizardView {
         return html`${this.result(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
       case 'ready':
       case 'failed':
-        if (s.device && protocolOf(s.device) === 'isp') return html`${this.ispOffer(s)}${this.backupBlock(s)}`;
         return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
     }
   }
@@ -325,22 +323,8 @@ export class WizardView {
       ${one ? html`<p class="actions">${key(one === 'usbasp' ? 'connect the USBasp' : 'connect the UPDI adapter', 'connect-auto', 'primary')}</p><p class="hint">Another adapter:</p>` : ''}
       <p class="actions">${keys}</p>
       ${usb
-        ? html`<p class="hint"><span class="tag">experimental</span> USBasp: reads and identifies ISP lights; flashing them still needs avrdude. ${usbaspDriverNote(this.opts.platform)}</p>`
+        ? html`<p class="hint"><span class="tag">experimental</span> USBasp: backs up, flashes and verifies ISP lights. ${usbaspDriverNote(this.opts.platform)}</p>`
         : html`<p class="hint">ISP lights need a browser with WebUSB (for example Chrome or Edge) to use a USBasp.</p>`}`;
-  }
-
-  /** ISP light after the backup (stage 1): what is installed, the hex to download, no flashing. */
-  private ispOffer(s: State): Raw {
-    const id = s.identification;
-    const m = s.manifest;
-    const entry = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? id.entry : null;
-    return html`<section class="block" data-focus><h3>Firmware</h3>
-      ${id && id.kind === 'manual' ? this.identificationText(id, s) : ''}
-      ${id && id.kind === 'not-in-release' ? this.identificationText(id, s) : ''}
-      ${entry && m ? html`<p>Installed: ${entryLabel(entry)}, build ${id && 'version' in id ? id.version.buildDate : ''}. Release ${m.tag} has its hex:
-        <a href="${hexUrl(m, entry.file)}" download>${entry.file}</a></p>` : ''}
-      <p class="caution">${ISP_READ_ONLY} Example: <code>avrdude -c usbasp -p ${s.device!.mcu === 'attiny85' ? 't85' : 't1634'} -e -U flash:w:&lt;file&gt;.hex</code></p>
-    </section>`;
   }
 
   private stageBar(p: Extract<Phase, { name: 'flashing' }>): Raw {
@@ -496,8 +480,25 @@ export class WizardView {
       <p>Choose a backup ZIP saved by this page, or a <code>…_flash.hex</code> from an older backup. Only the flash is written, and only backups for ${s.device?.mcu} are accepted.</p>
       <input type="file" id="restore-file" accept=".zip,.hex">
       ${p ? html`<div class="confirm" role="alert">
-        <p>${p.label} is a backup of another chip (${p.backupChip}), not of the connected one (${p.connectedChip}). Its firmware may not suit this light.</p>
-        <p class="actions">${key(`restore the backup of ${p.backupChip}`, 'confirm-restore', 'danger')} ${key('cancel', 'cancel-restore')}</p></div>` : ''}</details>`;
+        ${p.unknownOrigin
+          ? html`<p>Restore the ${p.backupChip}? This light has no serial number, so the page cannot tell whether the backup was taken from it. If it comes from another light, its firmware may not suit this one.</p>
+            <p class="actions">${key(`restore the ${p.backupChip}`, 'confirm-restore', 'danger')} ${key('cancel', 'cancel-restore')}</p>`
+          : html`<p>${p.label} is a backup of another chip (${p.backupChip}), not of the connected one (${p.connectedChip}). Its firmware may not suit this light.</p>
+            <p class="actions">${key(`restore the backup of ${p.backupChip}`, 'confirm-restore', 'danger')} ${key('cancel', 'cancel-restore')}</p>`}</div>` : ''}</details>`;
+  }
+
+  /** What to do after a failed write; an ISP reconnect starts a new session (add-isp-flashing D4). */
+  private failedAdvice(s: State, kind: 'verify' | 'connection'): Raw {
+    if (kind === 'connection' && s.device && protocolOf(s.device) === 'isp') {
+      const inBrowser = keptInBrowser(s);
+      const kept = inBrowser
+        ? html`The backup taken before flashing stays in this browser with the backups of model ${s.recovery?.modelNumber ?? s.backup?.modelNumber ?? ''}; after reconnecting, the page lists them for this light to restore.`
+        : html`<strong>The backup taken before flashing is not kept in this browser.</strong> Save it as a ZIP now, then restore that file after reconnecting.`;
+      return html`<p>Press the adapter on and reconnect. This light has no serial number, so the page reads a new backup of it. ${kept}</p>
+        ${inBrowser ? '' : html`<p class="actions">${key('save ZIP', 'download-backup', 'primary')}</p>`}`;
+    }
+    const via = s.device && protocolOf(s.device) === 'isp' ? 'the USBasp' : 'UPDI';
+    return html`<p>The light can still be reached over ${via}. ${kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>`;
   }
 
   private result(s: State): Raw {
@@ -513,7 +514,7 @@ export class WizardView {
     if (p.name === 'failed') {
       return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Verify failed' : 'Flashing was interrupted'}</h3>
         <p>${p.error}</p>
-        <p>The light can still be reached over UPDI. ${p.kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>
+        ${this.failedAdvice(s, p.kind)}
         <p class="actions">${p.kind === 'connection' ? html`${key('reconnect', 'connect', 'primary')}` : ''}
         ${key('flash again', 'flash')}
         ${s.backup ? html`${key('restore backup', 'restore-session')}` : ''}</p></div>`;

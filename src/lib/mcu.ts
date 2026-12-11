@@ -2,14 +2,15 @@
 export const UPDI_MCUS = ['attiny1616', 'avr32dd20'] as const;
 export type UpdiMcu = (typeof UPDI_MCUS)[number];
 
-/** MCUs that this page reads over ISP with a USBasp (change add-isp-usbasp, stage 1: read only). */
+/** MCUs that this page reads and flashes over ISP with a USBasp (add-isp-usbasp, add-isp-flashing). */
 export const ISP_MCUS = ['attiny85', 'attiny1634'] as const;
 export type IspMcu = (typeof ISP_MCUS)[number];
 
 /** Every MCU the page can connect to. */
 export type Mcu = UpdiMcu | IspMcu;
 
-export type Flashable = 'updi' | 'download-only';
+/** How the browser flashes an entry's MCU: serial UPDI adapter, USBasp (ISP), or not at all. */
+export type Flashable = 'updi' | 'isp' | 'download-only';
 
 export function isUpdiMcu(mcu: string): mcu is UpdiMcu {
   return (UPDI_MCUS as readonly string[]).includes(mcu);
@@ -20,7 +21,7 @@ export function isIspMcu(mcu: string): mcu is IspMcu {
 }
 
 export function flashableFor(mcu: string): Flashable {
-  return isUpdiMcu(mcu) ? 'updi' : 'download-only';
+  return isUpdiMcu(mcu) ? 'updi' : isIspMcu(mcu) ? 'isp' : 'download-only';
 }
 
 /**

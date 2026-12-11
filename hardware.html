@@ -16,7 +16,7 @@
           <div id="theme"></div>
         </div>
         <h1>Which adapter do I need?</h1>
-        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP and a USBasp: the page can back them up and identify their firmware over a USBasp (experimental), but flashing them still needs avrdude.</p>
+        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP: the page flashes them through a USBasp (experimental). avrdude remains an alternative.</p>
       </div>
     </header>
     <main class="wrap prose">
@@ -27,8 +27,8 @@
         <tbody>
           <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
           <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes</td></tr>
-          <tr><td>attiny1634</td><td>ISP</td><td class="no">Backup and identify with a USBasp (experimental); flash with avrdude</td></tr>
-          <tr><td>attiny85</td><td>ISP</td><td class="no">Backup and identify with a USBasp (experimental); flash with avrdude</td></tr>
+          <tr><td>attiny1634</td><td>ISP</td><td class="yes">Yes, with a USBasp (experimental)</td></tr>
+          <tr><td>attiny85</td><td>ISP</td><td class="yes">Yes, with a USBasp (experimental)</td></tr>
         </tbody>
       </table>
 
@@ -69,9 +69,9 @@
 
       <h2 id="usbasp">ISP lights: Hank / Emisar programming kits (USBasp)</h2>
       <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI: they are for attiny85 and attiny1634 lights and <strong class="no">cannot flash UPDI lights</strong>. A serial UPDI adapter in turn cannot flash ISP lights.</p>
-      <p><span class="tag">experimental</span> With "USBasp (ISP)" this page connects to the USBasp in the browser (WebUSB: Chrome or Edge), reads the backup (flash, EEPROM, fuses, lock bits, as a ZIP) and identifies the firmware. Flashing ISP lights is not possible in the browser yet; flash them with avrdude:</p>
+      <p><span class="tag">experimental</span> With "USBasp (ISP)" this page connects to the USBasp in the browser (WebUSB: Chrome or Edge), reads the backup (flash, EEPROM, fuses, lock bits, as a ZIP), identifies the firmware, and flashes and verifies it, as for UPDI lights. Only flash is written; fuses and lock bits never are. A locked light can be unlocked with a chip erase, which loses flash and EEPROM. avrdude remains an alternative:</p>
 <pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
-      <p>Battery out, as for every light: the USBasp powers the driver. ISP chips have no serial number, so a light cannot be recognised: its backups are kept in the browser by model (all lights of a model in one entry, which cannot be named). A backup without a model number in its flash is only offered as ZIP.</p>
+      <p>Battery out, as for every light: the USBasp powers the driver. ISP chips have no serial number, so a light cannot be recognised: its backups are kept in the browser by model (all lights of a model in one entry, which cannot be named). A backup without a model number in its flash is only offered as ZIP. Restoring a stored or saved backup onto an ISP light always asks first, because the page cannot tell which light it came from. If a write is interrupted, reconnect: the page reads a new backup, and the one taken before flashing stays in the model's entry.</p>
       <h3>Browser access to the USBasp</h3>
       <ul>
         <li><strong>Windows:</strong> the USBasp needs the WinUSB driver, or the browser does not list it. Install it once with <a href="https://zadig.akeo.ie/">Zadig</a>: Options → List All Devices, choose USBasp, choose WinUSB, Install. avrdude 7 or newer keeps working with WinUSB; avrdude 6 needs libusb-win32 and stops working.</li>

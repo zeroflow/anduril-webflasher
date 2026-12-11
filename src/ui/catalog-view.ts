@@ -1,5 +1,6 @@
 import type { ReleaseManifest } from '../lib/manifest';
-import { catalogRows, filterRows, STATUS_TEXT, type CatalogFilter, type CatalogRow } from './catalog-model';
+import { isIspMcu } from '../lib/mcu';
+import { catalogRows, filterRows, statusText, type CatalogFilter, type CatalogRow } from './catalog-model';
 import { hexUrl, readmeUrl } from './data';
 import { html, type Raw } from './dom';
 
@@ -65,8 +66,9 @@ export class CatalogView {
   }
 
   private row(m: ReleaseManifest, r: CatalogRow): Raw {
-    const st = STATUS_TEXT[r.status];
+    const st = statusText(r);
     const canFlash = r.status === 'flashable' || r.status === 'experimental';
+    const usbasp = canFlash && isIspMcu(r.mcu);
     return html`<tr class="st-${r.status}">
       <td class="num">${r.modelNumber}</td>
       <td>${r.mcu}</td>
@@ -74,6 +76,7 @@ export class CatalogView {
       <td>${r.vendor}</td>
       <td><span class="status" title="${st.detail}">${st.label}</span>
         ${canFlash ? html`<button type="button" class="link-btn use" data-flash="${r.key}">use this hex</button>` : ''}
+        ${usbasp ? html`<span class="status-detail">Needs a USBasp.</span>` : ''}
         ${r.status === 'not-verified' || r.status === 'unknown-model' || r.status === 'no-hex' ? html`<span class="status-detail">${st.detail}</span>` : ''}</td>
       <td class="files">${r.file ? html`<a href="${hexUrl(m, r.file)}" download="${r.file}">download hex</a>` : ''}
         ${r.readme ? html`<a href="${readmeUrl(m, r.readme)}" target="_blank" rel="noopener">readme</a>` : ''}</td>

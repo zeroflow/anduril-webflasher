@@ -18,8 +18,6 @@ export interface ConnectedInfo {
   canRestore: boolean;
   /** Content id of this session's backup, marked "this backup". */
   current: string | null;
-  /** The light can only be read (ISP, add-isp-usbasp stage 1): no "restore flash" at all. */
-  readOnly?: boolean;
 }
 
 export interface OverviewState {
@@ -117,7 +115,7 @@ export class OverviewModel {
   setConnected(chipId: string | null, info: ConnectedInfo | null = null): void {
     const connectedInfo = chipId ? info : null;
     const same = (a: ConnectedInfo | null, b: ConnectedInfo | null) =>
-      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current && !!a.readOnly === !!b.readOnly);
+      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current);
     if (chipId === this.s.connected) {
       if (!same(connectedInfo, this.s.connectedInfo)) this.set({ connectedInfo });
       return;

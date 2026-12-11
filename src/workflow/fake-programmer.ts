@@ -71,6 +71,8 @@ export class FakeProgrammer implements Programmer {
   failSerialRead = false;
   /** Flip a bit in every written page at this offset (simulates a bad write). */
   corruptWrites = false;
+  /** ISP: chip erase leaves the lock byte as it is (simulates a failed unlock). */
+  eraseKeepsLock = false;
 
   constructor(opts: FakeOptions = {}) {
     this.mcu = opts.mcu ?? 'attiny1616';
@@ -142,7 +144,8 @@ export class FakeProgrammer implements Programmer {
       this.failReadAfter = null;
       throw new Error('Read timeout');
     }
-    if (this.locked) throw new Error('Device is locked');
+    // ISP lock bits protect flash and EEPROM; signature, fuses and lock byte stay readable.
+    if (this.locked && !(this.protocol === 'isp' && address >= ISP_BASE.fuses)) throw new Error('Device is locked');
     if (this.failSerialRead && address === this.map.serial?.address) throw new Error('Serial read failed');
     this.log.push(`read ${address.toString(16)} ${size}`);
     const out = new Uint8Array(size);
@@ -152,13 +155,14 @@ export class FakeProgrammer implements Programmer {
 
   async chipErase(): Promise<void> {
     this.ensure();
-    if (this.protocol === 'isp') throw new Error('Erasing ISP lights is not supported yet');
     this.log.push('chipErase');
     for (const section of ['flash', 'eeprom'] as const) {
       const addr = fakeAddress(this.map, section);
       for (let i = 0; i < this.map.regions[section].size; i++) this.mem.set(addr + i, 0xff);
     }
-    this.locked = false;
+    // ISP: the erase clears the lock bits unless `eraseKeepsLock` simulates a failed unlock.
+    if (this.protocol === 'isp' && !this.eraseKeepsLock) this.mem.set(ISP_BASE.lock, 0xff);
+    this.locked = this.protocol === 'isp' && this.eraseKeepsLock;
   }
 
   async readSignature(): Promise<Uint8Array> {
@@ -167,11 +171,10 @@ export class FakeProgrammer implements Programmer {
 
   async writeFlashPage(address: number, page: Uint8Array): Promise<void> {
     this.ensure();
-    if (this.protocol === 'isp') throw new Error('Flashing ISP lights is not supported yet');
     if (this.failWriteAfter !== null && this.failWriteAfter-- <= 0) {
       this.connected = false;
       this.failWriteAfter = null;
-      throw new Error('No echo received for UPDI command');
+      throw new Error(this.protocol === 'isp' ? 'A transfer error has occurred.' : 'No echo received for UPDI command');
     }
     this.log.push(`write ${address.toString(16)} ${page.length}`);
     for (let i = 0; i < page.length; i++) this.mem.set(address + i, page[i] ^ (this.corruptWrites && i === 0 ? 1 : 0));

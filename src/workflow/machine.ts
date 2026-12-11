@@ -23,6 +23,7 @@ import { LibraryStore, touches } from '../lib/library-store';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
 import { MEMORY_MAPS, formatSerial, formatSignature, knownDeviceName, mcuForSignature, regionOf, type Protocol } from './memory-map';
 import { AdapterError, NoDeviceError, type Programmer } from './programmer';
+import { isReadProtected } from './usbasp-programmer';
 import type { AdapterChoice } from './adapter';
 
 export type StepId = 'connect' | 'backup' | 'identify' | 'offer' | 'flash' | 'verify';
@@ -63,9 +64,17 @@ export const ISP_NO_SERIAL_NOTICE =
 export const ISP_NO_MODEL_NOTICE =
   'No model number was found in the flash of this light, and its MCU has no serial number, so the backup is not kept in this browser. Save it as a ZIP to keep it.';
 
-/** Stage 1 of add-isp-usbasp: ISP lights are only read. */
-export const ISP_READ_ONLY =
-  'Flashing ISP lights in the browser is not possible yet. Download the hex and flash it with avrdude; keep the backup ZIP.';
+/** Shown after reconnecting an ISP light whose write failed (add-isp-flashing D4). */
+export function recoveryNotice(modelNumber: string): string {
+  return `The last write to this light did not finish. The backups of model ${modelNumber} from before that write are listed below; restore one with "restore flash".`;
+}
+
+/** The model group of an ISP light from before a failed write (add-isp-flashing D4). */
+export interface Recovery {
+  chipId: string;
+  mcu: Mcu;
+  modelNumber: string;
+}
 
 export interface Progress {
   done: number;
@@ -111,6 +120,12 @@ export interface State {
   notice: Notice | null;
   /** The session backup was saved as a ZIP in this session. */
   zipSaved: boolean;
+  /**
+   * ISP: the model group of the backup taken before a write that failed. Kept across the
+   * reconnect, whose new backup may lack the model number or belong to another model, so the
+   * earlier backup stays listed and restorable until a write is verified or the user starts over.
+   */
+  recovery: Recovery | null;
   manifest: ReleaseManifest | null;
 }
 
@@ -150,6 +165,11 @@ export interface RestorePending {
   /** The chip the backup was taken from, and the connected one: name or serial number. */
   backupChip: string;
   connectedChip: string;
+  /**
+   * ISP light (no serial number): the page cannot tell whether the backup came from this light;
+   * `backupChip` then names the source, e.g. "stored backup of model 0273" (add-isp-flashing D5).
+   */
+  unknownOrigin?: boolean;
 }
 
 /** How a chip is named in messages: its name, else its serial number. */
@@ -192,6 +212,7 @@ const initialState = (): State => ({
   library: null,
   notice: null,
   zipSaved: false,
+  recovery: null,
   manifest: null,
 });
 
@@ -269,7 +290,6 @@ export class Workflow {
   flashBlocker(): string | null {
     const s = this.s;
     if (!this.prog || !s.device) return 'Connect a light first.';
-    if (protocolOf(s.device) === 'isp') return ISP_READ_ONLY;
     if (!s.backup && !s.lockedPath) return 'Make a backup first. Flashing is enabled once the backup is complete.';
     if (!['ready', 'failed', 'verified'].includes(s.phase.name)) return 'Finish the current step first.';
     if (!s.selected) return 'Choose the firmware to flash.';
@@ -337,6 +357,7 @@ export class Workflow {
       }
       const serial = await this.readSerial(prog, mcu);
       const device: Device = { mcu, signature, serial };
+      const recovery = this.s.recovery?.mcu === mcu ? this.s.recovery : null;
       const hadSession = !!previous && (!!this.s.backup || this.s.lockedPath);
       if (hadSession && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
         // Reconnect to the same chip: keep backup and selected hex (spec: recoverable).
@@ -349,7 +370,7 @@ export class Workflow {
       const text = [hadSession ? DIFFERENT_LIGHT_NOTICE : null, serial ? null : noSerial]
         .filter(Boolean).join(' ');
       const notice = text ? infoNotice(text) : null;
-      this.set({ ...this.resetSession(), device, notice, phase: { name: 'connected' } });
+      this.set({ ...this.resetSession(), recovery, device, notice, phase: { name: 'connected' } });
       await this.refreshLibrary();
       if (this.deps.autoBackup) await this.backup();
     } catch (e) {
@@ -372,7 +393,7 @@ export class Workflow {
 
   private resetSession(): Partial<State> {
     this.pendingImage = null;
-    return { device: null, backup: null, zipSaved: false, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null };
+    return { device: null, backup: null, zipSaved: false, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null, recovery: null };
   }
 
   /** Phases in which the light is being written or read, or the port is being chosen. */
@@ -438,9 +459,17 @@ export class Workflow {
       selected: identification?.kind === 'identified' ? identification.entry : null,
       otherModelConfirmed: false,
       phase: { name: 'ready' },
-      ...(device.serial === null && !libraryKey(backup) && !MEMORY_MAPS[device.mcu].serial ? { notice: infoNotice(ISP_NO_MODEL_NOTICE) } : {}),
+      ...this.backupNotice(device, backup),
     });
     await this.store({ backup });
+  }
+
+  /** Notice after an ISP backup: not kept without a model number, and the recovery group. */
+  private backupNotice(device: Device, backup: Backup): Partial<State> {
+    const noModel = device.serial === null && !libraryKey(backup) && !MEMORY_MAPS[device.mcu].serial;
+    const r = this.s.recovery;
+    const text = [noModel ? ISP_NO_MODEL_NOTICE : null, r ? recoveryNotice(r.modelNumber) : null].filter(Boolean).join(' ');
+    return text ? { notice: infoNotice(text) } : {};
   }
 
   // ---------------------------------------------------------------- library
@@ -449,9 +478,11 @@ export class Workflow {
     return this.deps.library ? await this.deps.library : null;
   }
 
+  /** Library key shown for the connected light: the recovery group while there is one (D4). */
   private chipId(): string | null {
     const d = this.s.device;
-    return d ? chipIdOf(d, this.s.backup?.modelNumber ?? null) : null;
+    if (!d) return null;
+    return this.s.recovery?.chipId ?? chipIdOf(d, this.s.backup?.modelNumber ?? null);
   }
 
   private libraryView(patch: Partial<LibraryView>): LibraryView {
@@ -484,7 +515,8 @@ export class Workflow {
   private async store(input: PutInput): Promise<void> {
     const key = libraryKey(input.backup);
     if (!this.deps.library || !key) return;
-    const own = key === this.chipId();
+    // During recovery the session backup may go to another group than the one shown; still report it.
+    const own = key === this.chipId() || (!!this.s.recovery && input.backup === this.s.backup);
     try {
       const lib = (await this.lib())!;
       const r = await lib.put(input);
@@ -506,7 +538,8 @@ export class Workflow {
     const { lib, chip, state } = await this.storedState(contentId);
     const backup = await loadBackup(lib, chip, state);
     const label = `stored backup of ${formatSeen(state.lastSeen)}`;
-    await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name);
+    const source = chip.modelNumber ? `stored backup of model ${chip.modelNumber}` : label;
+    await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name, source);
   }
 
   private async storedState(contentId: string): Promise<{ lib: BackupLibrary; chip: StoredChip; state: StoredState }> {
@@ -534,11 +567,16 @@ export class Workflow {
     this.set({ otherModelConfirmed: true });
   }
 
-  /** Locked path: user confirmed erasing flash and EEPROM without a backup. */
+  /**
+   * Locked path: user confirmed erasing flash and EEPROM without a backup. On ISP the chip
+   * erase also clears the lock bits; they are read again and must allow reading (add-isp-flashing D3).
+   */
   async confirmEraseLocked(): Promise<void> {
     this.require(this.s.phase.name === 'locked' && !!this.prog, 'Device is not locked');
-    this.require(this.prog!.protocol === 'updi', ISP_READ_ONLY);
     const prog = this.prog!;
+    const isp = prog.protocol === 'isp';
+    const failed = (error: string) =>
+      this.set({ phase: { name: 'no-device', error: `Erase failed: ${error}`, ...(isp ? { protocol: 'isp' as const } : {}) } });
     this.set({ phase: { name: 'erasing' } });
     try {
       await prog.chipErase();
@@ -549,10 +587,17 @@ export class Workflow {
         this.set({ phase: { name: 'unsupported', signature, deviceName: knownDeviceName(sig) } });
         return;
       }
+      if (isp) {
+        const [lock] = await prog.readSection('lock', mcu, 0, 1);
+        if (isReadProtected(lock)) {
+          failed(`the lock bits still prevent reading (lock byte 0x${lock.toString(16).padStart(2, '0')}). Nothing else was changed; reconnect the light and try again.`);
+          return;
+        }
+      }
       const serial = await this.readSerial(prog, mcu);
       this.set({
         device: { mcu, signature, serial },
-        notice: serial ? null : infoNotice(SERIAL_UNREADABLE_NOTICE),
+        notice: serial || isp ? null : infoNotice(SERIAL_UNREADABLE_NOTICE),
         lockedPath: true,
         backup: null,
         identification: null,
@@ -561,7 +606,7 @@ export class Workflow {
       });
       await this.refreshLibrary();
     } catch (e) {
-      this.set({ phase: { name: 'no-device', error: `Erase failed: ${(e as Error).message}` } });
+      failed((e as Error).message);
     }
   }
 
@@ -622,6 +667,8 @@ export class Workflow {
       this.set({ notice: faultNotice(`Refused: ${fileName} does not fit the ${device.mcu} flash.`) });
       return;
     }
+    // ISP lights have no serial number to check a file against: always ask (D5).
+    if (protocolOf(device) === 'isp') return this.restoreImage(fileName, img.data, null, null, `file ${fileName}`);
     await this.write({ kind: 'restore', label: fileName, data: img.data }, img.data);
   }
 
@@ -646,12 +693,20 @@ export class Workflow {
       this.set({ notice: faultNotice(`Refused: ${fileName} does not fit the ${device.mcu} flash.`) });
       return;
     }
-    await this.restoreImage(fileName, flash, b.serial, read.chipName);
+    await this.restoreImage(fileName, flash, b.serial, read.chipName, `file ${fileName}`);
   }
 
-  /** Write a backup's flash, asking first when it was taken from another chip. */
-  private async restoreImage(label: string, flash: Uint8Array, serial: string | null, chipName: string | null): Promise<void> {
+  /**
+   * Write a backup's flash, asking first when it was taken from another chip, or on an ISP
+   * light, where it cannot be told (`source` names where the backup comes from).
+   */
+  private async restoreImage(label: string, flash: Uint8Array, serial: string | null, chipName: string | null, source: string): Promise<void> {
     const device = this.s.device!;
+    if (protocolOf(device) === 'isp') {
+      this.pendingImage = flash;
+      this.set({ restorePending: { label, backupChip: source, connectedChip: 'the connected light', unknownOrigin: true }, notice: null });
+      return;
+    }
     if (serial === null || serial !== device.serial) {
       this.pendingImage = flash;
       this.set({
@@ -690,7 +745,6 @@ export class Workflow {
   private requireCanWrite(): void {
     const s = this.s;
     this.require(!!this.prog && !!s.device, 'Not connected');
-    this.require(protocolOf(s.device!) === 'updi', ISP_READ_ONLY);
     this.require(!!s.backup || s.lockedPath, 'Make a backup first');
     this.require(['ready', 'failed', 'verified'].includes(s.phase.name), 'Busy');
   }
@@ -732,6 +786,7 @@ export class Workflow {
       const bad = padded.findIndex((b, i) => readBack[i] !== b);
       if (bad >= 0) {
         this.set({
+          ...this.recoveryAfterFailure(),
           phase: {
             name: 'failed', target, kind: 'verify',
             error: `Verify failed at flash offset 0x${bad.toString(16)}: wrote 0x${padded[bad].toString(16).padStart(2, '0')}, read 0x${readBack[bad].toString(16).padStart(2, '0')}.`,
@@ -746,10 +801,23 @@ export class Workflow {
         const before = this.s.backup.sections.fuses.data;
         fusesUnchanged = f.length === before.length && f.every((b, i) => b === before[i]);
       }
-      this.set({ phase: { name: 'verified', target, fusesUnchanged } });
+      this.set({ phase: { name: 'verified', target, fusesUnchanged }, recovery: null });
+      await this.refreshLibrary();
     } catch (e) {
-      this.set({ phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });
+      this.set({ ...this.recoveryAfterFailure(), phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });
     }
+  }
+
+  /**
+   * After a failed write to an ISP light: remember the model group of the backup taken before
+   * it (an earlier recovery group wins: it holds the backup from before the first failure).
+   */
+  private recoveryAfterFailure(): Partial<State> {
+    const d = this.s.device!;
+    if (protocolOf(d) !== 'isp' || this.s.recovery) return {};
+    const b = this.s.backup;
+    const chipId = b ? libraryKey(b) : null;
+    return b?.modelNumber && chipId ? { recovery: { chipId, mcu: d.mcu, modelNumber: b.modelNumber } } : {};
   }
 }
 

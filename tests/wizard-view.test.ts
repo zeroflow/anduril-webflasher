@@ -178,6 +178,7 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).toContain('USBasp (ISP)');
     expect(out).toContain('experimental');
     expect(out).toMatch(/WinUSB driver.*Zadig/);
+    expect(out).toContain('USBasp: backs up, flashes and verifies ISP lights');
   });
 
   it('gives the Linux udev rule on Linux', () => {
@@ -227,17 +228,57 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).toContain('backups of this model');
   });
 
-  it('reads "USBasp connected", model and hex download, no flash or restore', async () => {
+  it('reads "USBasp connected" and offers flash and restore for an identified ISP light, without the avrdude offer', async () => {
     const t = ispSetup({ mcu: 'attiny85', flash: firmware('0111', '2025-01-01') });
     await t.wf.connect();
     const out = t.out();
     expect(out).toContain('USBasp connected');
-    expect(out).toContain('not kept in this browser');
     expect(out).toContain('0111 hank-emisar-d4');
-    expect(out).toContain('hex/anduril.r2026-10-26.hank-emisar-d4.hex');
-    expect(out).toContain('avrdude -c usbasp -p t85');
-    expect(out).not.toContain('data-action="flash"');
-    expect(out).not.toContain('restore-details');
+    expect(out).toMatch(/data-action="flash"(?![^>]*disabled)/);
+    expect(out).toContain('restore-details');
+    expect(out).toContain('Flashing attiny85 with this page has not yet been confirmed on real hardware');
+    expect(out).not.toContain('avrdude -c usbasp');
+    expect(out).not.toContain('not possible yet');
+  });
+
+  it('asks before restoring a file on an ISP light, naming the file instead of an unknown serial', async () => {
+    const t = ispSetup({ mcu: 'attiny85', flash: firmware('0111', '2025-01-01') });
+    await t.wf.connect();
+    const hexName = '0111_attiny85_20261211-070000_flash.hex';
+    await t.wf.restoreFile(hexName, new TextEncoder().encode(':00000001FF\n'));
+    const out = t.out();
+    expect(out).toContain(`Restore the file ${hexName}?`);
+    expect(out).toContain('cannot tell whether the backup was taken from it');
+    expect(out).toContain('data-action="confirm-restore"');
+    expect(out).not.toContain('unknown serial number');
+  });
+
+  it('after an interrupted ISP write: reconnect advice, and the model group keeps the earlier backup', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny1634', flash: firmware('0273', '2024-04-20') });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    const root = { addEventListener() {}, innerHTML: '', querySelector: () => null } as unknown as HTMLElement;
+    const view = new WizardView(root, wf, { serialSupported: true, usbSupported: true, platform: 'Windows', onError: () => {} });
+    await wf.connect();
+    fake.failWriteAfter = 3;
+    await wf.flash();
+    const out = view.markup(wf.state);
+    expect(out).toContain('Flashing was interrupted');
+    expect(out).toContain('the page reads a new backup of it');
+    expect(out).toContain('stays in this browser with the backups of model 0273; after reconnecting, the page lists them');
+    expect(out).not.toContain('over UPDI');
+  });
+
+  it('after an interrupted ISP write without a kept backup: offers the ZIP', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny85', flash: firmware('0111', '2025-01-01') });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true });
+    wf.setManifest(manifest);
+    const view = new WizardView({ addEventListener() {}, innerHTML: '', querySelector: () => null } as unknown as HTMLElement, wf, { serialSupported: true, usbSupported: true, onError: () => {} });
+    await wf.connect();
+    fake.failWriteAfter = 0;
+    await wf.flash();
+    const out = view.markup(wf.state);
+    expect(out).toContain('is not kept in this browser');
     expect(out).toContain('data-action="download-backup"');
   });
 
@@ -250,11 +291,14 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).not.toContain('series resistor');
   });
 
-  it('reports a locked ISP light without an erase key', async () => {
+  it('reports a locked ISP light with the erase key and the decline key', async () => {
     const t = ispSetup({ mcu: 'attiny85', locked: true });
     await t.wf.connect();
     const out = t.out();
-    expect(out).toContain('this page cannot unlock ISP lights yet');
-    expect(out).not.toContain('data-action="erase-locked"');
+    expect(out).toContain('no backup can be made');
+    expect(out).toContain('data-action="erase-locked"');
+    expect(out).toContain('data-action="decline-erase"');
+    expect(out).not.toContain('NVM P:');
+    expect(out).not.toContain('cannot unlock');
   });
 });
