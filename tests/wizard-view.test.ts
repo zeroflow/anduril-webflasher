@@ -269,6 +269,22 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).not.toContain('over UPDI');
   });
 
+  it('after a reconnect and a second failed ISP write: "restore backup from before the write"', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny1634', flash: firmware('0273', '2024-04-20') });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    const view = new WizardView({ addEventListener() {}, innerHTML: '', querySelector: () => null } as unknown as HTMLElement, wf, { serialSupported: true, usbSupported: true, onError: () => {} });
+    await wf.connect();
+    fake.failWriteAfter = 100;
+    await wf.flash();
+    expect(view.markup(wf.state)).toMatch(/>restore backup</);
+    await wf.connect();
+    fake.corruptWrites = true;
+    await wf.flash();
+    const out = view.markup(wf.state);
+    expect(out).toContain('restore backup from before the write');
+  });
+
   it('after an interrupted ISP write without a kept backup: offers the ZIP', async () => {
     const fake = new FakeProgrammer({ mcu: 'attiny85', flash: firmware('0111', '2025-01-01') });
     const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true });

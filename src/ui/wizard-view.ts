@@ -62,14 +62,11 @@ export interface WizardOptions {
   onError(message: string): void;
 }
 
-/**
- * Whether the session backup is kept in this browser (its state is stored). During ISP recovery
- * the view shows the pre-write group, and the session backup may be stored in another one.
- */
+/** Whether the session backup is kept in this browser (its state is stored). */
 function keptInBrowser(s: State): boolean {
   const l = s.library;
   if (!l || !l.current || l.error) return false;
-  return l.states.some((st) => st.contentId === l.current) || (!!s.recovery && l.stored !== null);
+  return l.states.some((st) => st.contentId === l.current);
 }
 
 /** Start over would lose the only copy of the session backup (design D5). */
@@ -490,7 +487,8 @@ export class WizardView {
   /** What to do after a failed write; an ISP reconnect starts a new session (add-isp-flashing D4). */
   private failedAdvice(s: State, kind: 'verify' | 'connection'): Raw {
     if (kind === 'connection' && s.device && protocolOf(s.device) === 'isp') {
-      const inBrowser = keptInBrowser(s);
+      // The recovery group exists only when the pre-write backup is stored (D4).
+      const inBrowser = !!s.recovery || keptInBrowser(s);
       const kept = inBrowser
         ? html`The backup taken before flashing stays in this browser with the backups of model ${s.recovery?.modelNumber ?? s.backup?.modelNumber ?? ''}; after reconnecting, the page lists them for this light to restore.`
         : html`<strong>The backup taken before flashing is not kept in this browser.</strong> Save it as a ZIP now, then restore that file after reconnecting.`;
@@ -517,7 +515,8 @@ export class WizardView {
         ${this.failedAdvice(s, p.kind)}
         <p class="actions">${p.kind === 'connection' ? html`${key('reconnect', 'connect', 'primary')}` : ''}
         ${key('flash again', 'flash')}
-        ${s.backup ? html`${key('restore backup', 'restore-session')}` : ''}</p></div>`;
+        ${s.recovery?.reconnected ? key('restore backup from before the write', 'restore-session')
+          : s.backup ? key('restore backup', 'restore-session') : ''}</p></div>`;
     }
     return html``;
   }

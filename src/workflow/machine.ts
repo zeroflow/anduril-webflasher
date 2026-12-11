@@ -66,14 +66,18 @@ export const ISP_NO_MODEL_NOTICE =
 
 /** Shown after reconnecting an ISP light whose write failed (add-isp-flashing D4). */
 export function recoveryNotice(modelNumber: string): string {
-  return `The last write to this light did not finish. The backups of model ${modelNumber} from before that write are listed below; restore one with "restore flash".`;
+  return `The last write to this light did not finish. The backups of model ${modelNumber} from before that write are listed below; "restore backup" writes the one taken just before it. The backup read now is not kept in this browser; save it as a ZIP if you need it.`;
 }
 
-/** The model group of an ISP light from before a failed write (add-isp-flashing D4). */
+/** The stored backup of an ISP light from before a failed write (add-isp-flashing D4). */
 export interface Recovery {
+  /** Library group (MCU plus model number) and the stored state of the pre-write backup. */
   chipId: string;
+  contentId: string;
   mcu: Mcu;
   modelNumber: string;
+  /** The light was reconnected since: the session backup is a read of the half-written flash. */
+  reconnected: boolean;
 }
 
 export interface Progress {
@@ -345,19 +349,21 @@ export class Workflow {
     try {
       const info = await prog.connect();
       this.prog = prog;
+      // A bad contact after a failed ISP write can read as locked or unsupported: keep the recovery group.
+      const keepRecovery = info.protocol === 'isp' && this.s.recovery ? { recovery: { ...this.s.recovery, reconnected: true } } : {};
       if (info.locked || !info.signature) {
-        this.set({ ...this.resetSession(), phase: { name: 'locked', protocol: info.protocol, family: info.family, nvm: info.nvm } });
+        this.set({ ...this.resetSession(), ...keepRecovery, phase: { name: 'locked', protocol: info.protocol, family: info.family, nvm: info.nvm } });
         return;
       }
       const mcu = mcuForSignature(info.signature);
       const signature = formatSignature(info.signature);
       if (!mcu) {
-        this.set({ ...this.resetSession(), phase: { name: 'unsupported', signature, deviceName: knownDeviceName(info.signature) } });
+        this.set({ ...this.resetSession(), ...keepRecovery, phase: { name: 'unsupported', signature, deviceName: knownDeviceName(info.signature) } });
         return;
       }
       const serial = await this.readSerial(prog, mcu);
       const device: Device = { mcu, signature, serial };
-      const recovery = this.s.recovery?.mcu === mcu ? this.s.recovery : null;
+      const recovery = this.s.recovery?.mcu === mcu ? { ...this.s.recovery, reconnected: true } : null;
       const hadSession = !!previous && (!!this.s.backup || this.s.lockedPath);
       if (hadSession && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
         // Reconnect to the same chip: keep backup and selected hex (spec: recoverable).
@@ -461,13 +467,14 @@ export class Workflow {
       phase: { name: 'ready' },
       ...this.backupNotice(device, backup),
     });
-    await this.store({ backup });
+    // After a failed write the flash is half-written: its backup must not join the stored states (D4).
+    if (!this.s.recovery) await this.store({ backup });
   }
 
   /** Notice after an ISP backup: not kept without a model number, and the recovery group. */
   private backupNotice(device: Device, backup: Backup): Partial<State> {
-    const noModel = device.serial === null && !libraryKey(backup) && !MEMORY_MAPS[device.mcu].serial;
     const r = this.s.recovery;
+    const noModel = !r && device.serial === null && !libraryKey(backup) && !MEMORY_MAPS[device.mcu].serial;
     const text = [noModel ? ISP_NO_MODEL_NOTICE : null, r ? recoveryNotice(r.modelNumber) : null].filter(Boolean).join(' ');
     return text ? { notice: infoNotice(text) } : {};
   }
@@ -515,8 +522,7 @@ export class Workflow {
   private async store(input: PutInput): Promise<void> {
     const key = libraryKey(input.backup);
     if (!this.deps.library || !key) return;
-    // During recovery the session backup may go to another group than the one shown; still report it.
-    const own = key === this.chipId() || (!!this.s.recovery && input.backup === this.s.backup);
+    const own = key === this.chipId();
     try {
       const lib = (await this.lib())!;
       const r = await lib.put(input);
@@ -590,7 +596,7 @@ export class Workflow {
       if (isp) {
         const [lock] = await prog.readSection('lock', mcu, 0, 1);
         if (isReadProtected(lock)) {
-          failed(`the lock bits still prevent reading (lock byte 0x${lock.toString(16).padStart(2, '0')}). Nothing else was changed; reconnect the light and try again.`);
+          failed(`the lock bits still prevent reading (lock byte 0x${lock.toString(16).padStart(2, '0')}). Flash and EEPROM were erased, but the light is still locked; reconnect it and try again.`);
           return;
         }
       }
@@ -631,8 +637,13 @@ export class Workflow {
     await this.write({ kind: 'update', entry, release: manifest.tag }, data);
   }
 
-  /** Restore the in-session backup's flash (e.g. after a failed verify). */
+  /**
+   * Restore the in-session backup's flash (e.g. after a failed verify). After a failed ISP write
+   * and a reconnect the session backup is a read of the half-written flash: restore the stored
+   * backup from before the write instead (D4; asks first like every stored ISP backup, D5).
+   */
   async restoreSessionBackup(): Promise<void> {
+    if (this.s.recovery?.reconnected) return this.restoreState(this.s.recovery.contentId);
     this.require(!!this.s.backup, 'No backup in this session');
     this.requireCanWrite();
     await this.write({ kind: 'restore', label: 'backup from this session', data: this.s.backup!.sections.flash.data }, this.s.backup!.sections.flash.data);
@@ -769,6 +780,7 @@ export class Workflow {
     const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses', done: number, total: number) =>
       this.set({ phase: { name: 'flashing', target, stage, progress: { done, total } }, notice: null, restorePending: null });
 
+    let verified = false;
     try {
       phase('erase', 0, 1);
       await prog.chipErase();
@@ -794,6 +806,8 @@ export class Workflow {
         });
         return;
       }
+      // The flash is verified: a failure from here on (fuse read) needs no recovery.
+      verified = true;
       let fusesUnchanged: boolean | null = null;
       if (this.s.backup) {
         phase('fuses', 0, 1);
@@ -804,7 +818,7 @@ export class Workflow {
       this.set({ phase: { name: 'verified', target, fusesUnchanged }, recovery: null });
       await this.refreshLibrary();
     } catch (e) {
-      this.set({ ...this.recoveryAfterFailure(), phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });
+      this.set({ ...(verified ? { recovery: null } : this.recoveryAfterFailure()), phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });
     }
   }
 
@@ -816,8 +830,12 @@ export class Workflow {
     const d = this.s.device!;
     if (protocolOf(d) !== 'isp' || this.s.recovery) return {};
     const b = this.s.backup;
+    const l = this.s.library;
     const chipId = b ? libraryKey(b) : null;
-    return b?.modelNumber && chipId ? { recovery: { chipId, mcu: d.mcu, modelNumber: b.modelNumber } } : {};
+    // Only a backup that is actually stored can be offered after the reconnect.
+    if (!b?.modelNumber || !chipId || !l || l.error || !l.current || l.chip?.chipId !== chipId) return {};
+    if (!l.states.some((st) => st.contentId === l.current)) return {};
+    return { recovery: { chipId, contentId: l.current, mcu: d.mcu, modelNumber: b.modelNumber, reconnected: false } };
   }
 }
 

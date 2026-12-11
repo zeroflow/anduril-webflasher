@@ -75,15 +75,21 @@ An ISP reconnect still starts a new session with a new backup, as in stage 1. Th
 before a write is stored in the light's model group (stage 1, D8). After a failed write and a
 reconnect it is still listed there and can be restored with "restore flash" (with the confirmation of
 D5). The half-written light's backup only adds another state, which the user can delete.
-- **Recovery group** (added during apply, 2026-12-11): the model group only links to the light if
-  the half-written flash still yields the same model number. It does not when the write fails
-  before the page with the version string (offset 112 on 0273, page 3 of about 350), and when
-  another model was being flashed. So a failed ISP write remembers the pre-write group
-  (`State.recovery`: chip id, MCU, model number). A reconnect of the same MCU keeps it. The wizard's
-  library view and the overview's "restore flash" then point to that group, and a notice says why.
-  The new backup is still stored in its own group, if it has one. The recovery group ends with a
-  verified write, "start over", or a light with another MCU. A second failure keeps the first group.
-  Restoring from it asks first (D5), which also covers a different light of the same MCU.
+- **Recovery group** (added during apply, 2026-12-11; tightened after review): the model group only
+  links to the light if the half-written flash still yields the same model number. It does not when
+  the write fails before the page with the version string (offset 112 on 0273, page 3 of about 350),
+  and when another model was being flashed. So a failed ISP write remembers the stored pre-write
+  backup (`State.recovery`: chip id, content id, MCU, model number), if that backup is in the library;
+  otherwise the page offers "save ZIP". A reconnect of the same MCU keeps it, including one that reads
+  as locked or unsupported (bad contact). While it is set:
+  - the wizard's library view and the overview's "restore flash" show the pre-write group, with a notice;
+  - the backup read after the reconnect (of the half-written flash) is not stored, so it cannot be
+    mistaken for a good state; it stays downloadable as a ZIP;
+  - after the reconnect, "restore backup" restores the stored pre-write backup (asking first, D5),
+    not the session backup.
+  It ends with a verified write (also when only the fuse read after the verify fails), "start over",
+  or a light with another MCU. A second failure keeps the first group. Asking before restoring also
+  covers a different light of the same MCU.
 - *Alternative:* ask "same light?" on reconnect and keep the session backup. Dropped after review:
   the library already keeps the earlier backup, so the question adds UI without adding safety.
 - Gap: a backup that is not stored is lost on reconnect. That happens without a model number in

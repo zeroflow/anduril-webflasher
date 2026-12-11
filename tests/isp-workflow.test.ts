@@ -237,9 +237,9 @@ describe('ISP lights: recovery after a failed write and a reconnect (add-isp-fla
 });
 
 describe('ISP lights: the pre-write model group stays linked after a failed write (add-isp-flashing D4)', () => {
-  async function failedThenReconnected(failAfter: number, other?: string) {
+  async function failed(failAfter: number, other?: string, extra: Partial<WorkflowDeps> = {}) {
     const library = new MemoryLibrary();
-    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library });
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library, ...extra });
     await t.wf.connect();
     const before = t.wf.state.library!.current!;
     if (other) {
@@ -248,17 +248,22 @@ describe('ISP lights: the pre-write model group stays linked after a failed writ
     }
     t.fake.failWriteAfter = failAfter;
     await t.wf.flash();
-    expect(t.wf.state.recovery).toEqual({ chipId: 'attiny1634:model-0273', mcu: 'attiny1634', modelNumber: '0273' });
-    await t.wf.connect();
     return { ...t, library, before };
+  }
+  async function failedThenReconnected(failAfter: number, other?: string) {
+    const t = await failed(failAfter, other);
+    expect(t.wf.state.recovery).toEqual({ chipId: 'attiny1634:model-0273', contentId: t.before, mcu: 'attiny1634', modelNumber: '0273', reconnected: false });
+    await t.wf.connect();
+    expect(t.wf.state.recovery?.reconnected).toBe(true);
+    return t;
   }
 
   it('lists the earlier backup when the write failed before the version string (no model number now)', async () => {
     const t = await failedThenReconnected(3); // version string of 0273 is at offset 112, page 3
     expect(t.wf.state.backup!.modelNumber).toBeNull();
     expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0273');
-    expect(t.wf.state.library!.states.map((st) => st.contentId)).toContain(t.before);
-    expect(t.wf.state.notice?.text).toBe(`${ISP_NO_MODEL_NOTICE} ${recoveryNotice('0273')}`);
+    expect(t.wf.state.library!.states.map((st) => st.contentId)).toEqual([t.before]);
+    expect(t.wf.state.notice?.text).toBe(recoveryNotice('0273'));
     await t.wf.restoreState(t.before);
     await t.wf.confirmRestore();
     expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
@@ -266,14 +271,40 @@ describe('ISP lights: the pre-write model group stays linked after a failed writ
     expect(t.wf.state.recovery).toBeNull();
   });
 
-  it('lists the earlier backup when another model was being flashed, and stores the new backup in its own group', async () => {
+  it('lists the earlier backup when another model was being flashed, and does not store the half-written backup', async () => {
     const t = await failedThenReconnected(100, '0264');
     expect(t.wf.state.backup!.modelNumber).toBe('0264');
     expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0273');
-    expect(t.wf.state.library!.states.map((st) => st.contentId)).toContain(t.before);
-    expect(t.wf.state.library!.stored).toBe('added');
-    expect(await t.library.states('attiny1634:model-0264')).toHaveLength(1);
+    expect(t.wf.state.library!.states.map((st) => st.contentId)).toEqual([t.before]);
+    expect(await t.library.states('attiny1634:model-0264')).toEqual([]);
     expect(t.wf.state.notice?.text).toBe(recoveryNotice('0273'));
+  });
+
+  it('does not store the half-written backup in the recovery group either (same model)', async () => {
+    const t = await failedThenReconnected(100);
+    expect(t.wf.state.backup!.modelNumber).toBe('0273');
+    expect((await t.library.states('attiny1634:model-0273')).map((st) => st.contentId)).toEqual([t.before]);
+  });
+
+  it('"restore backup" after the reconnect restores the pre-write backup, not the half-written one', async () => {
+    const t = await failedThenReconnected(100);
+    t.fake.corruptWrites = true;
+    await t.wf.flash(); // second attempt fails too (verify; the connection stays up)
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'verify' });
+    t.fake.corruptWrites = false;
+    await t.wf.restoreSessionBackup();
+    expect(t.wf.state.restorePending).toMatchObject({ backupChip: 'stored backup of model 0273', unknownOrigin: true });
+    await t.wf.confirmRestore();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified' });
+    expect(t.fake.flashImage()).toEqual(LIGHT_0273());
+  });
+
+  it('"restore backup" before the reconnect writes the session backup without asking', async () => {
+    const t = await failed(100);
+    t.fake.connected = true; // the adapter is pressed on again without reconnecting
+    await t.wf.restoreSessionBackup();
+    expect(t.wf.state.restorePending).toBeNull();
+    expect(t.fake.flashImage()).toEqual(LIGHT_0273());
   });
 
   it('ends after a verified write, and shows the light\'s own group again', async () => {
@@ -281,7 +312,40 @@ describe('ISP lights: the pre-write model group stays linked after a failed writ
     await t.wf.flash(); // 0264 is selected by identification of the half-written light
     expect(t.wf.state.phase.name).toBe('verified');
     expect(t.wf.state.recovery).toBeNull();
-    expect(t.wf.state.library!.chip?.chipId).toBe('attiny1634:model-0264');
+    expect(t.wf.state.library?.chip?.chipId ?? null).not.toBe('attiny1634:model-0273');
+  });
+
+  it('is not set when only the fuse read after a passing verify fails', async () => {
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library: new MemoryLibrary() });
+    await t.wf.connect();
+    const pages = Math.ceil(hexOf(t.wf.state.selected!).length / 32);
+    t.fake.failReadAfter = Math.ceil((pages * 32) / 256); // all verify reads pass, the fuse read fails
+    await t.wf.flash();
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+    expect(t.wf.state.recovery).toBeNull();
+  });
+
+  it('survives a reconnect that reads as locked or unsupported', async () => {
+    const t = await failed(3);
+    t.fake.locked = true;
+    await t.wf.connect();
+    expect(t.wf.state.phase.name).toBe('locked');
+    expect(t.wf.state.recovery?.modelNumber).toBe('0273');
+    t.fake.locked = false;
+    t.fake.signature = new Uint8Array([0xff, 0xff, 0xff]);
+    await t.wf.connect();
+    expect(t.wf.state.phase.name).toBe('unsupported');
+    expect(t.wf.state.recovery?.modelNumber).toBe('0273');
+    t.fake.signature = new Uint8Array([0x1e, 0x94, 0x12]);
+    await t.wf.connect();
+    expect(t.wf.state.library!.states.map((st) => st.contentId)).toEqual([t.before]);
+  });
+
+  it('is not set when the pre-write backup was not stored', async () => {
+    const library = Promise.reject(new Error('quota'));
+    library.catch(() => undefined);
+    const t = await failed(100, undefined, { library });
+    expect(t.wf.state.recovery).toBeNull();
   });
 
   it('ends on start over and when a light with another MCU connects', async () => {
@@ -292,7 +356,6 @@ describe('ISP lights: the pre-write model group stays linked after a failed writ
     (u.wf as unknown as { deps: WorkflowDeps }).deps.programmer = async () => new FakeProgrammer({ mcu: 'attiny85', flash: firmware('0111.2025-01-01') });
     await u.wf.connect();
     expect(u.wf.state.recovery).toBeNull();
-    expect(u.wf.state.library?.chip?.chipId ?? null).not.toBe('attiny1634:model-0273');
   });
 
   it('keeps the group of the first failure when a second write fails too', async () => {
@@ -334,7 +397,7 @@ describe('ISP lights: unlocking a locked light (add-isp-flashing 2.3)', () => {
     await t.wf.connect();
     t.fake.eraseKeepsLock = true;
     await t.wf.confirmEraseLocked();
-    expect(t.wf.state.phase).toEqual({ name: 'no-device', protocol: 'isp', error: expect.stringMatching(/^Erase failed: the lock bits still prevent reading \(lock byte 0xfc\)/) });
+    expect(t.wf.state.phase).toEqual({ name: 'no-device', protocol: 'isp', error: expect.stringMatching(/^Erase failed: the lock bits still prevent reading \(lock byte 0xfc\)\. Flash and EEPROM were erased, but the light is still locked/) });
     expect(t.wf.state.lockedPath).toBe(false);
   });
 
