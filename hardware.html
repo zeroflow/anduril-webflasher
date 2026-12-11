@@ -16,81 +16,167 @@
           <div id="theme"></div>
         </div>
         <h1>Which adapter do I need?</h1>
-        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP: the page flashes them through a USBasp (experimental). avrdude remains an alternative.</p>
+        <p class="lede">It depends on the chip in your light. Find the chip, then get the matching adapter. A ready-made adapter is the easy way.</p>
       </div>
     </header>
     <main class="wrap prose">
-      <h2>Find your light's chip</h2>
-      <p>Read the model number with Version Check (from Off, click 15 or more times), then search for it in the catalog. The MCU column shows the chip.</p>
+      <nav class="toc" aria-label="On this page">
+        <a href="#chip">Find your chip</a>
+        <a href="#updi">UPDI lights</a>
+        <a href="#usbasp">ISP lights</a>
+        <a href="#fails">If connecting fails</a>
+      </nav>
+
+      <h2 id="chip">Find your light's chip</h2>
+      <p>The flasher works with all four. Read the model number with Version Check (from Off, 15 or more clicks) and look it up in the catalog on the flasher page. The MCU column shows the chip.</p>
       <table>
-        <thead><tr><th>mcu</th><th>interface</th><th>works with this page</th></tr></thead>
+        <thead><tr><th>mcu</th><th>interface</th><th>adapter</th></tr></thead>
         <tbody>
-          <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
-          <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes</td></tr>
-          <tr><td>attiny1634</td><td>ISP</td><td class="yes">Yes, with a USBasp (experimental)</td></tr>
-          <tr><td>attiny85</td><td>ISP</td><td class="yes">Yes, with a USBasp (experimental)</td></tr>
+          <tr><td>attiny1616</td><td>UPDI</td><td><a href="#updi">UPDI adapter</a></td></tr>
+          <tr><td>avr32dd20</td><td>UPDI</td><td><a href="#updi">UPDI adapter</a></td></tr>
+          <tr><td>attiny1634</td><td>ISP</td><td><a href="#usbasp">USBasp</a> <span class="tag">experimental</span></td></tr>
+          <tr><td>attiny85</td><td>ISP</td><td><a href="#usbasp">USBasp</a> <span class="tag">experimental</span></td></tr>
         </tbody>
       </table>
+      <p class="notice info">The two kinds don't mix: a USBasp <strong class="no">cannot flash UPDI lights</strong>, and a UPDI adapter cannot flash ISP lights.</p>
 
-      <h2>Option 1: ready-made USB UPDI pogo adapter (recommended)</h2>
-      <figure>
-        <img src="./img/updi-pogo-adapter.webp" srcset="./img/updi-pogo-adapter-800.webp 800w, ./img/updi-pogo-adapter.webp 1200w" sizes="(max-width: 800px) 100vw, 800px" width="1200" height="900" loading="lazy"
-          alt="USB UPDI pogo adapter: a long black board with a USB-C port at one end, a three-pin header labelled R, minus and plus next to it, and three gold pogo pins at the far end, labelled plus at the top and R at the bottom.">
-        <figcaption>thefreeman's USB UPDI programmer (photo: project author).</figcaption>
-      </figure>
-      <p>A USB-C adapter with the serial-UPDI circuit built in and three spring (pogo) pins for the <strong>gchart 3-pad layout</strong>, which most attiny1616 and avr32dd20 drivers use. Built by thefreeman to gchart's design (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459">BLF thread</a>). Hank (Intl Outdoor) sells a similar <a href="https://intl-outdoor.com/product/3-pins-usb-updi-programmer/">3-pin USB UPDI programmer</a>.</p>
-      <table>
-        <thead><tr><th>pin</th><th>driver pad</th></tr></thead>
-        <tbody>
-          <tr><td>+</td><td>VCC: the adapter powers the driver</td></tr>
-          <tr><td>−</td><td>GND</td></tr>
-          <tr><td>R</td><td>UPDI</td></tr>
-        </tbody>
-      </table>
-      <p>Take the battery out first. Plug the adapter in, choose its serial port on the flasher page and hold the pins flat on the pads, matching + and R to the pad labels, while connecting, backing up and flashing.</p>
-      <h3>Pad layouts differ</h3>
-      <p>Not every driver uses the same pad order. The gchart layout <strong>+ − R</strong> is confirmed on the Emisar DA1K and the Fireflies Stellar X4 (both with Lume X1 drivers) and, according to the <a href="https://anduril.click/guides/d3aa.html">anduril.click D3AA guide</a>, on the Hank D3AA. A few Sofirn and Wurkkos drivers use a different layout; for those, thefreeman's kit contains a 3-wire dupont cable with pogo pins for the R / − / + header next to the USB port.</p>
-      <p><strong>Always match the pins to the labels on the driver's pads, not to their position.</strong></p>
-      <h3 id="d3aa">Emisar D3AA: power-hungry driver</h3>
-      <p>The D3AA driver draws a high inrush current when it powers up. The early 3.3&nbsp;V versions of thefreeman's adapter (marked "3.3V" on the back) may not supply it reliably, so connecting fails or works only sometimes (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459/251">BLF post</a>). The unmarked first adapters run at 5&nbsp;V, and the V2.0 adapters at 4.5&nbsp;V with more output capacitance; both are meant to handle it. The adapter's power LED shows the state: blinking means the driver did not power up, solid means you can connect.</p>
-      <p>For a 3.3&nbsp;V adapter, its maker describes two fixes, either one: plug an electrolytic capacitor into the adapter's header holes (no soldering, the driver stays on 3.3&nbsp;V), or rewire the + pin to the USB 5&nbsp;V supply (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459/255">BLF post with photo</a>). A failed attempt does no harm.</p>
+      <h2 id="updi">UPDI lights: attiny1616, avr32dd20</h2>
 
-      <h2>Option 2: USB-serial adapter with a resistor (DIY)</h2>
-      <p>Any USB-serial adapter that runs at 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
+      <div class="hw-split">
+        <figure>
+          <img src="./img/updi-pogo-adapter.webp" srcset="./img/updi-pogo-adapter-800.webp 800w, ./img/updi-pogo-adapter.webp 1200w" sizes="(max-width: 800px) 100vw, 420px" width="1200" height="900" loading="lazy"
+            alt="USB UPDI pogo adapter: a long black board with a USB-C port at one end, a three-pin header labelled R, minus and plus next to it, and three gold pogo pins at the far end, labelled plus at the top and R at the bottom.">
+          <figcaption>thefreeman's USB UPDI programmer (photo: project author).</figcaption>
+        </figure>
+        <div>
+          <h3>Recommended: USB UPDI pogo adapter</h3>
+          <p>USB-C, the UPDI circuit built in, and three pogo pins for the <strong>+ − R</strong> pads most UPDI drivers have.</p>
+          <ul>
+            <li>thefreeman's adapter, to gchart's design: <a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459">BLF thread</a></li>
+            <li>Hank (Intl Outdoor): <a href="https://intl-outdoor.com/product/3-pins-usb-updi-programmer/">3-pin USB UPDI programmer</a></li>
+          </ul>
+          <h3>Use</h3>
+          <ol>
+            <li>Plug the adapter in and choose its serial port on the flasher page.</li>
+            <li>Hold the pins flat on the pads, <strong>+</strong> and <strong>R</strong> on the pads labelled so.</li>
+            <li>Keep holding while the page connects, backs up and flashes.</li>
+          </ol>
+          <table>
+            <thead><tr><th>pin</th><th>driver pad</th></tr></thead>
+            <tbody>
+              <tr><td>+</td><td>VCC: the adapter powers the driver</td></tr>
+              <tr><td>−</td><td>GND</td></tr>
+              <tr><td>R</td><td>UPDI</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3>Pad layouts</h3>
+      <div class="gallery">
+        <figure>
+          <img src="./img/pads-3-d3aa.webp" width="800" height="800" loading="lazy"
+            alt="Grey Emisar D3AA driver board in a black head: three round pads in a row to the lower right of the centre button.">
+          <figcaption>Emisar D3AA (avr32dd20): three pads in a row.</figcaption>
+        </figure>
+        <figure>
+          <img src="./img/pads-3-stellar-x4.webp" width="800" height="800" loading="lazy"
+            alt="Dark FireflyLite Lume X1 driver board in a blue head: three small pads near the top edge, labelled plus and U on the silkscreen.">
+          <figcaption>Fireflies Stellar X4 (Lume X1, attiny1616): three pads at the top.</figcaption>
+        </figure>
+      </div>
+      <p>The Emisar DA1K uses the same + − R order; for the D3AA see also the <a href="https://anduril.click/guides/d3aa.html">anduril.click D3AA guide</a>. A few Sofirn and Wurkkos drivers use a different order; thefreeman's kit has a 3-wire pogo cable for the R / − / + header next to its USB port.</p>
+      <p class="notice info"><strong>Match the pins to the labels on the pads, not to their position.</strong></p>
+
+      <h3 id="d3aa">Emisar D3AA and 3.3&nbsp;V adapters</h3>
+      <p>The D3AA driver draws a high inrush current at power-up. Early thefreeman adapters marked "3.3V" on the back may not supply it, so connecting fails or works only sometimes (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459/251">BLF post</a>). The adapter's LED tells: blinking, the driver did not power up; solid, ready to connect.</p>
+      <ul>
+        <li><strong>Unmarked (5&nbsp;V) and V2.0 (4.5&nbsp;V) adapters:</strong> meant to handle it.</li>
+        <li><strong>3.3&nbsp;V adapter, fix 1:</strong> plug an electrolytic capacitor into the adapter's header holes. No soldering.</li>
+        <li><strong>3.3&nbsp;V adapter, fix 2:</strong> rewire the + pin to USB 5&nbsp;V (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459/255">BLF post with photo</a>).</li>
+      </ul>
+      <p>A failed attempt does no harm.</p>
+
+      <details class="block">
+        <summary>Build your own: USB-serial adapter with a resistor</summary>
+        <p>Any USB-serial adapter with 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
 <pre>USB-serial            driver
   TX ──[ 1k–4.7k ]──┬── UPDI
   RX ───────────────┘
   VCC ───────────────── VCC
   GND ───────────────── GND</pre>
-      <p><strong>Remove the battery and power the driver from the adapter's VCC</strong> (3.3&nbsp;V or 5&nbsp;V). The programming pads usually sit on the driver in the head, so the battery tube is off anyway. Never connect the adapter's VCC while a battery is in the light.</p>
-      <p>A diode (Schottky, cathode towards TX) instead of the resistor also works. If connecting fails, try a smaller resistor first.</p>
-      <p>This works for a quick test with dupont wires, but a pogo fixture for the pads is the hard part: pogo pins are difficult to solder even for experienced hands. For regular use, a ready-made adapter is worth it.</p>
-      <p>A workable shortcut: trim a classic 4+2 pogo-pin kit (the D4v2-era ISP kit, see below) down to the three pins that land on the + − R pads, and wire it to the USB-serial adapter. The kit's silkscreen then no longer matches, so mark the pins yourself.</p>
+        <ul>
+          <li>The adapter's VCC (3.3&nbsp;V or 5&nbsp;V) powers the driver. Never connect it while a battery is in the light.</li>
+          <li>A Schottky diode (cathode towards TX) also works instead of the resistor. If connecting fails, try a smaller resistor.</li>
+          <li>Dupont wires do for a quick test. A pogo fixture is the hard part: pogo pins are difficult to solder.</li>
+          <li>Shortcut: trim a 4+2 ISP pogo kit (<a href="#usbasp">below</a>) to the three pins that land on + − R. Its silkscreen no longer matches, so mark the pins yourself.</li>
+        </ul>
+      </details>
 
-      <h2 id="usbasp">ISP lights: Hank / Emisar programming kits (USBasp)</h2>
-      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI: they are for attiny85 and attiny1634 lights and <strong class="no">cannot flash UPDI lights</strong>. A serial UPDI adapter in turn cannot flash ISP lights.</p>
-      <p><span class="tag">experimental</span> With "USBasp (ISP)" this page connects to the USBasp in the browser (WebUSB: Chrome or Edge), reads the backup (flash, EEPROM, fuses, lock bits, as a ZIP), identifies the firmware, and flashes and verifies it, as for UPDI lights. Only flash is written; fuses and lock bits never are. A locked light can be unlocked with a chip erase, which loses flash and EEPROM. avrdude remains an alternative:</p>
+      <h2 id="usbasp">ISP lights: attiny85, attiny1634</h2>
+      <p>These use a <strong>USBasp</strong> with the classic Hank / Emisar programming kit, a passive pogo adapter: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards. Still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>.</p>
+      <div class="gallery">
+        <figure>
+          <img src="./img/pads-4x2-d4v2-boost.webp" width="800" height="800" loading="lazy"
+            alt="Purple Emisar D4v2 boost driver with an attiny1634: six gold pads near the top edge, four in a row and two below.">
+          <figcaption>Emisar D4v2, boost driver: 4+2 pads at the top.</figcaption>
+        </figure>
+        <figure>
+          <img src="./img/pads-4x2-d4v2-fet.webp" width="800" height="800" loading="lazy"
+            alt="Red Emisar D4v2 FET+1 driver under a large spring: six gold pads near the bottom edge, four in a row and two below.">
+          <figcaption>Emisar D4v2, FET+1 driver: 4+2 pads below the spring.</figcaption>
+        </figure>
+      </div>
+
+      <h3><span class="tag">experimental</span> What the page does</h3>
+      <ul>
+        <li>Connects to the USBasp in the browser (WebUSB: Chrome or Edge). Pick "USBasp (ISP)".</li>
+        <li>Backs up flash, EEPROM, fuses and lock bits, identifies the firmware, flashes and verifies, as for UPDI lights.</li>
+        <li>Writes only flash; fuses and lock bits never.</li>
+        <li>A locked light can be unlocked with a chip erase, which loses flash and EEPROM.</li>
+        <li>ISP chips have no serial number, so backups are kept per model, and restoring always asks first. A backup without a model number is only offered as ZIP.</li>
+        <li>Write interrupted? Reconnect: the page reads a new backup, and the one from before flashing stays stored.</li>
+      </ul>
+
+      <h3 id="usbasp-access">Browser access to the USBasp</h3>
+      <table>
+        <thead><tr><th>system</th><th>setup</th></tr></thead>
+        <tbody>
+          <tr><td>Windows</td><td>Install the WinUSB driver once with <a href="https://zadig.akeo.ie/">Zadig</a>: Options → List All Devices, USBasp, WinUSB, Install. avrdude 7+ keeps working; avrdude 6 does not.</td></tr>
+          <tr><td>Linux</td><td>Add a udev rule, e.g. <code>/etc/udev/rules.d/50-usbasp.rules</code>, then replug:
+<pre>SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"</pre></td></tr>
+          <tr><td>macOS</td><td>Nothing to do.</td></tr>
+        </tbody>
+      </table>
+
+      <details class="block">
+        <summary>Prefer avrdude?</summary>
 <pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
-      <p>Battery out, as for every light: the USBasp powers the driver. ISP chips have no serial number, so a light cannot be recognised: its backups are kept in the browser by model (all lights of a model in one entry, which cannot be named). A backup without a model number in its flash is only offered as ZIP. Restoring a stored or saved backup onto an ISP light always asks first, because the page cannot tell which light it came from. If a write is interrupted, reconnect: the page reads a new backup, and the one taken before flashing stays in the model's entry.</p>
-      <h3>Browser access to the USBasp</h3>
-      <ul>
-        <li><strong>Windows:</strong> the USBasp needs the WinUSB driver, or the browser does not list it. Install it once with <a href="https://zadig.akeo.ie/">Zadig</a>: Options → List All Devices, choose USBasp, choose WinUSB, Install. avrdude 7 or newer keeps working with WinUSB; avrdude 6 needs libusb-win32 and stops working.</li>
-        <li><strong>Linux:</strong> allow access with a udev rule, e.g. in <code>/etc/udev/rules.d/50-usbasp.rules</code>, then replug the USBasp:
-<pre>SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"</pre></li>
-        <li><strong>macOS:</strong> no driver needed.</li>
-        <li>Only one program can use the USBasp at a time: close avrdude, or the page's tab, before using the other.</li>
-        <li>"The light does not answer": press the pogo adapter on flat and steady and try again; check that the battery is out.</li>
-      </ul>
+        <p>Use <code>-p t85</code> for attiny85. Only one program can use the USBasp at a time: close avrdude before using the page, and the other way round.</p>
+      </details>
 
-      <h2>If connecting fails</h2>
-      <ul>
-        <li>Use a browser with Web Serial (e.g. Chrome, Edge, recent Firefox). Safari has none.</li>
-        <li>Close Arduino IDE, avrdude or serial monitors that may hold the port.</li>
-        <li>Check that the adapter's VCC reaches the driver: with the battery out, the adapter is its only power.</li>
-        <li>Emisar D3AA with a 3.3&nbsp;V adapter: see <a href="#d3aa">the D3AA note</a> above.</li>
-        <li>Check that the pogo pins touch the pads and GND is connected.</li>
-        <li>On Linux, your user needs access to the serial device (often the <code>dialout</code> group).</li>
-      </ul>
+      <h2 id="fails">If connecting fails</h2>
+      <div class="hw-split">
+        <div>
+          <h3>UPDI adapter</h3>
+          <ul>
+            <li>Use a browser with Web Serial (Chrome, Edge, recent Firefox). Safari has none.</li>
+            <li>Close Arduino IDE, avrdude or serial monitors that hold the port.</li>
+            <li>Press the pins on flat; check that GND touches.</li>
+            <li>Emisar D3AA on a 3.3&nbsp;V adapter: see <a href="#d3aa">above</a>.</li>
+            <li>Linux: your user needs access to the serial device (often the <code>dialout</code> group).</li>
+          </ul>
+        </div>
+        <div>
+          <h3>USBasp</h3>
+          <ul>
+            <li>Use Chrome or Edge (WebUSB).</li>
+            <li>Not listed by the browser: set up <a href="#usbasp-access">browser access</a>.</li>
+            <li>Close avrdude or another tab that uses the USBasp.</li>
+            <li>"The light does not answer": press the pogo adapter on flat and steady, then try again.</li>
+          </ul>
+        </div>
+      </div>
     </main>
     <footer class="wrap footer"><p><a href="./">Back to the flasher</a></p></footer>
     <script type="module" src="./src/hardware.ts"></script>

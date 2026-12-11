@@ -382,14 +382,29 @@ table.catalog { border-collapse: collapse; width: 100%; font-size: 0.96875rem; }
 
 /* ---------------------------------------------------------------- help page */
 
-.prose h2 { margin-top: 2rem; }
-.prose figure { margin: 1rem 0; max-width: 800px; }
+/* One column, one right edge: every block spans the same measure. */
+.prose { --measure: 46rem; }
+.prose > * { max-width: var(--measure); }
+.prose h2 { margin-top: 2.5rem; padding-top: 1.25rem; border-top: 1px solid var(--frame); scroll-margin-top: 1rem; }
+.prose h3 { margin-top: 1.5rem; scroll-margin-top: 1rem; }
+.prose li + li { margin-top: 0.25rem; }
+.prose figure { margin: 0; }
 .prose figure img { display: block; width: 100%; height: auto; border: 1px solid var(--frame); }
 .prose figcaption { font-size: 0.875rem; color: var(--housing-muted); margin-top: 0.35rem; }
 .prose pre { background: var(--display-bg); color: var(--display-ink); border: 1px solid var(--frame); padding: 0.75rem 1rem; overflow-x: auto; line-height: 1.35; }
-.prose table { border-collapse: collapse; margin: 0.5rem 0 1rem; background: var(--panel); }
-.prose th, .prose td { border: 1px solid var(--frame); padding: 0.35rem 0.6rem; text-align: left; }
+.prose table { width: 100%; border-collapse: collapse; margin: 0.75rem 0 1rem; background: var(--panel); }
+.prose th, .prose td { border: 1px solid var(--frame); padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; }
 .prose th { font-weight: 600; font-size: 0.9375rem; color: var(--housing-muted); }
+.prose td pre { margin: 0.4rem 0 0; white-space: pre-wrap; word-break: break-all; }
+.prose .notice { margin: 1rem 0; }
+.prose details.block { margin: 1.5rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--frame); background: var(--panel); }
+.prose details.block pre { margin: 0.75rem 0; }
+.toc { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; margin: 1.5rem 0 0.5rem; font-size: 0.9375rem; }
+.hw-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; margin-top: 1rem; }
+.hw-split > div > h3:first-child { margin-top: 0; }
+.hw-split table { margin-bottom: 0; }
+.gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; margin: 0.75rem 0 1rem; }
+@media (max-width: 720px) { .hw-split { grid-template-columns: 1fr; gap: 1rem; } }
 .no { color: var(--fault-ink); font-weight: 640; }
 .yes { color: var(--ok-ink); font-weight: 640; }
 

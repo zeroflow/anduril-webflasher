@@ -1,82 +1,45 @@
 # anduril-webflasher
 
-Browser-based backup, identification and update tool for flashlights running
-[Anduril](https://github.com/ToyKeeper/anduril), built on the UPDI core of
-[WebUPDI](https://github.com/manuelkasper/webupdi).
+Back up, identify and update flashlights running [Anduril](https://github.com/ToyKeeper/anduril)
+from the browser, over UPDI or a USBasp. Nothing to install.
 
-Site: <https://zeroflow.github.io/anduril-webflasher/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/wizard-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/wizard-light.png">
+  <img alt="The flasher's wizard: steps on the left, a dark readout showing model 0631 (sofirn sp10-pro) on an attiny1616 with its build date, and the next step below" src="docs/screenshots/wizard-light.png" width="1080">
+</picture>
 
-## What it does
+**[Open the flasher](https://zeroflow.github.io/anduril-webflasher/)** ·
+[Hardware help](https://zeroflow.github.io/anduril-webflasher/hardware.html) ·
+[Guide](docs/guide.md)
 
-1. **Connect** to the light through a serial UPDI adapter, right in the browser.
-2. **Back up** the whole memory (flash, EEPROM, fuses, user row). The backup is kept in the
-   browser and can be saved as one ZIP.
-3. **Identify** the installed firmware from the backup: the Anduril version string
-   (`MMMM.YYYY-MM-DD`, e.g. `0453.2026-10-26`) gives model number and build date, cross-checked
-   against the chip's signature.
-4. **Offer** the matching hex from the official release, and say whether it is newer.
-5. **Flash** it (chip erase + write) and **verify** it by reading the flash back.
+## Quick start
 
-Flashing a different model needs an explicit confirmation, a hex for another MCU is refused,
-and fuses are never written. A saved flash backup can be restored with the same page.
+You need:
 
-The whole update happens in the **Update a light** frame. A status line under the readout
-shows the link ("UPDI connected"), whether this backup is kept in the browser and whether it
-was saved as a ZIP, with two keys: **save ZIP** (any time until you start over; optional)
-and **start over** (back to step 1 for the next light; stored backups stay, and it asks
-first only if the backup would otherwise be lost). Refusals and errors are framed in red
-with a lamp and are scrolled into view; after each step the page brings the next one into
-view. The full checksums of the backup are folded away under "checksums of this backup".
+- **A browser with [Web Serial](https://developer.mozilla.org/docs/Web/API/Web_Serial_API)** (Chrome, Edge, recent Firefox) for UPDI lights, or with
+  WebUSB (Chrome, Edge) for ISP lights. Other browsers, such as Safari, can still browse the
+  catalog and download hex files.
+- **An adapter:** for UPDI lights a serial UPDI adapter (a ready-made one such as the
+  thefreeman UPDI pogo adapter, or a USB-serial adapter with a 1k–4.7k resistor between TX
+  and RX); for ISP lights a USBasp such as the classic Hank/Emisar kit (Windows and Linux
+  need a driver or udev rule, see the [guide](docs/guide.md#isp-lights-and-the-usbasp)).
+  Some Emisar D3AA drivers need a small fix on a 3.3 V adapter, see the
+  [hardware help](https://zeroflow.github.io/anduril-webflasher/hardware.html#d3aa).
 
-### Backups
+Then, on the [site](https://zeroflow.github.io/anduril-webflasher/):
 
-Each light is recognised by its chip's factory serial number (read from the signature row;
-the readout shows it). Every backup of an identified chip is kept in this browser
-(IndexedDB) under that chip, and the same content is stored only once: reconnecting an
-unchanged light only updates "last seen", while changed settings give a new state. When a
-known light connects, its entry in **Backups in this browser** opens with its stored states,
-newest first; each can be downloaded or its flash restored onto the connected light (the
-progress shows in the frame above). You can name each light there; states and lights are
-deleted only when you delete them. A reconnect during recovery keeps the session's backup only for
-the same chip; another light gets its own fresh backup first.
+1. **Connect** the adapter and pick it in the page.
+2. **Back up:** the page reads flash, EEPROM, fuses and user row and keeps the backup in the
+   browser before anything is written.
+3. **Check the readout:** model, MCU and build date of the installed firmware, and whether a
+   newer release exists.
+4. **Flash** the offered release; the page reads it back to **verify**.
 
-ISP lights (attiny85, attiny1634 over a USBasp) have no serial number, so their backups are
-kept by model instead: one entry per MCU and model number found in the flash, named after
-the model as in the readout (e.g. "hank noctigon-dm11-boost"), which can hold backups of
-several lights and has no name of its own. A backup
-without a model number is only offered as ZIP. Restoring a stored state or a file onto an ISP
-light always asks first, since the page cannot tell which light it came from; every reconnect
-of an ISP light starts a new session with a new backup.
+Fuses are never written, a hex for another MCU is refused, and flashing a different model
+needs an explicit confirmation. Any backup can be restored with the same page.
 
-**Backups in this browser**, below the wizard, lists every stored light with its name (or
-MCU) as heading and MCU, serial number, number of states and last seen in aligned columns,
-also without a connected light and in browsers without Web Serial. Open a light to see its
-states in a table (date, model, version, content: flash and EEPROM each as a small
-fingerprint mark plus the first checksum digits, full SHA-256 values folded away). There
-you can download a state as backup ZIP, rename the light, and delete a state or the whole
-light (each after a confirmation); restoring is offered for the connected light only. The
-wizard and the overview show the same data: a change in one shows in the other at once.
-
-A backup ZIP (`<name or model>_<mcu>_<date-time>.zip`) holds `flash.hex`, `eeprom.hex`,
-`fuses.hex` and `userrow.hex` as Intel HEX from offset 0 (as `avrdude -U <mem>:r:<file>:i`
-writes them) plus `backup.json` with MCU, signature, serial number, chip name, model,
-version and the SHA-256 of each section. Restore accepts this ZIP and checks the flash
-checksum before writing anything; flash `.hex` files from older backups
-(`…_<mcu>_<date-time>_flash.hex`) are still accepted.
-
-**Export all** and **import** are in the overview. Export all downloads the whole library
-as one ZIP (`library.json` plus one folder per state); import takes such an export or a
-single backup ZIP, verifies every checksum and merges without duplicates. The page asks the
-browser for persistent storage and the overview shows whether it was granted; without it
-the browser may clear the backups, so export a copy.
-
-Privacy: serial numbers, chip names and backup data stay in your browser. The page never
-sends them anywhere; they only leave the browser in files you download.
-
-The catalog lists every hex of each ingested release with model number, MCU and name from the
-release's `MODELS` file. Lights with ISP MCUs (attiny85, attiny1634) are flashed over a USBasp
-(experimental, WebUSB) with the same backup, flash, verify and restore steps as UPDI lights;
-avrdude remains an alternative.
+## Supported lights
 
 | MCU        | Interface | In-browser flashing                          |
 |------------|-----------|----------------------------------------------|
@@ -85,35 +48,28 @@ avrdude remains an alternative.
 | attiny1634 | ISP       | yes, over a USBasp (experimental)            |
 | attiny85   | ISP       | yes, over a USBasp (experimental)            |
 
-### Look
+The firmware catalog follows the official Anduril releases: every hex of each release with
+model number, MCU and name.
 
-The page is laid out like an instrument front panel. The device readout sits on one dark
-display: the model number and, smaller, the build date as Version Check blinks them (dots in
-rows of five, 0 as a short bar); next to them the model name, the MCU, the signature, the serial, the flash size and
-whether the build is the latest release. The flash key names the release it writes. The current step is set in reverse, and results are announced with a lamp. Each colour
-has one meaning: blue marks the primary key and keyboard focus, green means verified, amber
-means working or an update waiting to be flashed, red means fault. The theme switch at the top right offers **system**, **light**
-and **dark**. The choice is stored in the browser and applied before the page first renders.
+## Features
 
-| Light | Dark |
-|-------|------|
-| ![Wizard after backup and identification, light theme](docs/screenshots/wizard-light.png) | ![Wizard after a verified flash, dark theme](docs/screenshots/wizard-dark.png) |
+- **Firmware identification:** the Anduril version string in the flash gives model number
+  and build date, cross-checked against the chip's signature
+  ([details](docs/guide.md#identifying-the-firmware)).
+- **Backups kept in the browser,** per chip by its factory serial number, without
+  duplicates; name, download, restore or delete them in **Backups in this browser**
+  ([details](docs/guide.md#backups-in-this-browser)).
+- **Portable backup ZIPs** with Intel HEX files as avrdude writes them, plus checksums
+  ([format](docs/guide.md#backup-zip-format)); **export all** and **import** for the whole
+  library ([details](docs/guide.md#export-and-import)).
+- **Verified flashing:** chip erase, write, read back and compare
+  ([the wizard](docs/guide.md#the-update-wizard)).
+- **Private:** serial numbers and backups never leave the browser except in files you
+  download ([privacy](docs/guide.md#privacy)).
+- **Instrument-style interface** with system, light and dark themes
+  ([the look](docs/guide.md#the-look)).
 
-## Requirements
-
-- A browser with the
-  [Web Serial API](https://developer.mozilla.org/docs/Web/API/Web_Serial_API) for
-  flashing (e.g. Chrome, Edge, recent Firefox). Other browsers, such as Safari, can
-  browse the catalog and download hex files.
-- For UPDI lights, a serial UPDI adapter: a USB-serial adapter with a 1k–4.7k resistor
-  between TX and RX, or a ready-made one such as the thefreeman UPDI pogo adapter.
-- For ISP lights (attiny85, attiny1634), a USBasp such as the classic Hank/Emisar kit, and a
-  browser with WebUSB (Chrome, Edge). It backs up, flashes and verifies ISP lights
-  (experimental); avrdude remains an alternative. A USBasp cannot flash UPDI lights. Browser access:
-  WinUSB driver via Zadig on Windows (avrdude 7+ keeps working, avrdude 6 does not), the udev rule
-  `SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"`
-  on Linux, nothing on macOS.
-  See the [hardware help](https://zeroflow.github.io/anduril-webflasher/hardware.html).
+Built on the UPDI core of [WebUPDI](https://github.com/manuelkasper/webupdi).
 
 ## Development
 
@@ -147,9 +103,8 @@ GitHub Actions: `deploy.yml` builds and deploys Pages on push to `main`; `ingest
 daily for a new Anduril release (or ingests a given tag on manual dispatch), commits the data to
 `main` and starts a deploy.
 
-Planning documents: [`openspec/changes/archive/2026-12-07-add-anduril-web-flasher/`](openspec/changes/archive/2026-12-07-add-anduril-web-flasher/),
-[`openspec/specs/backup-library/`](openspec/specs/backup-library/) (backups in the browser; archived changes: [`2026-12-07-add-backup-library`](openspec/changes/archive/2026-12-07-add-backup-library/), [`2026-12-07-add-backup-overview`](openspec/changes/archive/2026-12-07-add-backup-overview/)),
-[`openspec/specs/appearance/`](openspec/specs/appearance/) (archived change: [`2026-12-07-adopt-instrument-design-language`](openspec/changes/archive/2026-12-07-adopt-instrument-design-language/)).
+Planning documents: the current specs are in [`openspec/specs/`](openspec/specs/), the
+completed changes in [`openspec/changes/archive/`](openspec/changes/archive/).
 
 ## License
 
