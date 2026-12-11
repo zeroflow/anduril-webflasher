@@ -76,7 +76,20 @@ reported successful for both. The second connect of the DA1K showed "already kep
 browser" with one stored state (model 0281, `0281.2026-10-26`, first seen 12:32, last seen
 12:34, flash `d1d84310…`, EEPROM `3d6876a0…`), the chip named "Hank DA1K Green XHP70.3
 5000K". So the serial read is stable over reconnects and deduplication works on hardware.
-Uniqueness between two chips of the same type is still unverified.
+Uniqueness between two chips of the same type was still unverified then; see the next section.
+
+## Second avr32dd20 (2026-12-11)
+
+Emisar D3AA ("D3AA Black 519A", model `emisar-d3aa`), serial as shown in the page's readout:
+
+| Light | SERNUM0–15 |
+|---|---|
+| Emisar DA1K | `42 22 53 61 61 00 76 14 01 57 01 58 00 00 00 00` |
+| Emisar D3AA | `42 22 53 61 61 00 19 14 01 08 01 51 00 00 00 00` |
+
+The serials differ (bytes 6, 9 and 11). The first six bytes are equal, which fits a shared
+production lot; the following bytes then tell the dies apart. This confirms the uniqueness
+assumption of `add-backup-library` for avr32dd20. A second attiny1616 has not been checked.
 
 ## Hardware check of `add-backup-overview` (2026-12-07)
 

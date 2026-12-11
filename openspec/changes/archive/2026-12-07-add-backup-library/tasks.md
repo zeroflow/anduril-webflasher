@@ -36,5 +36,5 @@
 
 ## Workflow follow-up
 
-- Verify serial uniqueness with a second chip of the same type when one is available (assumption in proposal and design).
+- [x] Verify serial uniqueness with a second chip of the same type when one is available (assumption in proposal and design). avr32dd20 confirmed 2026-12-11 (DA1K vs. D3AA, see `docs/ideas/backup-storage.md`; archived file: note only). attiny1616 still unchecked.
 - Archive the change after review.
