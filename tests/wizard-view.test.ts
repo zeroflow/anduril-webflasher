@@ -780,4 +780,66 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
       g.document = saved_.document;
     }
   });
+
+  it('brings the confirmation into view and focuses it when it opens (add-settings-after-flash 3.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const asked: string[] = [];
+    (t.view as unknown as { root: { querySelector: (q: string) => null } }).root.querySelector = (q) => { asked.push(q); return null; };
+    t.wf.editSetting(ceil, 0, '120');
+    expect(asked).not.toContain('#settings-details .confirm');
+    t.wf.reviewSettings();
+    expect(asked).toContain('#settings-details .confirm');
+    asked.length = 0;
+    t.wf.editSetting(ceil, 0, '121');
+    expect(asked).not.toContain('#settings-details .confirm');
+  });
+
+  describe('after a verified flash (add-settings-after-flash 2.1, 2.2)', () => {
+    const oldManifest = json<ReleaseManifest>('releases/r2026-09-12/manifest.json');
+    const oldLume = () => {
+      const e = oldManifest.entries.find((x) => x.name === 'hank-lume-x1')!;
+      return parseIntelHex(readFileSync(join(ROOT, 'releases', oldManifest.tag, 'hex', e.file), 'utf8')).data;
+    };
+
+    it('shows the new build\'s editor open below the result, with no settings saved yet', async () => {
+      const t = await light({ flash: oldLume(), eeprom: saved() });
+      expect(t.out()).not.toContain('Firmware <strong>');
+      await t.wf.flash();
+      const out = t.out();
+      expect(out).toContain('Done: flashed and verified');
+      expect(out).toContain('you can change them below');
+      expect(out).toMatch(/<details class="block" id="settings-details"\s*open/);
+      expect(out.indexOf('Done: flashed and verified')).toBeLessThan(out.indexOf('settings-details'));
+      expect(out).toContain('from release r2026-10-26');
+      expect(out).toContain('No settings have been saved on this light yet');
+    });
+
+    it('shows no editor after restoring an unmatched image, and says to reconnect', async () => {
+      const flash = hexOf(LUME).slice();
+      flash[0x2000] ^= 1;
+      const t = await light({ flash, eeprom: saved() });
+      expect(t.out()).toContain('settings-details');
+      await t.wf.restoreSessionBackup();
+      const out = t.out();
+      expect(out).toContain('Done: flashed and verified');
+      expect(out).toContain('Settings are reset to defaults; reconnect to see them.');
+      expect(out).not.toContain('settings-details');
+    });
+
+    it('keeps the flash result after a settings write and brings the settings into view', async () => {
+      const t = await light({ flash: oldLume(), eeprom: saved() });
+      await t.wf.flash();
+      const asked: string[] = [];
+      (t.view as unknown as { root: { querySelector: (q: string) => null } }).root.querySelector = (q) => { asked.push(q); return null; };
+      t.wf.editSetting(ceil, 0, '120');
+      t.wf.reviewSettings();
+      asked.length = 0;
+      await t.wf.writeSettings();
+      const out = t.out();
+      expect(out).toContain('Done: flashed and verified');
+      expect(out).toContain('Settings written and verified (1 change)');
+      expect(cellOf(out, 'ramp_ceils[0]')).toMatch(/value="120"/);
+      expect(asked).toContain('#settings-details');
+    });
+  });
 });

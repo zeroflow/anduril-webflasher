@@ -25,7 +25,8 @@ identify, choose firmware, flash, verify.
 4. **Choose firmware:** the page offers the matching hex from the official release and says
    whether it is newer.
 5. **Flash** it: chip erase, then write. The light's settings (EEPROM) are reset to the
-   firmware defaults. To change settings without flashing, see
+   firmware defaults. Right after the verify you can set them again, for example with
+   "apply favourites", without reconnecting; see
    [Change a light's settings](#change-a-lights-settings).
 6. **Verify** by reading the flash back and comparing.
 
@@ -125,10 +126,22 @@ are written. On a light that never saved its settings, the page writes all of th
 the defaults for the rest, and the marker that tells Anduril they are saved last. Then
 it reads the EEPROM back and compares it. If that succeeds, the page shows the new values
 as the light's settings; the light starts with them once it is disconnected. Reconnecting
-the light discards edits that were not written. After a flash, the section disappears until
-the next backup.
+the light discards edits that were not written.
 
-**The backup keeps the old settings.** Writing needs the backup read in this session, and
+**The keys are at both ends.** "review changes", "apply favourites" and "undo edits" are
+shown above and below the settings, so you do not have to scroll through the list. What
+"apply favourites" did and the list to confirm appear above the settings; the page scrolls
+to the confirmation when you open it from the bottom.
+
+**After flashing.** Once a flash is verified, the page reads the EEPROM again and opens the
+settings of the firmware it just wrote below the result. They are usually the new firmware's
+defaults, because flashing erases the settings: apply your favourites or change values, review
+and write, all without reconnecting. After the write the flash result stays on the page. If
+the written image is not a release build the page knows (a restored backup of your own build),
+no settings are shown; reconnect to see them read-only.
+
+**The backup keeps the old settings.** Writing needs the backup read in this session (after a
+flash, the one read before it, which holds the settings from before both writes), and
 that backup stays as it was: in this browser, or as a ZIP you save. If the read-back
 differs or the connection is lost, the page names the first differing setting and asks you
 to reconnect; the backup from before the write still holds the old settings. If it is not

@@ -109,7 +109,7 @@ export type Phase =
   | { name: 'backing-up'; section: BackupSection; progress: Progress }
   | { name: 'backup-failed'; error: string }
   | { name: 'ready' }
-  | { name: 'flashing'; target: FlashTarget; stage: 'erase' | 'write' | 'verify' | 'fuses'; progress: Progress }
+  | { name: 'flashing'; target: FlashTarget; stage: 'erase' | 'write' | 'verify' | 'fuses' | 'settings'; progress: Progress }
   | { name: 'verified'; target: FlashTarget; fusesUnchanged: boolean | null }
   | { name: 'failed'; target: FlashTarget; kind: 'verify' | 'connection'; error: string }
   /** Settings write (add-eeprom-editor D7). */
@@ -296,6 +296,8 @@ export class Workflow {
   private listeners = new Set<(s: State) => void>();
   /** Flash image of `state.restorePending`. */
   private pendingImage: Uint8Array | null = null;
+  /** Identifies the latest settings check; an older one that finishes later is dropped (add-settings-after-flash D2). */
+  private settingsToken = 0;
 
   constructor(private deps: WorkflowDeps) {
     if (deps.favourites) {
@@ -340,7 +342,7 @@ export class Workflow {
     else if (p === 'connected' || p === 'backing-up' || p === 'backup-failed') active = this.s.lockedPath ? 'offer' : 'backup';
     // A settings write is not an update step: the steps stay where the update path stands.
     else if (p === 'ready' || p === 'settings-writing' || p === 'settings-failed') active = this.s.selected ? 'flash' : this.s.identification || this.s.lockedPath ? 'offer' : 'identify';
-    else if (p === 'flashing') active = this.s.phase.stage === 'verify' || this.s.phase.stage === 'fuses' ? 'verify' : 'flash';
+    else if (p === 'flashing') active = ['verify', 'fuses', 'settings'].includes(this.s.phase.stage) ? 'verify' : 'flash';
     else if (p === 'failed') active = 'flash';
     else active = 'verify';
     const idx = STEPS.indexOf(active);
@@ -547,30 +549,38 @@ export class Workflow {
     });
     // After a failed write the flash is half-written: its backup must not join the stored states (D4).
     if (!this.s.recovery) await this.store({ backup });
-    await this.checkSettings();
+    if (backup.flashEmpty) this.set({ settings: null });
+    else await this.checkSettings({ flash: backup.sections.flash.data, versionString: backup.versionString, eeprom: backup.sections.eeprom.data });
   }
 
   // ---- settings editor (add-eeprom-editor D4, D5, D7) ----
 
-  /** Match the session backup's flash against the catalog and set up the editor. */
-  private async checkSettings(): Promise<void> {
+  /**
+   * Match a flash image against the catalog and set up the editor with an EEPROM read: the session
+   * backup's, or the image just written and the EEPROM read after it (add-settings-after-flash D2).
+   */
+  private async checkSettings(src: { flash: Uint8Array; versionString: string | null; eeprom: Uint8Array }, afterFlash = false): Promise<void> {
     const backup = this.s.backup;
     const device = this.s.device;
-    if (!backup || !device || backup.flashEmpty || !this.deps.catalog) {
+    const token = ++this.settingsToken;
+    if (!backup || !device || !this.deps.catalog) {
       this.set({ settings: null });
       return;
     }
     this.set({ settings: { kind: 'checking' } });
-    const eeprom = backup.sections.eeprom.data.slice();
-    let settings: SettingsState;
+    const eeprom = src.eeprom.slice();
+    let settings: SettingsState | null;
     try {
-      const m = await matchBuild({ flash: backup.sections.flash.data, versionString: backup.versionString }, this.deps.catalog);
+      const m = await matchBuild({ flash: src.flash, versionString: src.versionString }, this.deps.catalog);
       if (m.kind === 'matched') {
         const { saved, values } = decode(m.layout, eeprom);
         settings = {
           kind: 'editable', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
           inputs: values.map((v) => v.map(String)), confirming: null,
         };
+      } else if (afterFlash) {
+        // The read-only view with the issue link is for the build the light came with.
+        settings = null;
       } else {
         const issueUrl = unknownBuildIssueUrl({
           mcu: device.mcu, modelNumber: backup.modelNumber, versionString: backup.versionString,
@@ -582,7 +592,7 @@ export class Workflow {
       settings = { kind: 'error', message: `The firmware catalog could not be checked (${(e as Error).message}).` };
     }
     // The session may have moved on (another light, a flash write) while the catalog loaded.
-    if (this.s.backup === backup) this.set({ settings });
+    if (token === this.settingsToken && this.s.backup === backup) this.set({ settings });
   }
 
   private discardEdits(st: SettingsState | null): SettingsState | null {
@@ -698,11 +708,16 @@ export class Workflow {
   /** Show the change list by meaning for confirmation (spec: "Changes are confirmed before writing"). */
   reviewSettings(): void {
     const st = this.editable();
-    this.require(this.s.phase.name === 'ready' && !!this.prog, 'Not ready');
+    this.require(this.settingsWritable() && !!this.prog, 'Not ready');
     const changes = this.settingsChanges();
     this.require(this.editedValues() !== null, 'Correct the marked values first');
     this.require(changes.length > 0, 'Nothing to write');
     this.set({ settings: { ...st, confirming: changes.map((c) => ({ ...c, text: describeChange(st.layout, c) })) } });
+  }
+
+  /** Settings can be reviewed and written after a backup and after a verified flash (add-settings-after-flash D3). */
+  private settingsWritable(): boolean {
+    return this.s.phase.name === 'ready' || this.s.phase.name === 'verified';
   }
 
   cancelSettingsWrite(): void {
@@ -714,7 +729,9 @@ export class Workflow {
   async writeSettings(): Promise<void> {
     const st = this.editable();
     this.require(!!st.confirming, 'Confirm the changes first');
-    this.require(this.s.phase.name === 'ready' && !!this.prog && !!this.s.device && !!this.s.backup, 'Not ready');
+    this.require(this.settingsWritable() && !!this.prog && !!this.s.device && !!this.s.backup, 'Not ready');
+    // A write after a flash returns to the flash result (add-settings-after-flash D3).
+    const from = this.s.phase as Extract<Phase, { name: 'ready' | 'verified' }>;
     const edited = this.editedValues()!;
     const prog = this.prog!;
     const mcu = this.s.device!.mcu;
@@ -739,7 +756,7 @@ export class Workflow {
       }
       const decoded = decode(st.layout, readBack);
       this.set({
-        phase: { name: 'ready' },
+        phase: from,
         settings: { ...st, eeprom: readBack, saved: decoded.saved, current: decoded.values, inputs: decoded.values.map((v) => v.map(String)), confirming: null, applied: null },
         notice: infoNotice(`Settings written and verified (${st.confirming!.length} ${st.confirming!.length === 1 ? 'change' : 'changes'}). The light starts with them after it is disconnected.`),
       });
@@ -1042,7 +1059,9 @@ export class Workflow {
 
   private async write(target: FlashTarget, image: Uint8Array): Promise<void> {
     const prog = this.prog!;
-    // After a flash write the backup no longer describes the light: no settings until a new backup.
+    // After a flash write the backup no longer describes the light: the settings are read again
+    // after the verify (add-settings-after-flash D1); a check still running is dropped.
+    this.settingsToken++;
     this.set({ settings: null });
     const map = MEMORY_MAPS[this.s.device!.mcu];
     const flash = map.regions.flash;
@@ -1059,7 +1078,7 @@ export class Workflow {
       if (padded.subarray(off, off + pageSize).some((b) => b !== 0xff)) pages.push(off);
     }
     this.pendingImage = null;
-    const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses', done: number, total: number) =>
+    const phase = (stage: 'erase' | 'write' | 'verify' | 'fuses' | 'settings', done: number, total: number) =>
       this.set({ phase: { name: 'flashing', target, stage, progress: { done, total } }, notice: null, restorePending: null });
 
     let verified = false;
@@ -1097,7 +1116,26 @@ export class Workflow {
         const before = this.s.backup.sections.fuses.data;
         fusesUnchanged = f.length === before.length && f.every((b, i) => b === before[i]);
       }
-      this.set({ phase: { name: 'verified', target, fusesUnchanged }, recovery: null });
+      // Read the settings the new firmware starts with, still inside the flashing phase so no
+      // other action uses the programmer meanwhile (add-settings-after-flash D1).
+      let eeprom: Uint8Array | null = null;
+      let settingsError: string | null = null;
+      if (this.s.backup && this.deps.catalog) {
+        phase('settings', 0, 1);
+        try {
+          eeprom = await prog.readSection('eeprom', map.mcu, 0, map.regions.eeprom.size);
+        } catch (e) {
+          settingsError = `The settings could not be read after flashing (${(e as Error).message}). Reconnect the light to see them.`;
+        }
+      }
+      this.set({
+        phase: { name: 'verified', target, fusesUnchanged }, recovery: null,
+        ...(settingsError ? { settings: { kind: 'error', message: settingsError } as SettingsState } : {}),
+      });
+      if (eeprom) {
+        const version = extractVersion(padded, knownModels(this.s.manifest));
+        await this.checkSettings({ flash: padded, versionString: version.status === 'found' ? version.version.raw : null, eeprom }, true);
+      }
       await this.refreshLibrary();
     } catch (e) {
       this.set({ ...(verified ? { recovery: null } : this.recoveryAfterFailure()), phase: { name: 'failed', target, kind: 'connection', error: (e as Error).message } });

@@ -81,6 +81,8 @@ export class WizardView {
   private confirmStartOver = false;
   private lastPhase: State['phase']['name'] | null = null;
   private lastFault: State['notice'] = null;
+  /** The settings confirmation was open at the last render (add-settings-after-flash D5). */
+  private lastConfirming = false;
   /** The user opened "Restore a saved backup": keep it open across re-renders. */
   private restoreOpen = false;
   /** Open state of "flash a different model", kept across renders. */
@@ -281,6 +283,8 @@ export class WizardView {
     const focus = doc && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && active.id && this.root.contains(active)
       ? { id: active.id, start: active instanceof HTMLInputElement ? active.selectionStart : null, end: active instanceof HTMLInputElement ? active.selectionEnd : null } : null;
     const previous = this.lastPhase;
+    // After a flash the settings are the likely next step: open them (add-settings-after-flash D4).
+    if (s.phase.name === 'verified' && previous === 'flashing') this.settingsOpen = true;
     this.root.innerHTML = this.markup(s);
     if (focus) {
       const el = doc!.getElementById(focus.id);
@@ -296,10 +300,19 @@ export class WizardView {
     const newFault = s.notice?.level === 'fault' && s.notice !== this.lastFault;
     this.lastPhase = s.phase.name;
     this.lastFault = s.notice?.level === 'fault' ? s.notice : null;
+    const confirming = s.settings?.kind === 'editable' && !!s.settings.confirming;
+    const newConfirm = confirming && !this.lastConfirming;
+    this.lastConfirming = confirming;
     if (first) return;
     if (newFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
+    // The confirmation opens above the table, whichever review key was used: bring it to the user.
+    else if (newConfirm) {
+      const c = this.root.querySelector<HTMLElement>('#settings-details .confirm');
+      c?.focus({ preventScroll: true });
+      revealIfHidden(c, 'whole');
+    }
     // After a settings write the result is the settings section, not the update step.
-    else if (phaseChanged && previous === 'settings-writing' && s.phase.name === 'ready') revealIfHidden(this.root.querySelector('#settings-details'), 'top');
+    else if (phaseChanged && previous === 'settings-writing' && (s.phase.name === 'ready' || s.phase.name === 'verified')) revealIfHidden(this.root.querySelector('#settings-details'), 'top');
     else if (phaseChanged) revealIfHidden(this.root.querySelector('.panel [data-focus]'), 'top');
   }
 
@@ -377,7 +390,7 @@ export class WizardView {
         return html`<h3>${p.target.kind === 'update' ? `Flashing ${entryLabel(p.target.entry)}` : 'Restoring backup'}…</h3>
           <p>Do not remove the adapter.</p>${this.stageBar(p)}`;
       case 'verified':
-        return html`${this.result(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
+        return html`${this.result(s)}${settingsBlock(s, this.wf, this.settingsOpen)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
       case 'ready':
       case 'failed':
         return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${settingsBlock(s, this.wf, this.settingsOpen)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
@@ -407,7 +420,7 @@ export class WizardView {
   }
 
   private stageBar(p: Extract<Phase, { name: 'flashing' }>): Raw {
-    const names = { erase: 'chip erase', write: 'writing', verify: 'verifying', fuses: 'checking fuses' };
+    const names = { erase: 'chip erase', write: 'writing', verify: 'verifying', fuses: 'checking fuses', settings: 'reading settings' };
     return progressBar(names[p.stage], p.progress.done, p.progress.total);
   }
 
@@ -600,7 +613,7 @@ export class WizardView {
       return html`<div class="result ok" role="status" data-focus><h3><span class="lamp ok" aria-hidden="true"></span>Done: flashed and verified</h3>
         <p>The light now runs ${what}. The flash was read back and matches.</p>
         <p>${p.fusesUnchanged === true ? 'Fuses are unchanged.' : p.fusesUnchanged === false ? html`<strong>Fuses differ from the backup.</strong> The page never writes fuses; compare the fuse backup with avrdude.` : 'Fuses were not compared (no backup of this light).'}</p>
-        <p>Settings are reset to defaults.</p>
+        <p>${settingsAfterFlash(s)}</p>
         <p class="actions">${key('flash something else', 'choose-again')}</p></div>`;
     }
     if (p.name === 'failed') {
@@ -614,6 +627,14 @@ export class WizardView {
     }
     return html``;
   }
+}
+
+/** The result's settings line after a flash (add-settings-after-flash D4). */
+function settingsAfterFlash(s: State): string {
+  const k = s.settings?.kind;
+  if (k === 'editable' || k === 'checking') return 'Settings are reset to the firmware\'s defaults; you can change them below.';
+  if (k === 'error') return 'Settings are reset to defaults.';
+  return 'Settings are reset to defaults; reconnect to see them.';
 }
 
 /** The edit a settings select or checkbox stands for (add-settings-semantics D5), or null. */

@@ -51,7 +51,9 @@ export type EditorMode =
 
 export function settingsBlock(s: State, wf: Workflow, open: boolean): Raw {
   const st = s.settings;
-  if (!st || s.phase.name !== 'ready') return html``;
+  if (!st || (s.phase.name !== 'ready' && s.phase.name !== 'verified')) return html``;
+  // After a flash only the editor or why it is missing (add-settings-after-flash D2).
+  if (s.phase.name === 'verified' && st.kind === 'unknown') return html``;
   return html`<details class="block" id="settings-details" ${open || (st.kind === 'editable' && st.confirming) ? 'open' : ''}>
     <summary>Settings of this light</summary>${body(s, st, wf)}</details>`;
 }
@@ -467,28 +469,38 @@ export function settingsTable(st: EditorData): Raw {
     ${groups.map((g) => html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${g.label}</th></tr>${g.id === 'ramp' ? axis(st, byKey) : ''}${g.matrices.map((m) => matrix(st, m, byKey))}${g.rows.map((r) => row(st, r))}</tbody>`)}</table>`;
 }
 
-function editable(s: State, st: Editable, wf: Workflow): Raw {
-  const experimental = !!s.device && isExperimentalMcu(s.device.mcu);
+/**
+ * The editor's actions with the reason review is blocked (add-settings-after-flash D5); rendered
+ * above and below the table, so both rows always show the same state.
+ */
+function settingsActions(s: State, st: Editable, wf: Workflow, where: 'top' | 'bottom'): Raw {
   const changes = wf.settingsChanges();
   const invalid = wf.editedValues() === null;
+  const blocker = invalid ? 'Correct the marked values first.' : changes.length === 0 ? 'Change a value to write it.' : null;
+  const label = where === 'top' ? 'settings actions' : 'settings actions, end of list';
+  return html`<p class="actions" role="group" aria-label="${label}">${key(changes.length ? `review ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : 'review changes', 'review-settings', 'primary', !!blocker)}
+      ${s.favourites?.length ? key('apply favourites', 'apply-favourites') : ''}
+      ${key('undo edits', 'reset-settings', 'plain', changes.length === 0 && !invalid)}</p>
+      ${blocker ? html`<p class="muted">${blocker}</p>` : ''}`;
+}
+
+function editable(s: State, st: Editable, wf: Workflow): Raw {
+  const experimental = !!s.device && isExperimentalMcu(s.device.mcu);
   const ed = lightEditor(st, s.favourites);
-  const confirm = st.confirming
-    ? html`<div class="confirm" role="alert"><p>Write ${st.confirming.length} ${st.confirming.length === 1 ? 'change' : 'changes'} to the light?</p>
+  // The confirmation and the apply report sit above the table, next to the top actions (D5).
+  const top = st.confirming
+    ? html`<div class="confirm" role="alert" tabindex="-1"><p>Write ${st.confirming.length} ${st.confirming.length === 1 ? 'change' : 'changes'} to the light?</p>
         <ul>${st.confirming.map((c) => html`<li>${c.text.label} <code>${c.text.name}</code>: ${c.text.from} → ${c.text.to}</li>`)}</ul>
         <p class="hint">The backup read in this session keeps the settings from before the write.</p>
         <p class="actions">${key('write settings', 'write-settings', 'primary')} ${key('cancel', 'cancel-settings')}</p></div>`
-    : '';
-  const blocker = invalid ? 'Correct the marked values first.' : changes.length === 0 ? 'Change a value to write it.' : null;
+    : html`${settingsActions(s, st, wf, 'top')}${applyReport(st)}`;
   const meaning = st.layout.facts
     ? html`Each setting is shown by what it means in this build, with the firmware's own name below it. Values are checked against each setting's range; a value this build does not name is kept as it is.`
     : html`This build's layout carries no build facts, so its settings are shown as raw numbers with the firmware's own names, checked only against their type.`;
   return html`<p>Firmware <strong>${st.entry.modelNumber} ${st.entry.name}</strong> from release ${st.release}. ${meaning}</p>
     ${st.saved ? '' : html`<p class="caution">No settings have been saved on this light yet: it runs on the defaults of its firmware, shown below. Writing saves all of them.</p>`}
     ${experimental ? html`<p class="caution"><span class="tag">experimental</span> Writing settings on ${s.device!.mcu} with this page has not yet been confirmed on many lights. Keep your backup.</p>` : ''}
+    ${top}
     ${settingsTable(ed)}
-    ${confirm}
-    ${st.confirming ? '' : html`${applyReport(st)}<p class="actions">${key(changes.length ? `review ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : 'review changes', 'review-settings', 'primary', !!blocker)}
-      ${s.favourites?.length ? key('apply favourites', 'apply-favourites') : ''}
-      ${key('undo edits', 'reset-settings', 'plain', changes.length === 0 && !invalid)}</p>
-      ${blocker ? html`<p class="muted">${blocker}</p>` : ''}`}`;
+    ${st.confirming ? '' : settingsActions(s, st, wf, 'bottom')}`;
 }

@@ -7,7 +7,7 @@ import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programme
 import type { CatalogSource } from '../src/lib/build-match';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import { parseIntelHex } from '../src/lib/ihex';
-import { defaultsOf } from '../src/lib/settings';
+import { decode, defaultsOf } from '../src/lib/settings';
 import { FavouritesHub, MemoryFavouritesStore } from '../src/lib/favourites';
 import type { Favourite } from '../src/lib/settings-model';
 import type { Mcu } from '../src/lib/mcu';
@@ -148,12 +148,92 @@ describe('settings editor in the workflow (add-eeprom-editor 4.1, 4.2)', () => {
     expect(editable(wf.state.settings).inputs[idx('ramp_ceils')][0]).toBe('130');
   });
 
-  it('hides the editor after a flash write', async () => {
-    const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom: savedEeprom() });
+});
+
+describe('settings after a verified flash (add-settings-after-flash)', () => {
+  const oldManifest = json<ReleaseManifest>('releases/r2026-09-12/manifest.json');
+  const oldImage = (name: string) => {
+    const e = oldManifest.entries.find((x) => x.name === name)!;
+    return parseIntelHex(readFileSync(join(ROOT, 'releases', oldManifest.tag, 'hex', e.file), 'utf8')).data;
+  };
+
+  it('offers the new build\'s editor after an update, with its defaults and no saved settings', async () => {
+    const { wf, fake } = await connected({ mcu: 'avr32dd20', flash: oldImage('hank-lume-x1'), eeprom: savedEeprom() });
+    // r2026-09-12 lume has no layout: the light's own build is not editable
+    expect(wf.state.settings?.kind).toBe('unknown');
+    await wf.flash();
+    expect(wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'update', release: 'r2026-10-26' } });
+    const st = editable(wf.state.settings);
+    expect(st).toMatchObject({ entry: { name: 'hank-lume-x1' }, release: 'r2026-10-26', saved: false });
+    expect(st.current).toEqual(decode(layout, new Uint8Array(256).fill(0xff)).values);
+    expect(fake.log.filter((l) => l === 'chipErase')).toHaveLength(1);
+  });
+
+  it('shows no editor after restoring an image that matches no build', async () => {
+    const flash = image(LUME).slice();
+    flash[0x2000] ^= 1;
+    const { wf } = await connected({ mcu: 'avr32dd20', flash, eeprom: savedEeprom() });
     await wf.restoreSessionBackup();
+    expect(wf.state.phase.name).toBe('verified');
     expect(wf.state.settings).toBeNull();
   });
+
+  it('offers the editor after restoring a release image', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom: savedEeprom() });
+    await wf.restoreSessionBackup();
+    expect(editable(wf.state.settings).saved).toBe(false);
+  });
+
+  it('still reports the flash as verified when the settings read fails', async () => {
+    const { wf, fake } = await connected({ mcu: 'avr32dd20', flash: oldImage('hank-lume-x1') });
+    // the EEPROM read after the flash verify and the fuse check loses the connection
+    const orig = fake.readSection.bind(fake);
+    fake.readSection = async (section, mcu, offset, size) => {
+      if (section === 'eeprom' && wf.state.phase.name === 'flashing') fake.failReadAfter = 0;
+      return orig(section, mcu, offset, size);
+    };
+    await wf.flash();
+    expect(wf.state.phase).toMatchObject({ name: 'verified' });
+    expect(wf.state.settings).toMatchObject({ kind: 'error', message: expect.stringMatching(/could not be read after flashing.*Reconnect/) });
+    expect(wf.state.recovery).toBeNull();
+  });
+
+  it('flash, apply favourites, write: returns to the flash result without a new backup', async () => {
+    const store = new MemoryFavouritesStore();
+    const hub = new FavouritesHub(store);
+    await hub.ready();
+    await hub.save([{ field: 'ramp_ceils', element: 0, value: { level: 120, of: 150 } }], null);
+    const fake = new FakeProgrammer({ mcu: 'avr32dd20', flash: oldImage('hank-lume-x1'), eeprom: savedEeprom() });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => image(e), autoBackup: true, catalog, favourites: hub });
+    wf.setManifest(manifest);
+    await wf.connect();
+    const backup = wf.state.backup;
+    await wf.flash();
+    const phase = wf.state.phase;
+    wf.applyFavourites();
+    wf.reviewSettings();
+    expect(editable(wf.state.settings).confirming!.map((c) => c.text.to)).toEqual(['level 120']);
+    await wf.writeSettings();
+    expect(wf.state.phase).toBe(phase);
+    expect(wf.state.backup).toBe(backup);
+    const st = editable(wf.state.settings);
+    expect(st.saved).toBe(true);
+    expect(st.current[idx('ramp_ceils')][0]).toBe(120);
+    expect(wf.state.notice?.text).toMatch(/Settings written and verified/);
+    // the light keeps them: a fresh read of its EEPROM holds the marker and the ceiling
+    const e = await fake.readSection('eeprom', 'avr32dd20', 0, 256);
+    expect([e[0], e[1 + offsetOf('ramp_ceils')]]).toEqual([0xa5, 120]);
+  });
+
+  it('keeps the settings when going back to the firmware choice', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: oldImage('hank-lume-x1') });
+    await wf.flash();
+    const st = wf.state.settings;
+    wf.chooseAgain();
+    expect(wf.state.settings).toBe(st);
+  });
 });
+
 
 describe('settings by meaning in the workflow (add-settings-semantics 4.1)', () => {
   it('confirms a packed aux change by meaning', async () => {
@@ -299,6 +379,37 @@ describe('favourites in the light editor', () => {
     expect(st.applied!.notAvailable).toEqual([{ label: 'Strobe mode', value: 'police colour strobe', reason: 'not available on this build: no police colour strobe' }]);
     expect(st.inputs[ix('autolock_time')][0]).toBe('10');
     expect(settingsBlock(wf.state, wf, true).html).toContain('Not available on this build, left out');
+  });
+
+  it('offers the actions above and below the table, in the same state (add-settings-after-flash 3.1)', async () => {
+    const { wf, ix } = await withFavourites('hank-emisar-2ch-fet', [LIGHTNING]);
+    const count = (h: string, re: RegExp) => (h.match(re) ?? []).length;
+    let h = settingsBlock(wf.state, wf, true).html;
+    expect(count(h, /data-action="apply-favourites"/g)).toBe(2);
+    expect(count(h, /data-action="review-settings"[^>]*disabled/g)).toBe(2);
+    expect(count(h, /Change a value to write it\./g)).toBe(2);
+    expect(h).toContain('aria-label="settings actions"');
+    expect(h).toContain('aria-label="settings actions, end of list"');
+    const table = h.indexOf('<table class="settings-table');
+    expect(h.indexOf('data-action="apply-favourites"')).toBeLessThan(table);
+    expect(h.lastIndexOf('data-action="apply-favourites"')).toBeGreaterThan(table);
+    // apply report above the table, with the review key
+    wf.applyFavourites();
+    h = settingsBlock(wf.state, wf, true).html;
+    expect(h.indexOf('class="apply-report"')).toBeLessThan(h.indexOf('<table class="settings-table'));
+    expect(h.indexOf('review 1 change')).toBeLessThan(h.indexOf('<table class="settings-table'));
+    // invalid: both review keys disabled, each with the reason
+    wf.editSetting(ix('ramp_ceils'), 0, '999');
+    h = settingsBlock(wf.state, wf, true).html;
+    expect(count(h, /data-action="review-settings"[^>]*disabled/g)).toBe(2);
+    expect(count(h, /Correct the marked values first\./g)).toBe(2);
+    // the confirmation precedes the table, and no action row is shown meanwhile
+    wf.editSetting(ix('ramp_ceils'), 0, editable(wf.state.settings).current[ix('ramp_ceils')][0].toString());
+    wf.reviewSettings();
+    h = settingsBlock(wf.state, wf, true).html;
+    expect(h.indexOf('class="confirm"')).toBeLessThan(h.indexOf('<table class="settings-table'));
+    expect(h).not.toContain('data-action="review-settings"');
+    expect(h).not.toContain('data-action="apply-favourites"');
   });
 
   it('reports a favourite equal to the light as already set', async () => {

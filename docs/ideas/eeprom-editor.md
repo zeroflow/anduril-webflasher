@@ -317,3 +317,11 @@ applied to `hank-emisar-2ch-fet` and `fireflies-e01`, lightning storm landing on
 Found while implementing: the combined layout of a release cannot carry `channel_modes_enabled`
 (27 channel modes in r2026-10-26, 22 in r2026-09-12, more than 16 bits); the rotation is marked as
 a favourite on a connected light only.
+
+### Hardware check: settings after a flash (2026-12-11, `add-settings-after-flash` 4.2)
+Fireflies Stellar X4 (attiny1616, UPDI): flashed, then the settings of the new build were edited
+right below the flash result with favourites applied, reviewed, written and verified without a
+reconnect; the action keys above the list were used. The maintainer approved the workflow. Dev fake
+beforehand: `?fake=avr32dd20&hex=hank-lume-x1&release=r2026-09-12&settings=saved` flashed to
+r2026-10-26, favourites applied and reviewed from the bottom keys (confirmation scrolled into view
+and focused), written, flash result kept.
