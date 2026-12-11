@@ -11,7 +11,10 @@
  * hold no matter what the UI does.
  */
 import type { Mcu } from '../lib/mcu';
-import type { ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import { matchBuild, type CatalogSource } from '../lib/build-match';
+import { decode, diff, planWrite, validate, verify, type Change, type Values } from '../lib/settings';
+import { unknownBuildIssueUrl } from '../lib/issue-link';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
@@ -103,7 +106,41 @@ export type Phase =
   | { name: 'ready' }
   | { name: 'flashing'; target: FlashTarget; stage: 'erase' | 'write' | 'verify' | 'fuses'; progress: Progress }
   | { name: 'verified'; target: FlashTarget; fusesUnchanged: boolean | null }
-  | { name: 'failed'; target: FlashTarget; kind: 'verify' | 'connection'; error: string };
+  | { name: 'failed'; target: FlashTarget; kind: 'verify' | 'connection'; error: string }
+  /** Settings write (add-eeprom-editor D7). */
+  | { name: 'settings-writing'; stage: 'write' | 'verify'; progress: Progress }
+  | { name: 'settings-failed'; kind: 'verify' | 'connection'; error: string };
+
+/**
+ * ISP settings writes wait for the hardware check of USBASP WRITEEEPROM (add-eeprom-editor task
+ * 6.3); until then ISP lights show their settings read-only.
+ */
+export const ISP_SETTINGS_WRITE_ENABLED = false;
+export const ISP_SETTINGS_PENDING =
+  'Writing settings through a USBasp has not been tested on hardware yet, so the settings of this light are shown read-only.';
+
+/** The settings editor of the session (add-eeprom-editor D7). */
+export type SettingsState =
+  | { kind: 'checking' }
+  | {
+    kind: 'editable';
+    entry: ManifestEntry;
+    release: string;
+    layout: EepromLayout;
+    /** The light's EEPROM as last read or written in this session. */
+    eeprom: Uint8Array;
+    /** The marker is present (else the values are the build's defaults). */
+    saved: boolean;
+    current: Values;
+    /** The text in each input, per field and element. */
+    inputs: string[][];
+    /** Why writing is not offered (ISP before its hardware check); null when it is. */
+    readOnly: string | null;
+    /** Changes waiting for the user's confirmation. */
+    confirming: Change[] | null;
+  }
+  | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout'; eeprom: Uint8Array; issueUrl: string }
+  | { kind: 'error'; message: string };
 
 export interface State {
   phase: Phase;
@@ -131,6 +168,8 @@ export interface State {
    */
   recovery: Recovery | null;
   manifest: ReleaseManifest | null;
+  /** Settings of the connected light; null when not offered (no backup, empty flash, after a flash write). */
+  settings: SettingsState | null;
 }
 
 /** A refusal or error (`fault`) or a plain message (`info`). */
@@ -198,6 +237,8 @@ export interface WorkflowDeps {
   library?: BackupLibrary | Promise<BackupLibrary>;
   /** Persistent-storage handling; asked after the first stored backup (design D7). */
   persistence?: Persistence;
+  /** Catalog for the settings editor's build match (add-eeprom-editor D4); without it no settings are shown. */
+  catalog?: CatalogSource;
 }
 
 export class WorkflowError extends Error {}
@@ -218,6 +259,7 @@ const initialState = (): State => ({
   zipSaved: false,
   recovery: null,
   manifest: null,
+  settings: null,
 });
 
 export class Workflow {
@@ -327,8 +369,10 @@ export class Workflow {
 
   async connect(choice?: AdapterChoice): Promise<void> {
     const p = this.s.phase.name;
-    this.require(!['connecting', 'backing-up', 'flashing', 'erasing'].includes(p), 'Busy');
+    this.require(!['connecting', 'backing-up', 'flashing', 'erasing', 'settings-writing'].includes(p), 'Busy');
     const previous = this.s.device;
+    // After a failed settings write the EEPROM is not known: read a new backup (add-eeprom-editor D7).
+    const settingsUnknown = this.s.phase.name === 'settings-failed';
     this.set({ phase: { name: 'connecting' }, notice: null });
     if (this.prog) await this.prog.disconnect().catch(() => undefined);
     this.prog = null;
@@ -365,9 +409,9 @@ export class Workflow {
       const device: Device = { mcu, signature, serial };
       const recovery = this.s.recovery?.mcu === mcu ? { ...this.s.recovery, reconnected: true } : null;
       const hadSession = !!previous && (!!this.s.backup || this.s.lockedPath);
-      if (hadSession && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
-        // Reconnect to the same chip: keep backup and selected hex (spec: recoverable).
-        this.set({ phase: { name: 'ready' }, device });
+      if (hadSession && !settingsUnknown && previous!.mcu === mcu && previous!.signature === signature && serial !== null && previous!.serial === serial) {
+        // Reconnect to the same chip: keep backup and selected hex (spec: recoverable). Pending settings edits are discarded.
+        this.set({ phase: { name: 'ready' }, device, settings: this.discardEdits(this.s.settings) });
         await this.refreshLibrary();
         return;
       }
@@ -399,12 +443,12 @@ export class Workflow {
 
   private resetSession(): Partial<State> {
     this.pendingImage = null;
-    return { device: null, backup: null, zipSaved: false, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null, recovery: null };
+    return { device: null, backup: null, zipSaved: false, identification: null, lockedPath: false, selected: null, otherModelConfirmed: false, restorePending: null, library: null, recovery: null, settings: null };
   }
 
   /** Phases in which the light is being written or read, or the port is being chosen. */
   busy(): boolean {
-    return ['connecting', 'erasing', 'backing-up', 'flashing'].includes(this.s.phase.name);
+    return ['connecting', 'erasing', 'backing-up', 'flashing', 'settings-writing'].includes(this.s.phase.name);
   }
 
   /**
@@ -469,6 +513,147 @@ export class Workflow {
     });
     // After a failed write the flash is half-written: its backup must not join the stored states (D4).
     if (!this.s.recovery) await this.store({ backup });
+    await this.checkSettings();
+  }
+
+  // ---- settings editor (add-eeprom-editor D4, D5, D7) ----
+
+  /** Match the session backup's flash against the catalog and set up the editor. */
+  private async checkSettings(): Promise<void> {
+    const backup = this.s.backup;
+    const device = this.s.device;
+    if (!backup || !device || backup.flashEmpty || !this.deps.catalog) {
+      this.set({ settings: null });
+      return;
+    }
+    this.set({ settings: { kind: 'checking' } });
+    const eeprom = backup.sections.eeprom.data.slice();
+    let settings: SettingsState;
+    try {
+      const m = await matchBuild({ flash: backup.sections.flash.data, versionString: backup.versionString }, this.deps.catalog);
+      if (m.kind === 'matched') {
+        const { saved, values } = decode(m.layout, eeprom);
+        const isp = protocolOf(device) === 'isp';
+        settings = {
+          kind: 'editable', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
+          inputs: values.map((v) => v.map(String)), confirming: null,
+          readOnly: isp && !ISP_SETTINGS_WRITE_ENABLED ? ISP_SETTINGS_PENDING : null,
+        };
+      } else {
+        const issueUrl = unknownBuildIssueUrl({
+          mcu: device.mcu, modelNumber: backup.modelNumber, versionString: backup.versionString,
+          flashSha256: backup.sections.flash.sha256, eeprom, pageVersion: typeof __PAGE_VERSION__ === 'string' ? __PAGE_VERSION__ : 'dev',
+        });
+        settings = { kind: 'unknown', reason: m.reason, eeprom, issueUrl };
+      }
+    } catch (e) {
+      settings = { kind: 'error', message: `The firmware catalog could not be checked (${(e as Error).message}).` };
+    }
+    // The session may have moved on (another light, a flash write) while the catalog loaded.
+    if (this.s.backup === backup) this.set({ settings });
+  }
+
+  private discardEdits(st: SettingsState | null): SettingsState | null {
+    return st?.kind === 'editable' ? { ...st, inputs: st.current.map((v) => v.map(String)), confirming: null } : st;
+  }
+
+  private editable(): Extract<SettingsState, { kind: 'editable' }> {
+    const st = this.s.settings;
+    this.require(st?.kind === 'editable', 'No editable settings');
+    return st as Extract<SettingsState, { kind: 'editable' }>;
+  }
+
+  /** Edited values, or null while any input is not a valid value of its type. */
+  editedValues(): Values | null {
+    const st = this.s.settings;
+    if (st?.kind !== 'editable') return null;
+    const out: Values = [];
+    for (let f = 0; f < st.layout.fields.length; f++) {
+      const row: number[] = [];
+      for (const text of st.inputs[f]) {
+        const v = validate(st.layout.fields[f], text);
+        if (v === null) return null;
+        row.push(v);
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  /** Changes against the light's current settings (empty while inputs are invalid). */
+  settingsChanges(): Change[] {
+    const st = this.s.settings;
+    const edited = this.editedValues();
+    return st?.kind === 'editable' && edited ? diff(st.layout, st.current, edited) : [];
+  }
+
+  editSetting(field: number, element: number, text: string): void {
+    const st = this.editable();
+    this.require(!this.busy(), 'Busy');
+    const inputs = st.inputs.map((row) => [...row]);
+    inputs[field][element] = text;
+    this.set({ settings: { ...st, inputs, confirming: null } });
+  }
+
+  resetSettingsEdits(): void {
+    this.set({ settings: this.discardEdits(this.editable()) });
+  }
+
+  /** Show the change list for confirmation (spec: "Changes are confirmed before writing"). */
+  reviewSettings(): void {
+    const st = this.editable();
+    this.require(st.readOnly === null, st.readOnly ?? '');
+    this.require(this.s.phase.name === 'ready' && !!this.prog, 'Not ready');
+    const changes = this.settingsChanges();
+    this.require(this.editedValues() !== null, 'Correct the marked values first');
+    this.require(changes.length > 0, 'Nothing to write');
+    this.set({ settings: { ...st, confirming: changes } });
+  }
+
+  cancelSettingsWrite(): void {
+    const st = this.editable();
+    this.set({ settings: { ...st, confirming: null } });
+  }
+
+  /** Write the confirmed changes, then read back and compare (add-eeprom-editor D5, D7). */
+  async writeSettings(): Promise<void> {
+    const st = this.editable();
+    this.require(!!st.confirming && st.readOnly === null, 'Confirm the changes first');
+    this.require(this.s.phase.name === 'ready' && !!this.prog && !!this.s.device && !!this.s.backup, 'Not ready');
+    const edited = this.editedValues()!;
+    const prog = this.prog!;
+    const mcu = this.s.device!.mcu;
+    const plan = planWrite(st.layout, st.eeprom, edited, MEMORY_MAPS[mcu].eepromPageSize);
+    const total = plan.steps.reduce((n, x) => n + x.bytes.length, 0);
+    let done = 0;
+    try {
+      for (const step of plan.steps) {
+        this.set({ phase: { name: 'settings-writing', stage: 'write', progress: { done, total } } });
+        await prog.writeEeprom(mcu, step.offset, step.bytes);
+        done += step.bytes.length;
+      }
+      this.set({ phase: { name: 'settings-writing', stage: 'verify', progress: { done: 0, total: plan.image.length } } });
+      const readBack = await prog.readSection('eeprom', mcu, 0, MEMORY_MAPS[mcu].regions.eeprom.size);
+      const bad = verify(st.layout, plan.image, readBack);
+      if (bad) {
+        this.set({
+          phase: { name: 'settings-failed', kind: 'verify', error: `The settings read back differ from what was written, first at ${bad}. The settings from before the write are in the backup taken before it.` },
+          settings: { ...st, confirming: null },
+        });
+        return;
+      }
+      const decoded = decode(st.layout, readBack);
+      this.set({
+        phase: { name: 'ready' },
+        settings: { ...st, eeprom: readBack, saved: decoded.saved, current: decoded.values, inputs: decoded.values.map((v) => v.map(String)), confirming: null },
+        notice: infoNotice(`Settings written and verified (${st.confirming!.length} ${st.confirming!.length === 1 ? 'change' : 'changes'}). The light starts with them after it is disconnected.`),
+      });
+    } catch (e) {
+      this.set({
+        phase: { name: 'settings-failed', kind: 'connection', error: `The connection was lost while writing settings (${(e as Error).message}). Reconnect the light; the settings from before the write are in the backup taken before it.` },
+        settings: { ...st, confirming: null },
+      });
+    }
   }
 
   /** Notice after an ISP backup: not kept without a model number, and the recovery group. */
@@ -762,6 +947,8 @@ export class Workflow {
 
   private async write(target: FlashTarget, image: Uint8Array): Promise<void> {
     const prog = this.prog!;
+    // After a flash write the backup no longer describes the light: no settings until a new backup.
+    this.set({ settings: null });
     const map = MEMORY_MAPS[this.s.device!.mcu];
     const flash = map.regions.flash;
     if (image.length > flash.size) {

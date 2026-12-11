@@ -23,9 +23,9 @@
 
 ## 4. Workflow
 
-- [ ] 4.1 Machine: run the build match after the backup, hold editor state (layout, decoded values, edits, pending confirmation), expose it only in `ready` with a session backup and no flash write in this session, discard edits on reconnect (design D7); verify machine tests on the fake: matched light → editor available; unknown build → read-only state with issue URL; after a flash → editor hidden; reconnect → edits gone
-- [ ] 4.2 Machine: `writeSettings()` after confirmation: phases `settings-writing` (write, verify) → `ready` with the written values as current, or `settings-failed` (`verify` with first differing field | `connection`); the session backup stays the pre-write copy; verify machine tests: success, injected verify mismatch, lost connection, first write on a light without marker (marker written last)
-- [ ] 4.3 Gate ISP editing behind the hardware check of task 6.3 (disabled until it passes, then enabled with the experimental marking); verify a machine test for the gate's current state
+- [x] 4.1 Machine: run the build match after the backup, hold editor state (layout, decoded values, edits, pending confirmation), expose it only in `ready` with a session backup and no flash write in this session, discard edits on reconnect (design D7); verify machine tests on the fake: matched light → editor available; unknown build → read-only state with issue URL; after a flash → editor hidden; reconnect → edits gone
+- [x] 4.2 Machine: `writeSettings()` after confirmation: phases `settings-writing` (write, verify) → `ready` with the written values as current, or `settings-failed` (`verify` with first differing field | `connection`); the session backup stays the pre-write copy; verify machine tests: success, injected verify mismatch, lost connection, first write on a light without marker (marker written last)
+- [x] 4.3 Gate ISP editing behind the hardware check of task 6.3 (disabled until it passes, then enabled with the experimental marking); verify a machine test for the gate's current state
 
 ## 5. UI
 
