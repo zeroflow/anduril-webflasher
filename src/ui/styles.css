@@ -334,6 +334,7 @@ details.sums summary { font-size: 0.9375rem; }
 .readout dd { margin: 0; font-weight: 560; letter-spacing: 0.02em; }
 .display .tag { color: var(--display-muted); }
 .display-vendor { color: var(--display-muted); font-weight: 400; }
+.chip-vendor { color: var(--housing-muted); font-weight: 400; }
 .display-model-none { font-size: 3.25rem; font-stretch: 75%; color: var(--display-muted); line-height: 1; letter-spacing: 0.2em; }
 
 /* Version Check: model in large digits, the build date small below it. Each digit

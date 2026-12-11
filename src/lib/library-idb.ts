@@ -10,7 +10,7 @@
  * it waits on anything that is not an IndexedDB request.
  */
 import {
-  LibraryError, mergeChip, mergeState, newestFirst, preparePut, referencedBlobs,
+  LibraryError, MODEL_GROUP_NO_NAME, isModelGroup, mergeChip, mergeState, newestFirst, preparePut, referencedBlobs,
   type BackupLibrary, type PutInput, type PutResult, type StoredBlob, type StoredChip, type StoredState,
 } from './library';
 
@@ -112,6 +112,7 @@ export class IdbLibrary implements BackupLibrary {
       const chips = t.objectStore('chips');
       const c = (await req(chips.get(chipId))) as StoredChip | undefined;
       if (!c) throw new LibraryError('This chip is not stored.');
+      if (isModelGroup(c)) throw new LibraryError(MODEL_GROUP_NO_NAME);
       await req(chips.put({ ...c, name: name?.trim() || null }));
     });
   }

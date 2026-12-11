@@ -13,13 +13,15 @@ import { strFromU8, strToU8, zipSync } from 'fflate';
 import {
   BACKUP_FORMAT, BackupFormatError, TOOL, backupBaseName, backupEntries, readBackupEntries, safeName, timestamp, unzip,
 } from './backup';
-import { loadBackup, type BackupLibrary } from './library';
+import { libraryKey, loadBackup, type BackupLibrary } from './library';
+import { isIspMcu } from './mcu';
 
 export interface LibraryJson {
   tool: string;
   format: number;
   exportedAt: string;
-  chips: { chipId: string; mcu: string; serial: string; name: string | null; firstSeen: string; lastSeen: string }[];
+  /** `serial` is null and `modelNumber` set for an ISP model group (add-isp-usbasp D8). */
+  chips: { chipId: string; mcu: string; serial: string | null; modelNumber?: string | null; name: string | null; firstSeen: string; lastSeen: string }[];
 }
 
 export async function exportAll(lib: BackupLibrary, now = new Date()): Promise<{ name: string; bytes: Uint8Array; states: number }> {
@@ -30,10 +32,10 @@ export async function exportAll(lib: BackupLibrary, now = new Date()): Promise<{
   const usedChipDirs = new Set<string>();
   for (const chip of chips.sort((a, b) => a.chipId.localeCompare(b.chipId))) {
     index.chips.push({
-      chipId: chip.chipId, mcu: chip.mcu, serial: chip.serial, name: chip.name,
+      chipId: chip.chipId, mcu: chip.mcu, serial: chip.serial, ...(chip.serial === null ? { modelNumber: chip.modelNumber ?? null } : {}), name: chip.name,
       firstSeen: chip.firstSeen.toISOString(), lastSeen: chip.lastSeen.toISOString(),
     });
-    const chipDir = unique(`${safeName(chip.name ?? chip.mcu)}_${chip.serial}`, usedChipDirs);
+    const chipDir = unique(`${safeName(chip.name ?? chip.mcu)}_${chip.serial ?? `model-${chip.modelNumber}`}`, usedChipDirs);
     const usedStateDirs = new Set<string>();
     for (const state of await lib.states(chip.chipId)) {
       const backup = await loadBackup(lib, chip, state);
@@ -99,11 +101,13 @@ export async function importZip(lib: BackupLibrary, bytes: Uint8Array): Promise<
       continue;
     }
     const b = read.backup;
-    if (!b.serial) {
-      report.skipped.push({ path, reason: 'the chip is not identified (no serial number)' });
+    const chipId = libraryKey(b);
+    if (!chipId) {
+      report.skipped.push({ path, reason: b.serial === null && isIspMcu(b.mcu) && !b.modelNumber
+        ? 'no serial number and no model number' : 'the chip is not identified (no serial number)' });
       continue;
     }
-    const entry = chipsById.get(`${b.mcu}:${b.serial}`);
+    const entry = chipsById.get(chipId);
     const date = (v: string | undefined) => (v && !Number.isNaN(new Date(v).getTime()) ? new Date(v) : undefined);
     try {
       const r = await lib.put({

@@ -194,7 +194,7 @@ describe('overview model', () => {
 });
 
 const base = (over: Partial<OverviewState> = {}): OverviewState => ({
-  status: 'ready', error: null, connected: null, connectedInfo: null, pendingDelete: null, persistence: 'persistent', message: null,
+  status: 'ready', error: null, connected: null, connectedInfo: null, pendingDelete: null, persistence: 'persistent', message: null, models: new Map(),
   chips: [
     { chipId: DD_ID, mcu: 'avr32dd20', serial: DD.serial, name: 'DA1K living room', firstSeen: day(5), lastSeen: day(5), stateCount: 1 },
     { chipId: T16, mcu: 'attiny1616', serial: '304F314D3243E1430B22', name: null, firstSeen: day(1), lastSeen: day(3), stateCount: 2 },
@@ -203,6 +203,34 @@ const base = (over: Partial<OverviewState> = {}): OverviewState => ({
 });
 
 describe('overview template', () => {
+  it('shows an ISP model group by model, without serial or name form, with "restore flash" (D8, add-isp-flashing 4.2)', () => {
+    const G = 'attiny1634:model-0113';
+    const state = { chipId: G, contentId: 'c1', firstSeen: day(4), lastSeen: day(4), signature: '1E 94 12', modelNumber: '0113', versionString: '202112130113', flashEmpty: false,
+      sections: { flash: { address: 0, size: 1, sha256: 'a'.repeat(64) }, eeprom: { address: 0, size: 1, sha256: 'b'.repeat(64) }, fuses: { address: 0, size: 3, sha256: 'c'.repeat(64) } } };
+    const out = overviewSection(base({
+      chips: [{ chipId: G, mcu: 'attiny1634', serial: null, modelNumber: '0113', name: null, firstSeen: day(4), lastSeen: day(4), stateCount: 1 }],
+      connected: G, connectedInfo: { suggestedName: null, canRestore: true, current: 'c1' }, expanded: new Map([[G, [state]]]),
+    })).html;
+    expect(out).toContain('<h3 class="chip-name">model 0113</h3>'); // not in the catalog
+    expect(out).toContain('none, grouped by model');
+    expect(out).not.toContain('name="chip-name"');
+    expect(out).toContain('state-restore');
+    expect(out).toContain('delete these backups');
+    expect(out).toContain('cannot tell which light of this model a backup was taken from');
+    expect(out).not.toContain('not supported yet');
+  });
+
+  it('names a model group by its catalog name, vendor set apart, as in the device readout', () => {
+    const G = 'attiny1634:model-0273';
+    const out = overviewSection(base({
+      chips: [{ chipId: G, mcu: 'attiny1634', serial: null, modelNumber: '0273', name: null, firstSeen: day(4), lastSeen: day(4), stateCount: 1 }],
+      models: new Map([['0273', { name: 'hank-noctigon-dm11-boost', vendor: 'hank' }]]),
+      pendingDelete: { kind: 'chip', chipId: G }, expanded: new Map([[G, []]]),
+    })).html;
+    expect(out).toContain('<h3 class="chip-name"><span class="chip-vendor">hank</span> noctigon-dm11-boost</h3>');
+    expect(out).toContain('the stored backup of hank noctigon-dm11-boost (model 0273, attiny1634)');
+  });
+
   it('rows: name (or MCU) as heading, then MCU, grouped serial, state count, last seen in fixed facts; connected marked', () => {
     const out = overviewSection(base({ connected: T16 })).html;
     const items = out.split('<li>').slice(1);

@@ -68,7 +68,7 @@ export interface ReleaseIndex {
 
 /** The browser flashes only entries that pass both checks (design D4). */
 export function isBrowserFlashable(e: ManifestEntry): boolean {
-  return e.verified && e.flashable === 'updi';
+  return e.verified && (e.flashable === 'updi' || e.flashable === 'isp');
 }
 
 export function sortReleasesNewestFirst(list: ReleaseIndexEntry[]): ReleaseIndexEntry[] {

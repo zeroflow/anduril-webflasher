@@ -1,8 +1,14 @@
 import { UPDI_DEVICES } from '../../vendor/webupdi/devices';
-import type { UpdiMcu } from '../lib/mcu';
+import type { Mcu, UpdiMcu } from '../lib/mcu';
 
-export type Section = 'flash' | 'eeprom' | 'fuses' | 'userrow';
-export const SECTIONS: readonly Section[] = ['flash', 'eeprom', 'fuses', 'userrow'];
+/**
+ * Memory sections of a backup. `userrow` exists only on UPDI parts, `lock` (the ISP lock
+ * byte) only on ISP parts; a memory map lists the sections its MCU has in `sections`.
+ */
+export type Section = 'flash' | 'eeprom' | 'fuses' | 'userrow' | 'lock';
+export const SECTIONS: readonly Section[] = ['flash', 'eeprom', 'fuses', 'userrow', 'lock'];
+
+export type Protocol = 'updi' | 'isp';
 
 export interface Region {
   address: number;
@@ -10,12 +16,19 @@ export interface Region {
 }
 
 export interface MemoryMap {
-  mcu: UpdiMcu;
+  mcu: Mcu;
+  protocol: Protocol;
   deviceId: number;
   flashPageSize: number;
-  regions: Record<Section, Region>;
-  /** Factory serial number (SERNUM) in the signature row; read on hardware 2026-12-07. */
-  serial: Region;
+  /** The sections this MCU has, in backup order. */
+  sections: readonly Section[];
+  /**
+   * Where each section lives. UPDI: data-space address. ISP has no data space: each section
+   * has its own commands and starts at 0.
+   */
+  regions: Partial<Record<Section, Region>> & Record<'flash' | 'eeprom' | 'fuses', Region>;
+  /** Factory serial number (SERNUM) in the signature row; read on hardware 2026-12-07. None on ISP parts. */
+  serial?: Region;
 }
 
 /** Signature row address on both tinyAVR 1-series and AVR DD. */
@@ -44,8 +57,10 @@ function build(mcu: UpdiMcu): MemoryMap {
   }
   return {
     mcu,
+    protocol: 'updi',
     deviceId: d.device_id,
     flashPageSize: d.flash_page_size,
+    sections: ['flash', 'eeprom', 'fuses', 'userrow'],
     regions: {
       flash: { address: d.flash_address, size: d.flash_size },
       eeprom: { address: d.eeprom_address, size: d.eeprom_size },
@@ -56,10 +71,40 @@ function build(mcu: UpdiMcu): MemoryMap {
   };
 }
 
-export const MEMORY_MAPS: Record<UpdiMcu, MemoryMap> = {
+/**
+ * ISP parts (design D3 of add-isp-usbasp), from avrdude's part database and the datasheets.
+ * attiny1634 was confirmed on hardware in spike part 2 (2026-12-11); attiny85 is still assumed.
+ * Fuses are 3 bytes (low, high, extended), lock is 1 byte. No user row, no serial number.
+ */
+function ispMap(mcu: Mcu, deviceId: number, flashSize: number, flashPageSize: number, eepromSize: number): MemoryMap {
+  return {
+    mcu,
+    protocol: 'isp',
+    deviceId,
+    flashPageSize,
+    sections: ['flash', 'eeprom', 'fuses', 'lock'],
+    regions: {
+      flash: { address: 0, size: flashSize },
+      eeprom: { address: 0, size: eepromSize },
+      fuses: { address: 0, size: 3 },
+      lock: { address: 0, size: 1 },
+    },
+  };
+}
+
+export const MEMORY_MAPS: Record<Mcu, MemoryMap> = {
   attiny1616: build('attiny1616'),
   avr32dd20: build('avr32dd20'),
+  attiny85: ispMap('attiny85', 0x1e930b, 0x2000, 64, 512),
+  attiny1634: ispMap('attiny1634', 0x1e9412, 0x4000, 32, 256),
 };
+
+/** Region of a section the MCU has; throws for a section it does not have. */
+export function regionOf(map: MemoryMap, section: Section): Region {
+  const r = map.regions[section];
+  if (!r) throw new Error(`${map.mcu} has no ${section} section`);
+  return r;
+}
 
 export function signatureToId(sig: Uint8Array): number {
   return (sig[0] << 16) | (sig[1] << 8) | sig[2];
@@ -79,7 +124,7 @@ export function formatSerial(bytes: Uint8Array): string | null {
 }
 
 /** Supported MCU for a signature, or null. */
-export function mcuForSignature(sig: Uint8Array): UpdiMcu | null {
+export function mcuForSignature(sig: Uint8Array): Mcu | null {
   const id = signatureToId(sig);
   for (const map of Object.values(MEMORY_MAPS)) if (map.deviceId === id) return map.mcu;
   return null;

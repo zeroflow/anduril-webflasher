@@ -4,6 +4,7 @@
  * restore here: writing needs the connected light and goes through the wizard.
  */
 import { formatSeen } from '../lib/backup';
+import { isModelGroup } from '../lib/library';
 import type { ChipSummary } from '../lib/library-store';
 import type { PersistenceStatus } from '../lib/persistence';
 import { download, html, revealIfHidden, type Raw } from './dom';
@@ -27,19 +28,35 @@ function persistenceLine(p: PersistenceStatus | null): Raw {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** Catalog name of a model group, as in the device readout: `hank noctigon-dm11-boost`. */
+function groupName(c: ChipSummary, s: OverviewState): { text: string; heading: Raw } {
+  const m = c.modelNumber ? s.models.get(c.modelNumber) : undefined;
+  if (!m) return { text: `model ${c.modelNumber ?? '?'}`, heading: html`model ${c.modelNumber ?? '?'}` };
+  const rest = m.vendor && m.name.startsWith(`${m.vendor}-`) ? m.name.slice(m.vendor.length + 1) : null;
+  return rest
+    ? { text: `${m.vendor} ${rest}`, heading: html`<span class="chip-vendor">${m.vendor}</span> ${rest}` }
+    : { text: m.name, heading: html`${m.name}` };
+}
+
+/** Row heading: the user's name, else the MCU; a model group (ISP, no serial) by its catalog name (D8). */
+const chipHeading = (c: ChipSummary, s: OverviewState): Raw | string => (isModelGroup(c) ? groupName(c, s).heading : c.name ?? c.mcu);
+
 function chipBody(c: ChipSummary, s: OverviewState): Raw {
   const states = s.expanded.get(c.chipId);
   const p = s.pendingDelete?.chipId === c.chipId ? s.pendingDelete : null;
-  const label = c.name ?? `this ${c.mcu} light`;
+  const group = isModelGroup(c);
+  const label = group ? groupName(c, s).text : c.name ?? `this ${c.mcu} light`;
   // The connected light (design D7): name suggestion, restore and "this backup".
   const conn = c.chipId === s.connected ? s.connectedInfo : null;
   const suggested = conn?.suggestedName ?? '';
   return html`<div class="chip-body">
-    <form class="name-form overview-name" data-chip="${c.chipId}">
+    ${group
+      ? html`<p class="hint">This MCU has no serial number, so its backups are grouped by the model number of the firmware read. Backups of several lights of this model can be listed here, and they cannot be named.</p>`
+      : html`<form class="name-form overview-name" data-chip="${c.chipId}">
       <label class="field">name of this light
         <input type="text" name="chip-name" maxlength="60" autocomplete="off" value="${c.name ?? ''}" placeholder="${suggested || 'e.g. DA1K living room'}" data-suggested="${suggested}"></label>
       <button type="submit">${c.name ? 'rename' : 'save name'}</button>
-    </form>
+    </form>`}
     ${states === null || states === undefined
       ? html`<p class="muted">Reading the stored backups…</p>`
       : states.length
@@ -51,12 +68,14 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
         })
         : html`<p class="muted">No backups of this light are stored.</p>`}
     ${conn
-      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}</p>`
-      : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
-    <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">delete this light</button></p>
+      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${group ? ' The page asks first, because it cannot tell which light of this model a backup was taken from.' : ''}${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}</p>`
+      : group ? '' : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
+    <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">${group ? 'delete these backups' : 'delete this light'}</button></p>
     ${p?.kind === 'chip' ? html`<div class="confirm" role="alert">
-      <p>Delete ${label} with its name and ${c.stateCount === 1 ? 'its stored backup' : `all ${c.stateCount} stored backups`} from this browser? They cannot be recovered unless you downloaded or exported them.</p>
-      <p class="actions">${confirmKey('delete this light and its backups', c.chipId)} ${cancelKey(c.chipId)}</p></div>` : ''}
+      <p>${group
+        ? `Delete ${c.stateCount === 1 ? 'the stored backup' : `all ${c.stateCount} stored backups`} of ${label} (model ${c.modelNumber ?? '?'}, ${c.mcu})`
+        : `Delete ${label} with its name and ${c.stateCount === 1 ? 'its stored backup' : `all ${c.stateCount} stored backups`}`} from this browser? They cannot be recovered unless you downloaded or exported them.</p>
+      <p class="actions">${confirmKey(group ? 'delete these backups' : 'delete this light and its backups', c.chipId)} ${cancelKey(c.chipId)}</p></div>` : ''}
   </div>`;
 }
 
@@ -69,10 +88,10 @@ function chipItem(c: ChipSummary, s: OverviewState): Raw {
   const open = s.expanded.has(c.chipId);
   return html`<li><details class="chip" data-chip="${c.chipId}" ${open ? 'open' : ''}>
     <summary>
-      <span class="chip-head"><h3 class="chip-name">${c.name ?? c.mcu}</h3>${c.chipId === s.connected ? html` <span class="tag mark">connected</span>` : ''}</span>
+      <span class="chip-head"><h3 class="chip-name">${chipHeading(c, s)}</h3>${c.chipId === s.connected ? html` <span class="tag mark">connected</span>` : ''}</span>
       <span class="chip-facts">
         ${fact('mcu', 'mcu', c.mcu)}
-        ${fact('serial', 'serial', html`<span class="num">${formatSerialGroups(c.serial)}</span>`)}
+        ${fact('serial', 'serial', c.serial === null ? html`<span class="muted">none, grouped by model</span>` : html`<span class="num">${formatSerialGroups(c.serial)}</span>`)}
         ${fact('states', 'stored', plural(c.stateCount, 'state', 'states'))}
         ${fact('seen', 'last seen', html`<span class="num">${formatSeen(c.lastSeen)}</span>`)}
       </span>

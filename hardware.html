@@ -16,7 +16,7 @@
           <div id="theme"></div>
         </div>
         <h1>Which adapter do I need?</h1>
-        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP and a USBasp; the catalog lists them as download-only.</p>
+        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP: the page flashes them through a USBasp (experimental). avrdude remains an alternative.</p>
       </div>
     </header>
     <main class="wrap prose">
@@ -27,8 +27,8 @@
         <tbody>
           <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
           <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes</td></tr>
-          <tr><td>attiny1634</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
-          <tr><td>attiny85</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
+          <tr><td>attiny1634</td><td>ISP</td><td class="yes">Yes, with a USBasp (experimental)</td></tr>
+          <tr><td>attiny85</td><td>ISP</td><td class="yes">Yes, with a USBasp (experimental)</td></tr>
         </tbody>
       </table>
 
@@ -51,6 +51,9 @@
       <h3>Pad layouts differ</h3>
       <p>Not every driver uses the same pad order. The gchart layout <strong>+ − R</strong> is confirmed on the Emisar DA1K and the Fireflies Stellar X4 (both with Lume X1 drivers) and, according to the <a href="https://anduril.click/guides/d3aa.html">anduril.click D3AA guide</a>, on the Hank D3AA. A few Sofirn and Wurkkos drivers use a different layout; for those, thefreeman's kit contains a 3-wire dupont cable with pogo pins for the R / − / + header next to the USB port.</p>
       <p><strong>Always match the pins to the labels on the driver's pads, not to their position.</strong></p>
+      <h3 id="d3aa">Emisar D3AA: power-hungry driver</h3>
+      <p>The D3AA driver draws a high inrush current when it powers up. The early 3.3&nbsp;V versions of thefreeman's adapter (marked "3.3V" on the back) may not supply it reliably, so connecting fails or works only sometimes (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459/251">BLF post</a>). The unmarked first adapters run at 5&nbsp;V, and the V2.0 adapters at 4.5&nbsp;V with more output capacitance; both are meant to handle it. The adapter's power LED shows the state: blinking means the driver did not power up, solid means you can connect.</p>
+      <p>For a 3.3&nbsp;V adapter, its maker describes two fixes, either one: plug an electrolytic capacitor into the adapter's header holes (no soldering, the driver stays on 3.3&nbsp;V), or rewire the + pin to the USB 5&nbsp;V supply (<a href="https://budgetlightforum.com/t/wts-usb-updi-programmers-for-attiny1616-avr32dd20-drivers-sofirn-wurkkos-fireflylite-emisar/71459/255">BLF post with photo</a>). A failed attempt does no harm.</p>
 
       <h2>Option 2: USB-serial adapter with a resistor (DIY)</h2>
       <p>Any USB-serial adapter that runs at 3.3&nbsp;V or 5&nbsp;V logic works (CH340, CP2102, FT232). UPDI uses one wire for both directions, so TX and RX are joined through a resistor:</p>
@@ -64,15 +67,27 @@
       <p>This works for a quick test with dupont wires, but a pogo fixture for the pads is the hard part: pogo pins are difficult to solder even for experienced hands. For regular use, a ready-made adapter is worth it.</p>
       <p>A workable shortcut: trim a classic 4+2 pogo-pin kit (the D4v2-era ISP kit, see below) down to the three pins that land on the + − R pads, and wire it to the USB-serial adapter. The kit's silkscreen then no longer matches, so mark the pins yourself.</p>
 
-      <h2>Not usable here: Hank / Emisar programming kits (USBasp)</h2>
-      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
+      <h2 id="usbasp">ISP lights: Hank / Emisar programming kits (USBasp)</h2>
+      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI: they are for attiny85 and attiny1634 lights and <strong class="no">cannot flash UPDI lights</strong>. A serial UPDI adapter in turn cannot flash ISP lights.</p>
+      <p><span class="tag">experimental</span> With "USBasp (ISP)" this page connects to the USBasp in the browser (WebUSB: Chrome or Edge), reads the backup (flash, EEPROM, fuses, lock bits, as a ZIP), identifies the firmware, and flashes and verifies it, as for UPDI lights. Only flash is written; fuses and lock bits never are. A locked light can be unlocked with a chip erase, which loses flash and EEPROM. avrdude remains an alternative:</p>
 <pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
+      <p>Battery out, as for every light: the USBasp powers the driver. ISP chips have no serial number, so a light cannot be recognised: its backups are kept in the browser by model (all lights of a model in one entry, which cannot be named). A backup without a model number in its flash is only offered as ZIP. Restoring a stored or saved backup onto an ISP light always asks first, because the page cannot tell which light it came from. If a write is interrupted, reconnect: the page reads a new backup, and the one taken before flashing stays in the model's entry.</p>
+      <h3>Browser access to the USBasp</h3>
+      <ul>
+        <li><strong>Windows:</strong> the USBasp needs the WinUSB driver, or the browser does not list it. Install it once with <a href="https://zadig.akeo.ie/">Zadig</a>: Options → List All Devices, choose USBasp, choose WinUSB, Install. avrdude 7 or newer keeps working with WinUSB; avrdude 6 needs libusb-win32 and stops working.</li>
+        <li><strong>Linux:</strong> allow access with a udev rule, e.g. in <code>/etc/udev/rules.d/50-usbasp.rules</code>, then replug the USBasp:
+<pre>SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"</pre></li>
+        <li><strong>macOS:</strong> no driver needed.</li>
+        <li>Only one program can use the USBasp at a time: close avrdude, or the page's tab, before using the other.</li>
+        <li>"The light does not answer": press the pogo adapter on flat and steady and try again; check that the battery is out.</li>
+      </ul>
 
       <h2>If connecting fails</h2>
       <ul>
         <li>Use a browser with Web Serial (e.g. Chrome, Edge, recent Firefox). Safari has none.</li>
         <li>Close Arduino IDE, avrdude or serial monitors that may hold the port.</li>
         <li>Check that the adapter's VCC reaches the driver: with the battery out, the adapter is its only power.</li>
+        <li>Emisar D3AA with a 3.3&nbsp;V adapter: see <a href="#d3aa">the D3AA note</a> above.</li>
         <li>Check that the pogo pins touch the pads and GND is connected.</li>
         <li>On Linux, your user needs access to the serial device (often the <code>dialout</code> group).</li>
       </ul>

@@ -9,20 +9,30 @@ written, so the user can always restore the exact previous state of the light.
 
 ### Requirement: Full memory read-out
 The system SHALL read the complete flash, EEPROM, fuses and user row of a connected
-UPDI device whose type was detected from its signature.
+UPDI device whose type was detected from its signature. For an ISP device (attiny85,
+attiny1634) it SHALL read flash, EEPROM, fuses (low, high, extended) and lock bits; ISP
+devices have no user row.
 
 #### Scenario: Backup of an unlocked device
 - **WHEN** an unlocked attiny1616 or avr32dd20 has been connected and no backup of it exists in this session
 - **THEN** the backup starts without a further click (it only reads), flash, EEPROM, fuses and user row are read in full and a progress indicator shows the read progress
 
+#### Scenario: Backup of an ISP device
+- **WHEN** an unlocked attiny85 or attiny1634 has been connected through a USBasp and no backup of it exists in this session
+- **THEN** the backup starts without a further click, flash, EEPROM, fuses and lock bits are read in full and a progress indicator shows the read progress
+
 #### Scenario: Connection lost during read
 - **WHEN** the serial connection drops while the backup is being read
 - **THEN** the backup is reported as failed, no partial backup is offered as complete, and the user can retry
 
+#### Scenario: USBasp unplugged during read
+- **WHEN** the USBasp is unplugged or the light loses contact while the backup is being read
+- **THEN** the backup is reported as failed, no partial backup is offered as complete, and the user can retry
+
 ### Requirement: Backup is offered as downloadable files
 The system SHALL offer the backup as one ZIP file the user saves locally, containing flash
-as Intel HEX, EEPROM, fuses and user row in a form that can be written back with this page
-or with avrdude, and the backup metadata.
+as Intel HEX, EEPROM, fuses and user row (UPDI) or lock bits (ISP) in a form that can be
+written back with this page or with avrdude, and the backup metadata.
 
 #### Scenario: Backup download
 - **WHEN** a backup completes
@@ -47,6 +57,10 @@ or with avrdude, and the backup metadata.
 #### Scenario: Contents usable without this page
 - **WHEN** the user unpacks a backup ZIP
 - **THEN** it contains one Intel HEX file each for flash, EEPROM, fuses and user row and a metadata file, readable with standard tools
+
+#### Scenario: Contents of an ISP backup
+- **WHEN** the user unpacks the backup ZIP of an ISP light
+- **THEN** it contains one Intel HEX file each for flash, EEPROM, fuses and lock bits and a metadata file, and the flash and EEPROM files are byte-identical to what `avrdude -c usbasp` reads from the same light
 
 ### Requirement: Backup is required before writing
 The system SHALL NOT enable flashing for a device until a complete backup of that
