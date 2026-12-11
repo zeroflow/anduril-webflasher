@@ -265,3 +265,36 @@ ramp ceiling, strobe mode, aux settings).
 
 Follow-up for later (maintainer, 2026-12-11): the UI/UX when the programmer loses contact, for
 example when the clip is lifted off the light, needs refinement.
+
+## Phase 3 (explored 2026-12-11, `/openspec explore`)
+
+Split into two changes, in this order:
+
+1. [`add-settings-views`](../../openspec/changes/add-settings-views/): matrices for settings that
+   share an axis (ramps × floor/ceiling/steps, channel modes, strobe modes, aux off/lockout) and a
+   ramp axis with stops and level markers, floor and ceiling draggable.
+2. [`add-favourite-settings`](../../openspec/changes/add-favourite-settings/): one set of favourite
+   settings in the browser, by meaning.
+
+Decisions (maintainer, 2026-12-11):
+- Favourites can be set at any time from all settings, **without a light**. The page needs a layout
+  for that, so ingest derives a **combined layout** per release from all its layouts (union of
+  fields and fact names with build counts, majority defaults). It is never written to a light.
+  (Alternative rejected: pick a model and edit favourites against its layout.)
+- Instead of a global "memory mode" switch: a section "Favourite settings" below the update frame
+  with an "edit" key (page hierarchy: nothing there writes to a light). On a matched light, settings
+  can be marked as favourites, and "apply favourites" fills the editor; the existing review,
+  confirm, backup, write and read-back stay the only write path.
+- **One set** for now; the stored record allows more later.
+- Favourites go into the **library export ZIP** (`favourites.json`); importing replaces the set.
+
+Found while capturing:
+- Calibration and driver tuning (`therm_cal_offset`, `voltage_correction`, `jump_start_level`,
+  `aw2016_level_*`) belong to one light and are not favourites.
+- Aux colours stay names, not swatches: the appearance spec allows no further hues.
+- Favourites get their own IndexedDB database: upgrading the library database would make an older
+  deploy fail to open it (`VersionError`).
+- Ramp stops (`ui/anduril/ramp-mode.c` `nearest_level`, read at r2026-09-12): the ramp in use is
+  `simple_ui_active ? 2 : ramp_style`; with `n` steps, stop `i` is
+  `floor + i * (ceil - floor) / (n - 1)` (integer), and `n == 1` gives `(floor + ceil) >> 1`. The axis
+  shows levels, not brightness.
