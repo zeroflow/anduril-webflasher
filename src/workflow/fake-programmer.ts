@@ -1,9 +1,24 @@
-import type { UpdiMcu } from '../lib/mcu';
-import { MEMORY_MAPS, SIGROW_ADDRESS } from './memory-map';
+import type { Mcu, UpdiMcu } from '../lib/mcu';
+import { MEMORY_MAPS, SIGROW_ADDRESS, type MemoryMap, type Protocol, type Section } from './memory-map';
 import { NoDeviceError, type ConnectResult, type Programmer } from './programmer';
+import { TARGET_NOT_ANSWERING } from './usbasp-programmer';
+
+/**
+ * Where the fake keeps each section. UPDI: the real data-space address. ISP parts have no
+ * data space; the fake gives each section its own made-up base so one address map holds all.
+ */
+const ISP_BASE: Record<Section, number> = { flash: 0x0000, eeprom: 0x10000, fuses: 0x20000, lock: 0x30000, userrow: 0x40000 };
+const ISP_SIGNATURE = 0x50000;
+
+function fakeAddress(map: MemoryMap, section: Section): number {
+  if (map.protocol === 'isp') return ISP_BASE[section];
+  const r = map.regions[section];
+  if (!r) throw new Error(`${map.mcu} has no ${section} section`);
+  return r.address;
+}
 
 export interface FakeOptions {
-  mcu?: UpdiMcu;
+  mcu?: Mcu;
   /** Raw signature, overrides the MCU's signature (for unsupported devices). */
   signature?: [number, number, number];
   locked?: boolean;
@@ -12,6 +27,8 @@ export interface FakeOptions {
   flash?: Uint8Array;
   eeprom?: Uint8Array;
   fuses?: Uint8Array;
+  /** ISP lock byte; default 0xFF (no lock bits set). With `locked` the default is 0xFC. */
+  lock?: number;
   /**
    * Serial number in the signature row: hex string or bytes, padded with 0xFF to the
    * MCU's SERNUM size. Defaults to a fixed serial per MCU (`DEFAULT_SERIAL`).
@@ -34,12 +51,13 @@ export function serialBytes(serial: string | Uint8Array): Uint8Array {
 }
 
 /**
- * In-memory UPDI device. Faults can be injected per operation to exercise the
- * workflow's error paths.
+ * In-memory UPDI device, or ISP device behind a USBasp for the ISP MCUs. Faults can be
+ * injected per operation to exercise the workflow's error paths.
  */
 export class FakeProgrammer implements Programmer {
   readonly mem = new Map<number, number>();
-  readonly mcu: UpdiMcu;
+  readonly mcu: Mcu;
+  readonly protocol: Protocol;
   locked: boolean;
   absent: boolean;
   connected = false;
@@ -59,21 +77,32 @@ export class FakeProgrammer implements Programmer {
     this.locked = opts.locked ?? false;
     this.absent = opts.absent ?? false;
     const map = MEMORY_MAPS[this.mcu];
+    this.protocol = map.protocol;
     this.signature = new Uint8Array(opts.signature ?? [(map.deviceId >> 16) & 0xff, (map.deviceId >> 8) & 0xff, map.deviceId & 0xff]);
-    const fill = (addr: number, size: number, data?: Uint8Array, dflt = 0xff) => {
-      for (let i = 0; i < size; i++) this.mem.set(addr + i, data && i < data.length ? data[i] : dflt);
+    const fill = (section: Section, data?: Uint8Array, dflt = 0xff) => {
+      const r = map.regions[section];
+      if (!r) return;
+      const addr = fakeAddress(map, section);
+      for (let i = 0; i < r.size; i++) this.mem.set(addr + i, data && i < data.length ? data[i] : dflt);
     };
-    fill(map.regions.flash.address, map.regions.flash.size, opts.flash);
-    fill(map.regions.eeprom.address, map.regions.eeprom.size, opts.eeprom);
-    fill(map.regions.fuses.address, map.regions.fuses.size, opts.fuses, 0x00);
-    fill(map.regions.userrow.address, map.regions.userrow.size);
-    for (let i = 0; i < 3; i++) this.mem.set(SIGROW_ADDRESS + i, this.signature[i]);
-    this.setSerial(opts.serial ?? DEFAULT_SERIAL[this.mcu]);
+    fill('flash', opts.flash);
+    fill('eeprom', opts.eeprom);
+    fill('fuses', opts.fuses, 0x00);
+    fill('userrow');
+    fill('lock', new Uint8Array([opts.lock ?? (this.locked ? 0xfc : 0xff)]));
+    const sigAddress = map.protocol === 'isp' ? ISP_SIGNATURE : SIGROW_ADDRESS;
+    for (let i = 0; i < 3; i++) this.mem.set(sigAddress + i, this.signature[i]);
+    if (map.serial) this.setSerial(opts.serial ?? DEFAULT_SERIAL[this.mcu as UpdiMcu]);
   }
 
-  /** Write a serial number into the signature row (test helper: "another chip"). */
+  private get map(): MemoryMap {
+    return MEMORY_MAPS[this.mcu];
+  }
+
+  /** Write a serial number into the signature row (test helper: "another chip"). UPDI parts only. */
   setSerial(serial: string | Uint8Array): void {
-    const r = MEMORY_MAPS[this.mcu].serial;
+    const r = this.map.serial;
+    if (!r) throw new Error(`${this.mcu} has no serial number`);
     const b = serialBytes(serial);
     for (let i = 0; i < r.size; i++) this.mem.set(r.address + i, i < b.length ? b[i] : 0xff);
   }
@@ -84,13 +113,28 @@ export class FakeProgrammer implements Programmer {
 
   async connect(): Promise<ConnectResult> {
     this.log.push('connect');
-    if (this.absent) throw new NoDeviceError();
+    if (this.absent) throw this.protocol === 'isp' ? new NoDeviceError(TARGET_NOT_ANSWERING) : new NoDeviceError();
     this.connected = true;
+    if (this.protocol === 'isp') {
+      // ISP reads the signature even on a locked part; the lock byte tells whether memory is readable.
+      return { protocol: 'isp', locked: this.locked, signature: new Uint8Array(this.signature) };
+    }
     const nvm = this.mcu === 'avr32dd20' ? '2' : '0';
     const family = this.mcu === 'avr32dd20' ? 'AVR' : 'tinyAVR';
-    return { family, nvm, locked: this.locked, signature: this.locked ? null : new Uint8Array(this.signature) };
+    return { protocol: 'updi', family, nvm, locked: this.locked, signature: this.locked ? null : new Uint8Array(this.signature) };
   }
 
+  async readSection(section: Section, mcu: Mcu, offset: number, size: number): Promise<Uint8Array> {
+    if (mcu !== this.mcu) throw new Error(`Fake is ${this.mcu}, asked for ${mcu}`);
+    return this.read(fakeAddress(this.map, section) + offset, size);
+  }
+
+  async readSerial(mcu: Mcu): Promise<Uint8Array | null> {
+    const r = MEMORY_MAPS[mcu].serial;
+    return r ? this.read(r.address, r.size) : null;
+  }
+
+  /** Read from the fake's address map (UPDI: data space). */
   async read(address: number, size: number): Promise<Uint8Array> {
     this.ensure();
     if (this.failReadAfter !== null && this.failReadAfter-- <= 0) {
@@ -99,7 +143,7 @@ export class FakeProgrammer implements Programmer {
       throw new Error('Read timeout');
     }
     if (this.locked) throw new Error('Device is locked');
-    if (this.failSerialRead && address === MEMORY_MAPS[this.mcu].serial.address) throw new Error('Serial read failed');
+    if (this.failSerialRead && address === this.map.serial?.address) throw new Error('Serial read failed');
     this.log.push(`read ${address.toString(16)} ${size}`);
     const out = new Uint8Array(size);
     for (let i = 0; i < size; i++) out[i] = this.mem.get(address + i) ?? 0xff;
@@ -108,20 +152,22 @@ export class FakeProgrammer implements Programmer {
 
   async chipErase(): Promise<void> {
     this.ensure();
+    if (this.protocol === 'isp') throw new Error('Erasing ISP lights is not supported yet');
     this.log.push('chipErase');
-    const map = MEMORY_MAPS[this.mcu];
-    for (const r of [map.regions.flash, map.regions.eeprom]) {
-      for (let i = 0; i < r.size; i++) this.mem.set(r.address + i, 0xff);
+    for (const section of ['flash', 'eeprom'] as const) {
+      const addr = fakeAddress(this.map, section);
+      for (let i = 0; i < this.map.regions[section].size; i++) this.mem.set(addr + i, 0xff);
     }
     this.locked = false;
   }
 
   async readSignature(): Promise<Uint8Array> {
-    return this.read(SIGROW_ADDRESS, 3);
+    return this.read(this.protocol === 'isp' ? ISP_SIGNATURE : SIGROW_ADDRESS, 3);
   }
 
   async writeFlashPage(address: number, page: Uint8Array): Promise<void> {
     this.ensure();
+    if (this.protocol === 'isp') throw new Error('Flashing ISP lights is not supported yet');
     if (this.failWriteAfter !== null && this.failWriteAfter-- <= 0) {
       this.connected = false;
       this.failWriteAfter = null;
@@ -138,16 +184,15 @@ export class FakeProgrammer implements Programmer {
 
   /** Flash content from offset 0 (test helper). */
   flashImage(): Uint8Array {
-    const r = MEMORY_MAPS[this.mcu].regions.flash;
-    const out = new Uint8Array(r.size);
-    for (let i = 0; i < r.size; i++) out[i] = this.mem.get(r.address + i)!;
-    return out;
+    return this.region('flash');
   }
 
-  region(section: 'eeprom' | 'fuses'): Uint8Array {
-    const r = MEMORY_MAPS[this.mcu].regions[section];
+  region(section: Section): Uint8Array {
+    const r = this.map.regions[section];
+    if (!r) throw new Error(`${this.mcu} has no ${section} section`);
+    const addr = fakeAddress(this.map, section);
     const out = new Uint8Array(r.size);
-    for (let i = 0; i < r.size; i++) out[i] = this.mem.get(r.address + i)!;
+    for (let i = 0; i < r.size; i++) out[i] = this.mem.get(addr + i)!;
     return out;
   }
 }

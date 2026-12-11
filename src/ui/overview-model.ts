@@ -18,6 +18,8 @@ export interface ConnectedInfo {
   canRestore: boolean;
   /** Content id of this session's backup, marked "this backup". */
   current: string | null;
+  /** The light can only be read (ISP, add-isp-usbasp stage 1): no "restore flash" at all. */
+  readOnly?: boolean;
 }
 
 export interface OverviewState {
@@ -36,11 +38,18 @@ export interface OverviewState {
   persistence: PersistenceStatus | null;
   /** Result of the last import: a summary (info) or a refusal (fault). */
   message: NoticeInput | null;
+  /** Catalog name and vendor per model number, to name model groups (add-isp-usbasp D8). */
+  models: ReadonlyMap<string, CatalogModel>;
+}
+
+export interface CatalogModel {
+  name: string;
+  vendor?: string;
 }
 
 export class OverviewModel {
   private s: OverviewState = {
-    status: 'loading', error: null, chips: [], expanded: new Map(), connected: null, connectedInfo: null, pendingDelete: null, persistence: null, message: null,
+    status: 'loading', error: null, chips: [], expanded: new Map(), connected: null, connectedInfo: null, pendingDelete: null, persistence: null, message: null, models: new Map(),
   };
   /** The connected light's row is opened once per connection, when it is listed. */
   private toOpen: string | null = null;
@@ -64,6 +73,11 @@ export class OverviewModel {
   private set(patch: Partial<OverviewState>): void {
     this.s = { ...this.s, ...patch };
     for (const fn of this.listeners) fn(this.s);
+  }
+
+  /** Catalog names for model groups, from the selected release. */
+  setModels(entries: readonly { modelNumber: string; name: string; vendor?: string }[]): void {
+    this.set({ models: new Map(entries.map((e) => [e.modelNumber, { name: e.name, vendor: e.vendor }])) });
   }
 
   /** (Re)read chips, the expanded chips' states and the persistence status. */
@@ -103,7 +117,7 @@ export class OverviewModel {
   setConnected(chipId: string | null, info: ConnectedInfo | null = null): void {
     const connectedInfo = chipId ? info : null;
     const same = (a: ConnectedInfo | null, b: ConnectedInfo | null) =>
-      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current);
+      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current && !!a.readOnly === !!b.readOnly);
     if (chipId === this.s.connected) {
       if (!same(connectedInfo, this.s.connectedInfo)) this.set({ connectedInfo });
       return;

@@ -100,11 +100,14 @@ export type LinkState = 'connecting' | 'connected' | 'lost' | 'no-light' | 'unsu
 export interface StatusLineInput {
   link: LinkState;
   /** Backup of this session: absent before it is read. */
-  backup?: { kept: true; unchanged: boolean } | { kept: false; word: string };
+  /** `byModel`: kept in a model group (ISP light, no serial number; add-isp-usbasp D8). */
+  backup?: { kept: true; unchanged: boolean; byModel?: boolean } | { kept: false; word: string };
   /** Whether the session backup was saved as a ZIP; absent without a backup. */
   zipSaved?: boolean;
   /** "start over" disabled (while the light is read, written or the port is chosen). */
   busy: boolean;
+  /** Which link is connected; default UPDI. */
+  protocol?: 'updi' | 'isp';
 }
 
 const LINK: Record<LinkState, [LampKind, string]> = {
@@ -121,12 +124,13 @@ const LINK: Record<LinkState, [LampKind, string]> = {
  * standing keys "save ZIP" and "start over".
  */
 export function statusLine(i: StatusLineInput): Raw {
-  const [lamp, word] = LINK[i.link];
+  const [lamp, linkWord] = LINK[i.link];
+  const word = i.link === 'connected' && i.protocol === 'isp' ? 'USBasp connected' : linkWord;
   const b = i.backup;
   return html`<div class="status-line" role="group" aria-label="status of this session">
     <p class="status-lamps">${lampWord(lamp, word)}
       ${b ? (b.kept
-        ? lampWord('ok', html`kept in this browser${b.unchanged ? ' (unchanged)' : ''} <a href="#backups" class="status-link">backups of this light</a>`)
+        ? lampWord('ok', html`kept in this browser${b.byModel ? ' by model' : ''}${b.unchanged ? ' (unchanged)' : ''} <a href="#backups" class="status-link">${b.byModel ? 'backups of this model' : 'backups of this light'}</a>`)
         : lampWord('off', b.word)) : ''}
       ${i.zipSaved !== undefined ? lampWord(i.zipSaved ? 'ok' : 'off', i.zipSaved ? 'ZIP saved' : 'ZIP not saved') : ''}</p>
     <p class="status-keys">${i.zipSaved !== undefined ? key('save ZIP', 'download-backup') : ''}

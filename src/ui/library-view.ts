@@ -3,7 +3,7 @@
  * rework-page-hierarchy D7–D9). Pure string templates; the overview handles the actions
  * (`data-action`, `data-content`, `data-chip`).
  */
-import { BACKUP_SECTIONS, formatSeen } from '../lib/backup';
+import { formatSeen, sectionsOf } from '../lib/backup';
 import type { StoredState } from '../lib/library';
 import { html, type Raw } from './dom';
 import { checksumDetails, shortSum } from './panel';
@@ -37,7 +37,7 @@ function contentCell(st: StoredState): Raw {
   // Fingerprint marks plus the first hex digits tell states apart; the full SHA-256 of
   // every section is collapsed below (design D8/D9).
   const sums = html`<span class="state-sums" title="first digits of the SHA-256 of flash and EEPROM, to tell states apart">${shortSum('flash', st.sections.flash.sha256)}${shortSum('EEPROM', st.sections.eeprom.sha256)}</span>`;
-  const full = Object.fromEntries(BACKUP_SECTIONS.filter((sec) => st.sections[sec]).map((sec) => [sec, st.sections[sec]]));
+  const full = Object.fromEntries(sectionsOf(st.sections).map((sec) => [sec, st.sections[sec]!]));
   return html`${st.flashEmpty ? html`<span class="tag">empty</span> ` : ''}${sums}${checksumDetails(full)}`;
 }
 

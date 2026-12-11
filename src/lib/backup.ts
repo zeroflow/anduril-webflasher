@@ -3,7 +3,8 @@
  * HEX file per section at offset 0 plus `backup.json` (`format: 2`).
  *
  *   <name|model|empty|unknown>_<mcu>_<YYYYMMDD-HHMMSS>.zip
- *     flash.hex  eeprom.hex  fuses.hex  userrow.hex  backup.json
+ *     flash.hex  eeprom.hex  fuses.hex  userrow.hex  backup.json      (UPDI)
+ *     flash.hex  eeprom.hex  fuses.hex  lock.hex     backup.json      (ISP, add-isp-usbasp)
  *
  * Flash backups saved before this format (`…_<mcu>_<date>_flash.hex`) stay restorable;
  * see `mcuFromBackupFileName`.
@@ -12,8 +13,11 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { sha256Hex } from './hash';
 import { parseIntelHex, toIntelHex } from './ihex';
 
-export type BackupSection = 'flash' | 'eeprom' | 'fuses' | 'userrow';
-export const BACKUP_SECTIONS: readonly BackupSection[] = ['flash', 'eeprom', 'fuses', 'userrow'];
+export type BackupSection = 'flash' | 'eeprom' | 'fuses' | 'userrow' | 'lock';
+/** Every section a backup can have, in file and checksum order. */
+export const BACKUP_SECTIONS: readonly BackupSection[] = ['flash', 'eeprom', 'fuses', 'userrow', 'lock'];
+/** Sections every backup has; `userrow` (UPDI) and `lock` (ISP) depend on the MCU. */
+export const REQUIRED_SECTIONS: readonly BackupSection[] = ['flash', 'eeprom', 'fuses'];
 
 export const BACKUP_FORMAT = 2;
 export const TOOL = 'anduril-webflasher';
@@ -37,7 +41,14 @@ export interface Backup {
   versionString: string | null;
   /** Flash is erased (all 0xFF): no firmware installed. */
   flashEmpty: boolean;
-  sections: Record<BackupSection, BackupSectionData>;
+  sections: BackupSections;
+}
+
+export type BackupSections = Record<'flash' | 'eeprom' | 'fuses', BackupSectionData> & Partial<Record<'userrow' | 'lock', BackupSectionData>>;
+
+/** The sections a backup has, in `BACKUP_SECTIONS` order. */
+export function sectionsOf(sections: Partial<Record<BackupSection, unknown>>): BackupSection[] {
+  return BACKUP_SECTIONS.filter((s) => sections[s] !== undefined);
 }
 
 /** What a backup ZIP adds to a backup: the chip's name and the state's seen times. */
@@ -66,7 +77,7 @@ export interface BackupMeta {
   flashEmpty: boolean;
   /** Content identity (see `contentId`), when known. */
   contentId?: string;
-  sections: Record<BackupSection, { file: string; deviceAddress: string; size: number; sha256: string }>;
+  sections: Partial<Record<BackupSection, { file: string; deviceAddress: string; size: number; sha256: string }>>;
 }
 
 export class BackupFormatError extends Error {
@@ -101,11 +112,12 @@ export function backupZipName(b: Backup, ctx: BackupContext = {}): string {
 }
 
 /**
- * Content identity of a backup: SHA-256 over the four section checksums. Depends only on
+ * Content identity of a backup: SHA-256 over the checksums of the sections it has (UPDI:
+ * flash, EEPROM, fuses, user row, unchanged since add-backup-library). Depends only on
  * the memory contents, not on time or chip (design D4).
  */
-export function contentId(sha: Record<BackupSection, string>): Promise<string> {
-  return sha256Hex(BACKUP_SECTIONS.map((s) => `${s}:${sha[s]}\n`).join(''));
+export function contentId(sha: Partial<Record<BackupSection, string>>): Promise<string> {
+  return sha256Hex(sectionsOf(sha).map((s) => `${s}:${sha[s]}\n`).join(''));
 }
 
 export function backupMeta(b: Backup, ctx: BackupContext = {}): BackupMeta {
@@ -124,11 +136,11 @@ export function backupMeta(b: Backup, ctx: BackupContext = {}): BackupMeta {
     flashEmpty: b.flashEmpty,
     ...(ctx.contentId ? { contentId: ctx.contentId } : {}),
     sections: Object.fromEntries(
-      BACKUP_SECTIONS.map((s) => [s, {
+      sectionsOf(b.sections).map((s) => [s, {
         file: `${s}.hex`,
-        deviceAddress: `0x${b.sections[s].address.toString(16)}`,
-        size: b.sections[s].data.length,
-        sha256: b.sections[s].sha256,
+        deviceAddress: `0x${b.sections[s]!.address.toString(16)}`,
+        size: b.sections[s]!.data.length,
+        sha256: b.sections[s]!.sha256,
       }]),
     ) as BackupMeta['sections'],
   };
@@ -137,7 +149,7 @@ export function backupMeta(b: Backup, ctx: BackupContext = {}): BackupMeta {
 /** The files of one backup, keyed by path below `prefix` (export folders use a prefix). */
 export function backupEntries(b: Backup, ctx: BackupContext = {}, prefix = ''): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
-  for (const s of BACKUP_SECTIONS) out[`${prefix}${s}.hex`] = strToU8(toIntelHex(b.sections[s].data, 0));
+  for (const s of sectionsOf(b.sections)) out[`${prefix}${s}.hex`] = strToU8(toIntelHex(b.sections[s]!.data, 0));
   out[`${prefix}backup.json`] = strToU8(JSON.stringify(backupMeta(b, ctx), null, 2) + '\n');
   return out;
 }
@@ -192,7 +204,10 @@ export async function readBackupEntries(files: Record<string, Uint8Array>, prefi
   const sections = {} as Backup['sections'];
   for (const s of BACKUP_SECTIONS) {
     const m = meta.sections[s];
-    if (!m) throw new BackupFormatError(`backup.json lists no ${s} section`);
+    if (!m) {
+      if (REQUIRED_SECTIONS.includes(s)) throw new BackupFormatError(`backup.json lists no ${s} section`);
+      continue;
+    }
     const raw = files[`${prefix}${m.file}`];
     if (!raw) throw new BackupFormatError(`${m.file} is missing`);
     let data: Uint8Array;
@@ -219,7 +234,7 @@ export async function readBackupEntries(files: Record<string, Uint8Array>, prefi
     flashEmpty: !!meta.flashEmpty,
     sections,
   };
-  const id = await contentId({ flash: sections.flash.sha256, eeprom: sections.eeprom.sha256, fuses: sections.fuses.sha256, userrow: sections.userrow.sha256 });
+  const id = await contentId(Object.fromEntries(sectionsOf(sections).map((s) => [s, sections[s]!.sha256])));
   if (meta.contentId !== undefined && meta.contentId !== id) throw new BackupFormatError('the recorded content id does not match the sections');
   return {
     backup,

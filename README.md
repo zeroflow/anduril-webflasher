@@ -40,6 +40,12 @@ progress shows in the frame above). You can name each light there; states and li
 deleted only when you delete them. A reconnect during recovery keeps the session's backup only for
 the same chip; another light gets its own fresh backup first.
 
+ISP lights (attiny85, attiny1634 over a USBasp) have no serial number, so their backups are
+kept by model instead: one entry per MCU and model number found in the flash, named after
+the model as in the readout (e.g. "hank noctigon-dm11-boost"), which can hold backups of
+several lights and has no name of its own. A backup
+without a model number is only offered as ZIP.
+
 **Backups in this browser**, below the wizard, lists every stored light with its name (or
 MCU) as heading and MCU, serial number, number of states and last seen in aligned columns,
 also without a connected light and in browsers without Web Serial. Open a light to see its
@@ -66,15 +72,16 @@ Privacy: serial numbers, chip names and backup data stay in your browser. The pa
 sends them anywhere; they only leave the browser in files you download.
 
 The catalog lists every hex of each ingested release with model number, MCU and name from the
-release's `MODELS` file. Lights with ISP-only MCUs (attiny85, attiny1634) are download-only;
-flash those with a USBasp and avrdude.
+release's `MODELS` file. Lights with ISP-only MCUs (attiny85, attiny1634) are download-only
+for flashing: the page can back them up and identify their firmware over a USBasp
+(experimental, WebUSB), but flash them with avrdude.
 
 | MCU        | Interface | In-browser flashing                          |
 |------------|-----------|----------------------------------------------|
 | attiny1616 | UPDI      | yes                                          |
 | avr32dd20  | UPDI      | yes                                          |
-| attiny1634 | ISP       | download only                                |
-| attiny85   | ISP       | download only                                |
+| attiny1634 | ISP       | download only; backup over USBasp (experimental) |
+| attiny85   | ISP       | download only; backup over USBasp (experimental) |
 
 ### Look
 
@@ -96,9 +103,14 @@ and **dark**. The choice is stored in the browser and applied before the page fi
   [Web Serial API](https://developer.mozilla.org/docs/Web/API/Web_Serial_API) for
   flashing (e.g. Chrome, Edge, recent Firefox). Other browsers, such as Safari, can
   browse the catalog and download hex files.
-- A serial UPDI adapter: a USB-serial adapter with a 1k–4.7k resistor between TX and RX,
-  or a ready-made one such as the thefreeman UPDI pogo adapter. The classic Hank/Emisar
-  programming kits are USBasp (ISP) adapters and do not work for UPDI lights.
+- For UPDI lights, a serial UPDI adapter: a USB-serial adapter with a 1k–4.7k resistor
+  between TX and RX, or a ready-made one such as the thefreeman UPDI pogo adapter.
+- For ISP lights (attiny85, attiny1634), a USBasp such as the classic Hank/Emisar kit, and a
+  browser with WebUSB (Chrome, Edge). It reads backups and identifies firmware (experimental);
+  flashing ISP lights still needs avrdude. A USBasp cannot flash UPDI lights. Browser access:
+  WinUSB driver via Zadig on Windows (avrdude 7+ keeps working, avrdude 6 does not), the udev rule
+  `SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"`
+  on Linux, nothing on macOS.
   See the [hardware help](https://zeroflow.github.io/anduril-webflasher/hardware.html).
 
 ## Development

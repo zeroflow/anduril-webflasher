@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { decodeModelNumber, extractVersion, releaseDate } from '../src/lib/version';
 import { parseIntelHex } from '../src/lib/ihex';
 import { fixture } from './helpers';
@@ -76,5 +78,44 @@ describe('extractVersion: empty flash', () => {
     const img = new Uint8Array(0x8000).fill(0xff);
     img[0x4000] = 0x00;
     expect(extractVersion(img).status).toBe('none');
+  });
+});
+
+describe('extractVersion: legacy <YYYYMMDD><model> form (add-isp-usbasp, design D7)', () => {
+  const known = (...models: string[]) => (m: string) => models.includes(m);
+
+  it('finds 0113 / 2021-12-13 in the Emisar D4v2 (attiny1634) flash read in spike part 2', () => {
+    const flash = new Uint8Array(readFileSync(fileURLToPath(new URL('./fixtures/isp/attiny1634-0113-2021-12-13.bin', import.meta.url))));
+    const r = extractVersion(flash, known('0111', '0113'));
+    expect(r.status).toBe('found');
+    if (r.status !== 'found') return;
+    expect(r.version).toMatchObject({ raw: '202112130113', modelNumber: '0113', buildDate: '2021-12-13', isDevBuild: false, legacy: true });
+  });
+
+  it('rejects an invalid date', () => {
+    expect(extractVersion(flashWith('202113130113'), known('0113')).status).toBe('none');
+    expect(extractVersion(flashWith('202102300113'), known('0113')).status).toBe('none');
+  });
+
+  it('rejects a model that is not in the release', () => {
+    expect(extractVersion(flashWith('202112139999'), known('0113')).status).toBe('none');
+  });
+
+  it('is off without a model list', () => {
+    expect(extractVersion(flashWith('202112130113')).status).toBe('none');
+  });
+
+  it('does not match inside a longer run of digits', () => {
+    expect(extractVersion(flashWith('12021121301134'), known('0113')).status).toBe('none');
+  });
+
+  it('prefers a dotted string over a legacy one', () => {
+    const r = extractVersion(flashWith('202112130113', '0113.2023-01-01'), known('0113'));
+    expect(r.status).toBe('found');
+    if (r.status === 'found') expect(r.version.raw).toBe('0113.2023-01-01');
+  });
+
+  it('reports several legacy strings as ambiguous', () => {
+    expect(extractVersion(flashWith('202112130113', '202201010111'), known('0111', '0113')).status).toBe('ambiguous');
   });
 });

@@ -22,6 +22,26 @@ async function snapshot(lib: BackupLibrary) {
 }
 
 describe('library export and import', () => {
+  it('exports and re-imports an ISP model group (D8)', async () => {
+    const lib = new MemoryLibrary();
+    await lib.put({ backup: await makeBackup({ ...{ mcu: 'attiny1634', signature: '1E 94 12', serial: null, modelNumber: '0113', versionString: '202112130113' }, createdAt: day(4) }) });
+    const exp = await exportAll(lib, new Date(2026, 11, 7, 10, 11, 12));
+    const files = Object.keys(unzipSync(exp.bytes));
+    expect(files.some((f) => f.startsWith('attiny1634_model-0113/'))).toBe(true);
+    const index = JSON.parse(strFromU8(unzipSync(exp.bytes)['library.json']));
+    expect(index.chips).toEqual([expect.objectContaining({ chipId: 'attiny1634:model-0113', serial: null, modelNumber: '0113' })]);
+    const fresh = new MemoryLibrary();
+    expect(await importZip(fresh, exp.bytes)).toEqual({ added: 1, updated: 0, skipped: [] });
+    expect(await snapshot(fresh)).toEqual(await snapshot(lib));
+  });
+
+  it('imports a single ISP backup ZIP into its model group', async () => {
+    const lib = new MemoryLibrary();
+    const zip = buildBackupZip(await makeBackup({ mcu: 'attiny1634', signature: '1E 94 12', serial: null, modelNumber: '0113', versionString: '202112130113' }));
+    expect(await importZip(lib, zip.bytes)).toMatchObject({ added: 1 });
+    expect((await lib.chips()).map((c) => c.chipId)).toEqual(['attiny1634:model-0113']);
+  });
+
   it('export -> import into an empty library gives the same chips, names and states', async () => {
     const lib = await seeded();
     const exp = await exportAll(lib, new Date(2026, 11, 7, 10, 11, 12));

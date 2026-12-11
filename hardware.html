@@ -16,7 +16,7 @@
           <div id="theme"></div>
         </div>
         <h1>Which adapter do I need?</h1>
-        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP and a USBasp; the catalog lists them as download-only.</p>
+        <p class="lede">That depends on the chip in the light. This page flashes UPDI lights (attiny1616 and avr32dd20) through a serial UPDI adapter. Lights with attiny85 or attiny1634 use ISP and a USBasp: the page can back them up and identify their firmware over a USBasp (experimental), but flashing them still needs avrdude.</p>
       </div>
     </header>
     <main class="wrap prose">
@@ -27,8 +27,8 @@
         <tbody>
           <tr><td>attiny1616</td><td>UPDI</td><td class="yes">Yes</td></tr>
           <tr><td>avr32dd20</td><td>UPDI</td><td class="yes">Yes</td></tr>
-          <tr><td>attiny1634</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
-          <tr><td>attiny85</td><td>ISP</td><td class="no">No: download the hex and flash with a USBasp and avrdude</td></tr>
+          <tr><td>attiny1634</td><td>ISP</td><td class="no">Backup and identify with a USBasp (experimental); flash with avrdude</td></tr>
+          <tr><td>attiny85</td><td>ISP</td><td class="no">Backup and identify with a USBasp (experimental); flash with avrdude</td></tr>
         </tbody>
       </table>
 
@@ -67,9 +67,20 @@
       <p>This works for a quick test with dupont wires, but a pogo fixture for the pads is the hard part: pogo pins are difficult to solder even for experienced hands. For regular use, a ready-made adapter is worth it.</p>
       <p>A workable shortcut: trim a classic 4+2 pogo-pin kit (the D4v2-era ISP kit, see below) down to the three pins that land on the + − R pads, and wire it to the USB-serial adapter. The kit's silkscreen then no longer matches, so mark the pins yourself.</p>
 
-      <h2>Not usable here: Hank / Emisar programming kits (USBasp)</h2>
-      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI, and <strong class="no">do not work with this page</strong>. Use them with avrdude for attiny85 and attiny1634 lights:</p>
+      <h2 id="usbasp">ISP lights: Hank / Emisar programming kits (USBasp)</h2>
+      <p>The classic Hank and Emisar programming kits are passive adapters onto a USBasp: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards (still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>). They speak ISP, not UPDI: they are for attiny85 and attiny1634 lights and <strong class="no">cannot flash UPDI lights</strong>. A serial UPDI adapter in turn cannot flash ISP lights.</p>
+      <p><span class="tag">experimental</span> With "USBasp (ISP)" this page connects to the USBasp in the browser (WebUSB: Chrome or Edge), reads the backup (flash, EEPROM, fuses, lock bits, as a ZIP) and identifies the firmware. Flashing ISP lights is not possible in the browser yet; flash them with avrdude:</p>
 <pre>avrdude -c usbasp -p t1634 -e -U flash:w:anduril.rYYYY-MM-DD.&lt;name&gt;.hex</pre>
+      <p>Battery out, as for every light: the USBasp powers the driver. ISP chips have no serial number, so a light cannot be recognised: its backups are kept in the browser by model (all lights of a model in one entry, which cannot be named). A backup without a model number in its flash is only offered as ZIP.</p>
+      <h3>Browser access to the USBasp</h3>
+      <ul>
+        <li><strong>Windows:</strong> the USBasp needs the WinUSB driver, or the browser does not list it. Install it once with <a href="https://zadig.akeo.ie/">Zadig</a>: Options → List All Devices, choose USBasp, choose WinUSB, Install. avrdude 7 or newer keeps working with WinUSB; avrdude 6 needs libusb-win32 and stops working.</li>
+        <li><strong>Linux:</strong> allow access with a udev rule, e.g. in <code>/etc/udev/rules.d/50-usbasp.rules</code>, then replug the USBasp:
+<pre>SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", MODE="0660", TAG+="uaccess"</pre></li>
+        <li><strong>macOS:</strong> no driver needed.</li>
+        <li>Only one program can use the USBasp at a time: close avrdude, or the page's tab, before using the other.</li>
+        <li>"The light does not answer": press the pogo adapter on flat and steady and try again; check that the battery is out.</li>
+      </ul>
 
       <h2>If connecting fails</h2>
       <ul>

@@ -60,6 +60,20 @@ export function librarySuite(name: string, create: () => Promise<BackupLibrary>)
       await expect(lib.put({ backup: await makeBackup({ serial: null }) })).rejects.toThrow(/not identified/);
       expect(await lib.chips()).toEqual([]);
     });
+
+    it('groups an ISP backup (no serial number) by MCU and model number, without a name (D8)', async () => {
+      const lib = await create();
+      const r = await lib.put({ backup: await makeBackup({ mcu: 'attiny1634', signature: '1E 94 12', serial: null, modelNumber: '0113', versionString: '202112130113' }), chipName: 'ignored' });
+      expect(r.chip).toMatchObject({ chipId: 'attiny1634:model-0113', serial: null, modelNumber: '0113', name: null });
+      await lib.put({ backup: await makeBackup({ mcu: 'attiny1634', signature: '1E 94 12', serial: null, modelNumber: '0113', versionString: '202112130113' }, { eeprom: new Uint8Array(64).fill(3) }) });
+      expect(await lib.states('attiny1634:model-0113')).toHaveLength(2);
+      await expect(lib.rename('attiny1634:model-0113', 'D4v2')).rejects.toThrow(/cannot be named/);
+    });
+
+    it('refuses an ISP backup without a model number', async () => {
+      const lib = await create();
+      await expect(lib.put({ backup: await makeBackup({ ...{ mcu: 'attiny1634', signature: '1E 94 12', serial: null, modelNumber: '0113', versionString: '202112130113' }, modelNumber: null }) })).rejects.toThrow(/no model number/);
+    });
   });
 
   describe(`${name}: names and deletion`, () => {

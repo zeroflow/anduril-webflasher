@@ -5,13 +5,18 @@
  * The workflow only sees the `BackupLibrary` interface. `MemoryLibrary` serves tests and
  * is the reference for `IdbLibrary` (library-idb.ts); both share the record logic here.
  */
-import { BACKUP_SECTIONS, buildBackupZip, contentId, type Backup, type BackupSection } from './backup';
+import { buildBackupZip, contentId, sectionsOf, type Backup, type BackupSection } from './backup';
+import { isIspMcu } from './mcu';
 
 export interface StoredChip {
-  /** `<mcu>:<serial>` */
+  /** `<mcu>:<serial>`, or `<mcu>:model-<model number>` for an ISP light (see `libraryKey`). */
   chipId: string;
   mcu: string;
-  serial: string;
+  /** Null for an ISP light: its MCU has no serial number, the entry groups by model. */
+  serial: string | null;
+  /** Model number the entry groups by; set only when `serial` is null. */
+  modelNumber?: string | null;
+  /** User's name; never set on a model group (it is not one light). */
   name: string | null;
   firstSeen: Date;
   lastSeen: Date;
@@ -32,7 +37,8 @@ export interface StoredState {
   modelNumber: string | null;
   versionString: string | null;
   flashEmpty: boolean;
-  sections: Record<BackupSection, StoredSection>;
+  /** The sections the backup has (UPDI: flash, EEPROM, fuses, user row). */
+  sections: Record<'flash' | 'eeprom' | 'fuses', StoredSection> & Partial<Record<'userrow' | 'lock', StoredSection>>;
 }
 
 export interface StoredBlob {
@@ -73,6 +79,8 @@ export interface BackupLibrary {
   deleteChip(chipId: string): Promise<void>;
 }
 
+export const MODEL_GROUP_NO_NAME = 'Backups grouped by model cannot be named: they may come from several lights.';
+
 export class LibraryError extends Error {
   constructor(message: string) {
     super(message);
@@ -83,6 +91,21 @@ export class LibraryError extends Error {
 export function chipIdFor(mcu: string, serial: string): string {
   return `${mcu}:${serial}`;
 }
+
+/**
+ * Library key of a backup (add-isp-usbasp D8): MCU plus serial number. An ISP MCU has no
+ * serial number, so its backups group by MCU plus the model number of the firmware read;
+ * without a model number (no version string, empty flash) nothing is stored. UPDI chips
+ * whose serial number could not be read are not stored either.
+ */
+export function libraryKey(b: { mcu: string; serial: string | null; modelNumber: string | null }): string | null {
+  if (b.serial) return chipIdFor(b.mcu, b.serial);
+  if (isIspMcu(b.mcu) && b.modelNumber) return `${b.mcu}:model-${b.modelNumber}`;
+  return null;
+}
+
+/** Whether an entry groups lights of one model instead of naming one chip. */
+export const isModelGroup = (c: Pick<StoredChip, 'serial'>): boolean => c.serial === null;
 
 const minDate = (a: Date, b: Date) => (a.getTime() <= b.getTime() ? a : b);
 const maxDate = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
@@ -100,11 +123,17 @@ export interface PreparedPut {
 
 export async function preparePut(input: PutInput): Promise<PreparedPut> {
   const b = input.backup;
-  if (!b.serial) throw new LibraryError('The chip is not identified (no serial number); its backup cannot be stored.');
-  const chipId = chipIdFor(b.mcu, b.serial);
+  const chipId = libraryKey(b);
+  if (!chipId) {
+    throw new LibraryError(b.serial || !isIspMcu(b.mcu)
+      ? 'The chip is not identified (no serial number); its backup cannot be stored.'
+      : 'The light has no serial number and no model number was found in its flash; its backup cannot be stored.');
+  }
+  const group = !b.serial;
   const firstSeen = input.firstSeen ?? b.createdAt;
   const lastSeen = input.lastSeen ?? b.createdAt;
-  const sha = Object.fromEntries(BACKUP_SECTIONS.map((s) => [s, b.sections[s].sha256])) as Record<BackupSection, string>;
+  const present = sectionsOf(b.sections);
+  const sha = Object.fromEntries(present.map((s) => [s, b.sections[s]!.sha256])) as Partial<Record<BackupSection, string>>;
   const state: StoredState = {
     chipId,
     contentId: await contentId(sha),
@@ -114,15 +143,15 @@ export async function preparePut(input: PutInput): Promise<PreparedPut> {
     modelNumber: b.modelNumber,
     versionString: b.versionString,
     flashEmpty: b.flashEmpty,
-    sections: Object.fromEntries(BACKUP_SECTIONS.map((s) => [s, { address: b.sections[s].address, size: b.sections[s].data.length, sha256: sha[s] }])) as StoredState['sections'],
+    sections: Object.fromEntries(present.map((s) => [s, { address: b.sections[s]!.address, size: b.sections[s]!.data.length, sha256: sha[s]! }])) as StoredState['sections'],
   };
-  const chipName = input.chipName?.trim() || null;
+  const chipName = group ? null : input.chipName?.trim() || null;
   const chip: StoredChip = {
-    chipId, mcu: b.mcu, serial: b.serial, name: chipName,
+    chipId, mcu: b.mcu, serial: b.serial, ...(group ? { modelNumber: b.modelNumber } : {}), name: chipName,
     firstSeen: minDate(input.chipFirstSeen ?? firstSeen, firstSeen),
     lastSeen: maxDate(input.chipLastSeen ?? lastSeen, lastSeen),
   };
-  const blobs = BACKUP_SECTIONS.map((s) => ({ sha256: sha[s], data: b.sections[s].data }));
+  const blobs = present.map((s) => ({ sha256: sha[s]!, data: b.sections[s]!.data }));
   return { chipId, chip, state, blobs, chipName };
 }
 
@@ -147,15 +176,15 @@ export function stateKey(chipId: string, contentId: string): string {
 /** SHA-256 values of all sections a list of states refers to. */
 export function referencedBlobs(states: Iterable<StoredState>): Set<string> {
   const out = new Set<string>();
-  for (const st of states) for (const s of BACKUP_SECTIONS) out.add(st.sections[s].sha256);
+  for (const st of states) for (const s of sectionsOf(st.sections)) out.add(st.sections[s]!.sha256);
   return out;
 }
 
 /** Rebuild a full backup from a stored state (for download and restore). */
 export async function loadBackup(lib: BackupLibrary, chip: StoredChip, state: StoredState): Promise<Backup> {
   const sections = {} as Backup['sections'];
-  for (const s of BACKUP_SECTIONS) {
-    const m = state.sections[s];
+  for (const s of sectionsOf(state.sections)) {
+    const m = state.sections[s]!;
     const data = await lib.blob(m.sha256);
     if (!data) throw new LibraryError(`The stored ${s} data of this state is missing.`);
     sections[s] = { address: m.address, data, sha256: m.sha256 };
@@ -223,6 +252,7 @@ export class MemoryLibrary implements BackupLibrary {
   async rename(chipId: string, name: string | null): Promise<void> {
     const c = this.chipsById.get(chipId);
     if (!c) throw new LibraryError('This chip is not stored.');
+    if (isModelGroup(c)) throw new LibraryError(MODEL_GROUP_NO_NAME);
     this.chipsById.set(chipId, { ...c, name: name?.trim() || null });
   }
 

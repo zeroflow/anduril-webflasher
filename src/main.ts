@@ -1,11 +1,13 @@
 import '@fontsource-variable/archivo/wdth.css';
 import './ui/styles.css';
 import type { ReleaseIndex, ReleaseManifest } from './lib/manifest';
-import { Workflow, chipIdOf } from './workflow/machine';
+import { Workflow, chipIdOf, protocolOf } from './workflow/machine';
 import { IdbLibrary } from './lib/library-idb';
 import { LibraryStore } from './lib/library-store';
 import { storagePersistence } from './lib/persistence';
-import { requestUpdiProgrammer, webSerialSupported } from './workflow/updi-programmer';
+import { webSerialSupported } from './workflow/updi-programmer';
+import { browserPlatform, webUsb } from './workflow/usbasp-programmer';
+import { grantedAdapters, openAdapter, singleGranted, type AdapterEnv } from './workflow/adapter';
 import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
 import { OverviewModel } from './ui/overview-model';
@@ -20,12 +22,19 @@ mountThemeControl($('theme'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;
+const usbSupported = webUsb() !== null;
+// The device the user picks decides the protocol (add-isp-usbasp design D1).
+const adapters: AdapterEnv = {
+  serial: webSerialSupported() ? navigator.serial : null,
+  usb: webUsb(),
+  platform: browserPlatform(),
+};
 // Backup library in IndexedDB, shared by the wizard and the overview (one store per page);
 // a rejected open is reported by each view when it uses the library.
 const library = new LibraryStore(IdbLibrary.open());
 const persistence = storagePersistence();
 const wf = new Workflow({
-  programmer: fake ?? (() => requestUpdiProgrammer()),
+  programmer: fake ?? ((choice) => openAdapter(choice ?? 'auto', adapters)),
   loadHex: loadHexImage,
   autoBackup: true,
   library,
@@ -36,7 +45,18 @@ function showError(message: string): void {
   wf.notify(message);
 }
 
-new WizardView($('wizard'), wf, { serialSupported, onError: showError });
+const wizard = new WizardView($('wizard'), wf, {
+  serialSupported,
+  usbSupported,
+  platform: adapters.platform,
+  onError: showError,
+  grantedAdapter: fake ? undefined : async () => singleGranted(await grantedAdapters(adapters))?.kind ?? null,
+});
+// Plugging a granted adapter in or out changes whether "connect" can skip the chooser.
+for (const target of [adapters.usb, adapters.serial] as unknown as (EventTarget | null)[]) {
+  target?.addEventListener?.('connect', () => void wizard.refreshGranted());
+  target?.addEventListener?.('disconnect', () => void wizard.refreshGranted());
+}
 
 // Overview of all stored lights: works without a connection and without Web Serial.
 const overview = new OverviewModel(library, persistence);
@@ -47,10 +67,11 @@ wf.subscribe((s) => {
   if (!s.device) return overview.setConnected(null);
   const id = s.identification;
   const suggestedName = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}` : s.backup?.modelNumber ?? null;
-  overview.setConnected(chipIdOf(s.device), {
+  overview.setConnected(chipIdOf(s.device, s.backup?.modelNumber ?? null), {
     suggestedName,
     canRestore: !wf.busy() && ['ready', 'failed', 'verified'].includes(s.phase.name),
     current: s.library?.current ?? null,
+    readOnly: protocolOf(s.device) === 'isp',
   });
 });
 
@@ -84,6 +105,7 @@ async function selectRelease(index: ReleaseIndex, tag: string): Promise<void> {
   }
   catalog.setManifest(m);
   wf.setManifest(m);
+  overview.setModels(m.entries);
   $('release-links').innerHTML = html`<a href="${m.source.release}">Release notes</a>
     <a href="${m.source.tree}">Source</a>
     <a href="${releaseDir(m)}/${m.source.license}">License (GPL-3.0)</a>`.html;

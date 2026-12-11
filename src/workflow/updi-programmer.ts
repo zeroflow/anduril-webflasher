@@ -3,7 +3,8 @@
  * Uses only public UpdiApplication methods; see vendor/webupdi/UPSTREAM.md.
  */
 import { UpdiApplication } from '../../vendor/webupdi/serialupdi/application';
-import { SIGROW_ADDRESS } from './memory-map';
+import type { Mcu } from '../lib/mcu';
+import { MEMORY_MAPS, regionOf, SIGROW_ADDRESS, type Section } from './memory-map';
 import { NoDeviceError, type ConnectResult, type Programmer } from './programmer';
 
 const NVMCTRL_ADDRESS = 0x1000;
@@ -18,6 +19,7 @@ export interface UpdiOptions {
 }
 
 export class UpdiProgrammer implements Programmer {
+  readonly protocol = 'updi' as const;
   private app: UpdiApplication | null = null;
 
   constructor(private port: SerialPort, private opts: UpdiOptions = {}) {}
@@ -55,13 +57,24 @@ export class UpdiProgrammer implements Programmer {
     } catch (e) {
       // A locked part refuses NVM programming mode and keeps LOCKSTATUS set.
       const unlocked = await app.waitUnlocked(50).catch(() => true);
-      if (!unlocked) return { family: sib.family, nvm: sib.NVM, locked: true, signature: null };
+      if (!unlocked) return { protocol: 'updi', family: sib.family, nvm: sib.NVM, locked: true, signature: null };
       throw e;
     }
     const signature = await app.readData(SIGROW_ADDRESS, 3);
-    return { family: sib.family, nvm: sib.NVM, locked: false, signature };
+    return { protocol: 'updi', family: sib.family, nvm: sib.NVM, locked: false, signature };
   }
 
+  /** A section maps to its data-space address (same reads on the wire as before add-isp-usbasp). */
+  async readSection(section: Section, mcu: Mcu, offset: number, size: number): Promise<Uint8Array> {
+    return this.read(regionOf(MEMORY_MAPS[mcu], section).address + offset, size);
+  }
+
+  async readSerial(mcu: Mcu): Promise<Uint8Array | null> {
+    const r = MEMORY_MAPS[mcu].serial;
+    return r ? this.read(r.address, r.size) : null;
+  }
+
+  /** Read `size` bytes from data space. */
   async read(address: number, size: number): Promise<Uint8Array> {
     const out = new Uint8Array(size);
     for (let off = 0; off < size; off += MAX_READ) {
@@ -109,9 +122,4 @@ export class UpdiProgrammer implements Programmer {
 
 export function webSerialSupported(): boolean {
   return typeof navigator !== 'undefined' && 'serial' in navigator;
-}
-
-export async function requestUpdiProgrammer(opts?: UpdiOptions): Promise<UpdiProgrammer> {
-  const port = await navigator.serial.requestPort();
-  return new UpdiProgrammer(port, opts);
 }

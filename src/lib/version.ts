@@ -8,6 +8,12 @@
  * ASCII characters that follow `9` (`sed 'y/abcdefABCDEF/:;<=>?:;<=>?/'`), so the
  * model `1632dd20` is stored as `1632==20`. Those characters are accepted here and
  * decoded back, so the reported model number equals the one in `MODELS`.
+ *
+ * Older Anduril builds (seen on a 2021 Emisar D4v2, attiny1634) store the version as
+ * `VERSION_NUMBER MODEL_NUMBER` without a dot: `202112130113` is build 2021-12-13 of model
+ * 0113 (change add-isp-usbasp, design D7). Twelve digits match by accident more easily, so
+ * such a string counts only with a valid date and a model the caller knows (`isKnownModel`),
+ * and only when no dotted string was found.
  */
 
 export interface VersionInfo {
@@ -20,6 +26,8 @@ export interface VersionInfo {
   /** Development suffix such as `+158#1`, if present. */
   devSuffix?: string;
   isDevBuild: boolean;
+  /** Found in the legacy `<YYYYMMDD><model>` form. */
+  legacy?: boolean;
 }
 
 export type VersionResult =
@@ -34,6 +42,13 @@ const VERSION_RE = new RegExp(
   `(?<![${MODEL_CHARS}])([0-9][${MODEL_CHARS}]{3,7})\\.(\\d{4}-\\d{2}-\\d{2})(\\+\\d+#\\d+)?`,
   'g',
 );
+
+const LEGACY_RE = /(?<!\d)(\d{4})(\d{2})(\d{2})(\d{4})(?!\d)/g;
+
+function isValidDate(y: number, m: number, d: number): boolean {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
 
 const ENCODED_HEX = ':;<=>?';
 
@@ -60,7 +75,11 @@ export function isErased(bytes: Uint8Array): boolean {
   return bytes.every((b) => b === 0xff);
 }
 
-export function extractVersion(flash: Uint8Array): VersionResult {
+/**
+ * Version strings in a flash image. `isKnownModel` enables the legacy form: without it
+ * (no release loaded) legacy strings are not reported.
+ */
+export function extractVersion(flash: Uint8Array, isKnownModel?: (modelNumber: string) => boolean): VersionResult {
   if (flash.length > 0 && isErased(flash)) return { status: 'empty', candidates: [] };
   const text = bytesToLatin1(flash);
   const seen = new Map<string, VersionInfo>();
@@ -75,6 +94,13 @@ export function extractVersion(flash: Uint8Array): VersionResult {
     };
     if (m[3]) info.devSuffix = m[3];
     seen.set(raw, info);
+  }
+  if (seen.size === 0 && isKnownModel) {
+    for (const m of text.matchAll(LEGACY_RE)) {
+      const [raw, y, mo, d, model] = m;
+      if (seen.has(raw) || !isValidDate(+y, +mo, +d) || !isKnownModel(model)) continue;
+      seen.set(raw, { raw, modelNumber: model, buildDate: `${y}-${mo}-${d}`, isDevBuild: false, legacy: true });
+    }
   }
   const candidates = [...seen.values()];
   if (candidates.length === 0) return { status: 'none', candidates: [] };

@@ -85,7 +85,7 @@ describe('workflow: normal update', () => {
     expect(b.sections.flash.data).toHaveLength(0x8000);
     expect(b.sections.eeprom.data.subarray(0, 3)).toEqual(new Uint8Array([9, 8, 7]));
     expect(b.sections.fuses.data).toHaveLength(16);
-    expect(b.sections.userrow.data).toHaveLength(32);
+    expect(b.sections.userrow!.data).toHaveLength(32);
     expect(b.sections.flash.sha256).toMatch(/^[0-9a-f]{64}$/);
     const zip = buildBackupZip(b);
     expect(zip.name).toBe('0453_avr32dd20_20261206-210509.zip');

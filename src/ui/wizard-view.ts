@@ -1,10 +1,13 @@
-import { BACKUP_SECTIONS, buildBackupZip, type Backup } from '../lib/backup';
+import { buildBackupZip, sectionsOf, type Backup } from '../lib/backup';
 import { isExperimentalMcu } from '../lib/mcu';
 import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
 import type { Identification } from '../workflow/identify';
 import { MEMORY_MAPS } from '../workflow/memory-map';
-import { STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
+import { ISP_READ_ONLY, protocolOf, STEPS, type Phase, type State, type StepId, type Workflow } from '../workflow/machine';
+import type { AdapterChoice } from '../workflow/adapter';
+import { usbaspDriverNote } from '../workflow/usbasp-programmer';
+import { hexUrl } from './data';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
 
@@ -18,11 +21,18 @@ const STEP_TITLE: Record<StepId, string> = {
 };
 
 const NO_DEVICE_CAUSES = [
-  'The adapter is not a serial UPDI adapter (USBasp kits do not work here).',
+  'The adapter is not a serial UPDI adapter. A USBasp is for ISP lights (attiny85, attiny1634): use "USBasp (ISP)".',
   'UPDI, GND or the series resistor is not connected; check the wiring.',
   'The driver has no power: with the battery out, the adapter supplies it through the VCC pin. Check that VCC touches its pad.',
   'The pogo pins do not touch the pads. Hold the adapter flat and steady.',
   'Another program (Arduino IDE, avrdude, a serial monitor) still has the port open.',
+];
+
+const ISP_NO_DEVICE_CAUSES = [
+  'The pogo pins do not touch the pads. Press the adapter on flat and steady, then try again.',
+  'The battery is still in, or the light is switched on. Remove the battery: the USBasp powers the driver.',
+  'The cable does not sit firmly in the USBasp or in the pogo adapter.',
+  'The light is a UPDI light (attiny1616, avr32dd20): use a serial UPDI adapter instead.',
 ];
 
 const HELP_LINK = html`<a href="hardware.html" target="_blank" rel="noopener">Which adapter do I need?</a>`;
@@ -43,6 +53,12 @@ function entryLabel(e: ManifestEntry): string {
 
 export interface WizardOptions {
   serialSupported: boolean;
+  /** WebUSB, for a USBasp (ISP lights). */
+  usbSupported?: boolean;
+  /** Browser platform, for the USBasp driver note. */
+  platform?: string;
+  /** The one granted, plugged-in adapter that "connect" reuses without a chooser (design D1). */
+  grantedAdapter?: () => Promise<'updi' | 'usbasp' | null>;
   /** Called with errors thrown by actions. */
   onError(message: string): void;
 }
@@ -67,6 +83,10 @@ export class WizardView {
   private restoreOpen = false;
   /** Open state of "flash a different model", kept across renders. */
   private otherOpen = false;
+  /** The adapter a "connect" reuses without a chooser; null: offer both adapter keys. */
+  private reuse: 'updi' | 'usbasp' | null = null;
+  /** The adapter of the last connect, for "try again" and "reconnect". */
+  private lastChoice: AdapterChoice | undefined;
 
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
     root.addEventListener('click', (ev) => {
@@ -92,6 +112,23 @@ export class WizardView {
       }
     });
     wf.subscribe((s) => this.render(s));
+    void this.refreshGranted();
+  }
+
+  /** Ask again which adapter is granted and plugged in (on start and on USB plug events). */
+  async refreshGranted(): Promise<void> {
+    const next = this.opts.grantedAdapter ? await this.opts.grantedAdapter().catch(() => null) : null;
+    if (next === this.reuse) return;
+    this.reuse = next;
+    this.render(this.wf.state);
+  }
+
+  private connect(choice: AdapterChoice | undefined): Promise<void> {
+    this.lastChoice = choice;
+    return this.run(async () => {
+      await this.wf.connect(choice);
+      await this.refreshGranted();
+    });
   }
 
   private async run(fn: () => Promise<void> | void): Promise<void> {
@@ -105,7 +142,10 @@ export class WizardView {
   private act(action: string): Promise<void> {
     const wf = this.wf;
     switch (action) {
-      case 'connect': return this.run(() => wf.connect());
+      case 'connect': return this.connect(this.lastChoice ?? (this.reuse ? 'auto' : undefined));
+      case 'connect-auto': return this.connect('auto');
+      case 'connect-updi': return this.connect('updi');
+      case 'connect-usbasp': return this.connect('usbasp');
       case 'start-over': return this.run(() => this.startOver());
       case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; return wf.startOver(); });
       case 'cancel-start-over': return this.run(() => { this.confirmStartOver = false; this.render(wf.state); });
@@ -144,7 +184,7 @@ export class WizardView {
 
   /** Per-section checksums of the session backup, collapsed (design D9). */
   private checksums(b: Backup): Raw {
-    const sections = Object.fromEntries(BACKUP_SECTIONS.map((sec) => [sec, b.sections[sec]]));
+    const sections = Object.fromEntries(sectionsOf(b.sections).map((sec) => [sec, b.sections[sec]!]));
     return checksumDetails(sections, 'checksums of this backup', 'SHA-256 of each file in the backup ZIP; compare them with a later read.');
   }
 
@@ -197,12 +237,13 @@ export class WizardView {
             : p.name === 'locked' ? 'locked'
               : p.name === 'failed' && p.kind === 'connection' ? 'lost'
                 : 'connected';
-    const i: StatusLineInput = { link, busy: this.wf.busy() };
+    const i: StatusLineInput = { link, busy: this.wf.busy(), protocol: s.device ? protocolOf(s.device) : undefined };
+    const isp = !!s.device && protocolOf(s.device) === 'isp';
     if (s.backup) {
       i.zipSaved = s.zipSaved;
       i.backup = keptInBrowser(s)
-        ? { kept: true, unchanged: s.library?.stored === 'updated' }
-        : { kept: false, word: s.device?.serial === null ? 'not kept in this browser (no serial number)' : 'not kept in this browser' };
+        ? { kept: true, unchanged: s.library?.stored === 'updated', byModel: isp }
+        : { kept: false, word: isp && !s.backup.modelNumber ? 'not kept in this browser (no serial or model number)' : 'not kept in this browser' };
     } else if (s.lockedPath) {
       i.backup = { kept: false, word: 'no backup: the locked light was erased' };
     }
@@ -219,26 +260,28 @@ export class WizardView {
 
   private body(s: State): Raw {
     const p = s.phase;
-    if (!this.opts.serialSupported) {
+    if (!this.opts.serialSupported && !this.opts.usbSupported) {
       return html`<h3>Flashing needs a browser with Web Serial (e.g. Chrome, Edge, recent Firefox)</h3>
         <p>This browser has no Web Serial, so it cannot talk to the light. The catalog below works in any browser: download a hex there and flash it with avrdude.</p>`;
     }
     switch (p.name) {
       case 'disconnected':
-        return html`<h3 data-focus>Connect the light</h3>
-          <p>Remove the battery: the programming pads are usually on the driver in the head, and the adapter powers the driver through its VCC pin. Plug in the UPDI adapter and place it on the pads. ${HELP_LINK}</p>
-          <p class="actions">${key('choose serial port and connect', 'connect', 'primary')}</p>`;
+        return this.connectStep();
       case 'connecting':
-        return html`<h3 data-focus>Connecting…</h3><p>Choose the adapter's serial port in the browser dialog.</p>`;
+        return html`<h3 data-focus>Connecting…</h3><p>Choose the adapter in the browser dialog.</p>`;
       case 'no-device':
         return html`<h3 data-focus>No light found</h3><p>${p.error}</p><p>Likely causes:</p>
-          <ul>${NO_DEVICE_CAUSES.map((c) => html`<li>${c}</li>`)}</ul>
+          <ul>${(p.protocol === 'isp' ? ISP_NO_DEVICE_CAUSES : NO_DEVICE_CAUSES).map((c) => html`<li>${c}</li>`)}</ul>
           <p>${HELP_LINK}</p>
           <p class="actions">${key('try again', 'connect', 'primary')}</p>`;
       case 'unsupported':
         return html`<h3 data-focus>This chip is not supported</h3>
           <p>Signature <span class="num">${p.signature}</span>${p.deviceName ? html` (${p.deviceName})` : ''} does not belong to any light in the catalog. Nothing will be written.</p>`;
       case 'locked':
+        if (p.protocol === 'isp') {
+          return html`<h3 data-focus>The light is locked</h3>
+            <p>Its lock bits prevent reading memory, so <strong>no backup can be made</strong>. Unlocking erases flash and EEPROM; this page cannot unlock ISP lights yet. Nothing was written.</p>`;
+        }
         return html`<h3 data-focus>The light is locked</h3>
           <p>Its lock bits prevent reading memory (${p.family}, NVM P:${p.nvm}), so <strong>no backup can be made</strong>.
           Unlocking erases flash and EEPROM. After that you choose the model by hand and flash it.</p>
@@ -248,7 +291,7 @@ export class WizardView {
         return html`<h3 data-focus>Erasing…</h3><p>Do not remove the adapter.</p>`;
       case 'connected':
         return html`<h3 data-focus>Back up the light</h3>
-          <p class="hint">The page reads flash, EEPROM, fuses and user row and offers them as a ZIP. Flashing is enabled once the backup is complete.</p>
+          <p class="hint">The page reads ${s.device && protocolOf(s.device) === 'isp' ? 'flash, EEPROM, fuses and lock bits' : 'flash, EEPROM, fuses and user row'} and offers them as a ZIP. Flashing is enabled once the backup is complete.</p>
           <p class="actions">${key('read backup', 'backup', 'primary')}</p>`;
       case 'backing-up':
         return html`<h3>Reading backup…</h3>${progressBar(`reading ${p.section}`, p.progress.done, p.progress.total)}`;
@@ -264,8 +307,40 @@ export class WizardView {
         return html`${this.result(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
       case 'ready':
       case 'failed':
+        if (s.device && protocolOf(s.device) === 'isp') return html`${this.ispOffer(s)}${this.backupBlock(s)}`;
         return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
     }
+  }
+
+  /** First step: adapter keys (design D1/D6 of add-isp-usbasp). */
+  private connectStep(): Raw {
+    const serial = this.opts.serialSupported;
+    const usb = !!this.opts.usbSupported;
+    const one = this.reuse;
+    const keys = html`${serial ? key('UPDI adapter (serial)', 'connect-updi', one ? 'plain' : 'primary') : ''}
+      ${usb ? key('USBasp (ISP)', 'connect-usbasp', one || serial ? 'plain' : 'primary') : ''}`;
+    return html`<h3 data-focus>Connect the light</h3>
+      <p>Remove the battery: the programming pads are usually on the driver in the head, and the adapter powers the driver through its VCC pin. Place the adapter on the pads. ${HELP_LINK}</p>
+      <p class="hint">UPDI lights (attiny1616, avr32dd20) use a serial UPDI adapter; ISP lights (attiny85, attiny1634) use a USBasp such as the Hank kit.</p>
+      ${one ? html`<p class="actions">${key(one === 'usbasp' ? 'connect the USBasp' : 'connect the UPDI adapter', 'connect-auto', 'primary')}</p><p class="hint">Another adapter:</p>` : ''}
+      <p class="actions">${keys}</p>
+      ${usb
+        ? html`<p class="hint"><span class="tag">experimental</span> USBasp: reads and identifies ISP lights; flashing them still needs avrdude. ${usbaspDriverNote(this.opts.platform)}</p>`
+        : html`<p class="hint">ISP lights need a browser with WebUSB (for example Chrome or Edge) to use a USBasp.</p>`}`;
+  }
+
+  /** ISP light after the backup (stage 1): what is installed, the hex to download, no flashing. */
+  private ispOffer(s: State): Raw {
+    const id = s.identification;
+    const m = s.manifest;
+    const entry = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? id.entry : null;
+    return html`<section class="block" data-focus><h3>Firmware</h3>
+      ${id && id.kind === 'manual' ? this.identificationText(id, s) : ''}
+      ${id && id.kind === 'not-in-release' ? this.identificationText(id, s) : ''}
+      ${entry && m ? html`<p>Installed: ${entryLabel(entry)}, build ${id && 'version' in id ? id.version.buildDate : ''}. Release ${m.tag} has its hex:
+        <a href="${hexUrl(m, entry.file)}" download>${entry.file}</a></p>` : ''}
+      <p class="caution">${ISP_READ_ONLY} Example: <code>avrdude -c usbasp -p ${s.device!.mcu === 'attiny85' ? 't85' : 't1634'} -e -U flash:w:&lt;file&gt;.hex</code></p>
+    </section>`;
   }
 
   private stageBar(p: Extract<Phase, { name: 'flashing' }>): Raw {
@@ -277,7 +352,7 @@ export class WizardView {
   private reading(s: State): string {
     const p = s.phase;
     if (p.name === 'connecting') return 'connecting';
-    if (p.name === 'locked') return `locked ${p.family}`;
+    if (p.name === 'locked') return `locked ${p.family ?? s.device?.mcu ?? ''}`.trim();
     if (p.name === 'erasing') return 'erasing';
     if (p.name === 'unsupported') return `unsupported ${p.signature}`;
     return 'no device';
