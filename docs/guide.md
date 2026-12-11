@@ -6,6 +6,7 @@ wiring and power, see the [hardware help](https://zeroflow.github.io/anduril-web
 
 - [The update wizard](#the-update-wizard)
 - [Identifying the firmware](#identifying-the-firmware)
+- [Change a light's settings](#change-a-lights-settings)
 - [Backups in this browser](#backups-in-this-browser)
 - [Backup ZIP format](#backup-zip-format)
 - [Export and import](#export-and-import)
@@ -24,7 +25,8 @@ identify, choose firmware, flash, verify.
 4. **Choose firmware:** the page offers the matching hex from the official release and says
    whether it is newer.
 5. **Flash** it: chip erase, then write. The light's settings (EEPROM) are reset to the
-   firmware defaults.
+   firmware defaults. To change settings without flashing, see
+   [Change a light's settings](#change-a-lights-settings).
 6. **Verify** by reading the flash back and comparing.
 
 Safety rules: flashing a different model needs an explicit confirmation, a hex for another
@@ -48,6 +50,49 @@ The Anduril version string in the flash (`MMMM.YYYY-MM-DD`, e.g. `0453.2026-10-2
 the model number and the build date. These are cross-checked against the chip's signature.
 The catalog lists every hex of each ingested release with model number, MCU and name from
 the release's `MODELS` file.
+
+## Change a light's settings
+
+Anduril keeps a light's settings (ramp floors and ceilings, thermal limit, aux LED modes,
+channel modes, …) in EEPROM. After the backup, **Settings of this light**, folded away
+below the flash step, shows them and lets you change them without the button UI. Only the
+settings are written: the firmware stays as it is.
+
+**What is shown.** The page compares the flash from the backup byte for byte with every
+release hex it knows. If one matches and its settings layout is known, the section names
+that firmware and release and lists every setting by the firmware's own name (for example
+`ramp_ceils[0]`), one row per value, with the value on the light and a field for the new
+one. If the light never saved its settings, it runs on its firmware's defaults: the page
+shows those and says so.
+
+Values are only checked against their type (0 to 255, −128 to 127 or 0 to 65535); a value
+outside it is marked and must be corrected. The light's own limits are not checked yet.
+
+**Writing.** "review changes" lists every change as `name: old → new`; "write settings"
+writes only after that confirmation, and "cancel" keeps the edits. Only the changed bytes
+are written. On a light that never saved its settings, the page writes all of them, with
+the defaults for the rest, and the marker that tells Anduril they are saved last. Then
+it reads the EEPROM back and compares it. If that succeeds, the page shows the new values
+as the light's settings; the light starts with them once it is disconnected. Reconnecting
+the light discards edits that were not written. After a flash, the section disappears until
+the next backup.
+
+**The backup keeps the old settings.** Writing needs the backup read in this session, and
+that backup stays as it was: in this browser, or as a ZIP you save. If the read-back
+differs or the connection is lost, the page names the first differing setting and asks you
+to reconnect; the backup from before the write still holds the old settings. If it is not
+kept in this browser, save it as a ZIP before reconnecting.
+
+**Read-only lights.** When the flash is not exactly a release hex the page knows (most
+lights from the factory, your own builds, older releases whose build could not be
+reproduced), the page cannot know where each setting sits in EEPROM, and a value could land
+on the wrong byte. It then shows the raw EEPROM read-only, says why, and offers **Report
+this build on GitHub**. The link opens GitHub's issue form with the MCU, model number,
+version string, the flash checksum and the EEPROM bytes filled in; nothing is sent until you
+submit it there. Locked and empty lights show no settings.
+
+ISP lights (attiny85, attiny1634) show their settings read-only for now: writing EEPROM
+through a USBasp has not been tested on hardware yet.
 
 ## Backups in this browser
 

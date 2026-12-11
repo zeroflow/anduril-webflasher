@@ -9,11 +9,37 @@
  * ISP lights behind a USBasp: `?fake=attiny85` or `?fake=attiny1634` (no serial number;
  * `locked` sets a read-protecting lock byte, `absent` a target that does not answer).
  * A version string may also be given whole: `version=202112130113` (legacy form).
+ *
+ * Settings editor (add-eeprom-editor 5.4): `hex=<entry name>` loads that catalog hex as the
+ * flash (`release=<tag>`, default the newest release), so the light matches a release build:
+ * `?fake=avr32dd20&hex=hank-lume-x1`. `unknown` flips one flash byte after the hex (same
+ * version string, other build: read-only). `settings=saved` puts the marker and the build's
+ * defaults into the EEPROM; without it the light runs on its defaults (first write).
  */
 import { isIspMcu, type Mcu } from './lib/mcu';
 import { MEMORY_MAPS } from './workflow/memory-map';
 import { FakeProgrammer, serialBytes } from './workflow/fake-programmer';
 import type { Programmer } from './workflow/programmer';
+import { loadHexImage, loadIndex, loadLayout, loadManifest } from './ui/data';
+import { defaultsOf } from './lib/settings';
+
+/** Flash and EEPROM of a light that runs a catalog hex (`hex=`, `release=`, `unknown`, `settings=saved`). */
+async function catalogLight(q: URLSearchParams, mcu: Mcu): Promise<{ flash: Uint8Array; eeprom: Uint8Array }> {
+  const index = await loadIndex();
+  const rel = index.releases.find((r) => r.tag === q.get('release')) ?? index.releases[0]; // newest first
+  const m = await loadManifest(rel.manifest);
+  const entry = m.entries.find((e) => e.name === q.get('hex') && e.mcu === mcu);
+  if (!entry) throw new Error(`fake: no ${mcu} entry "${q.get('hex')}" in ${m.tag}`);
+  const flash = (await loadHexImage(entry, m)).slice();
+  if (q.has('unknown')) flash[flash.length - 1] ^= 0x01;
+  const eeprom = new Uint8Array(MEMORY_MAPS[mcu].regions.eeprom.size).fill(0xff);
+  if (q.get('settings') === 'saved' && entry.layout) {
+    const layout = await loadLayout(m, entry.layout);
+    eeprom[layout.eepStart] = layout.marker;
+    eeprom.set(defaultsOf(layout), layout.eepStart + 1);
+  }
+  return { flash, eeprom };
+}
 
 export function fakeProgrammerFromUrl(search: string): (() => Promise<Programmer>) | null {
   const q = new URLSearchParams(search);
@@ -25,9 +51,11 @@ export function fakeProgrammerFromUrl(search: string): (() => Promise<Programmer
   const serials = isIspMcu(mcu) ? [] : [q.get('serial'), q.get('serial2')].filter((s): s is string => s !== null);
   let device: FakeProgrammer | null = null;
   let connects = 0;
+  const fromCatalog = q.get('hex') ? catalogLight(q, mcu) : null;
   return async () => {
     const serial = serials.length ? serials[connects++ % serials.length] : undefined;
-    const next = new FakeProgrammer({ mcu, flash, locked: q.has('locked'), absent: q.has('absent'), eeprom: q.get('eeprom') ? serialBytes(q.get('eeprom')!) : new Uint8Array([1, 2, 3]) });
+    const light = fromCatalog ? await fromCatalog : { flash, eeprom: q.get('eeprom') ? serialBytes(q.get('eeprom')!) : new Uint8Array([1, 2, 3]) };
+    const next = new FakeProgrammer({ mcu, flash: light.flash, locked: q.has('locked'), absent: q.has('absent'), eeprom: light.eeprom });
     if (device) (next as unknown as { mem: Map<number, number> }).mem = device.mem;
     if (serial !== undefined) next.setSerial(serial);
     if (q.has('failwrite')) next.failWriteAfter = 20;

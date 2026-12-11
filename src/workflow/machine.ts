@@ -305,7 +305,8 @@ export class Workflow {
     let active: StepId;
     if (['disconnected', 'connecting', 'no-device', 'unsupported', 'locked', 'erasing'].includes(p)) active = 'connect';
     else if (p === 'connected' || p === 'backing-up' || p === 'backup-failed') active = this.s.lockedPath ? 'offer' : 'backup';
-    else if (p === 'ready') active = this.s.selected ? 'flash' : this.s.identification || this.s.lockedPath ? 'offer' : 'identify';
+    // A settings write is not an update step: the steps stay where the update path stands.
+    else if (p === 'ready' || p === 'settings-writing' || p === 'settings-failed') active = this.s.selected ? 'flash' : this.s.identification || this.s.lockedPath ? 'offer' : 'identify';
     else if (p === 'flashing') active = this.s.phase.stage === 'verify' || this.s.phase.stage === 'fuses' ? 'verify' : 'flash';
     else if (p === 'failed') active = 'flash';
     else active = 'verify';

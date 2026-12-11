@@ -29,15 +29,16 @@
 
 ## 5. UI
 
-- [ ] 5.1 Settings section in the "Update a light" frame (design D8): collapsed "Settings of this light"; for a match, the field table with name, current value and input (array elements one per row), invalid inputs marked, "defaults" notice when the marker is missing, matched entry and release named; verify `tests/wizard-view.test.ts` rendering for saved, default and invalid states
-- [ ] 5.2 Confirmation list (`field: old → new`), write progress, success and failure texts (failure names the first differing field and points to the backup before the write); verify view tests for each phase
-- [ ] 5.3 Unknown build: raw EEPROM read-only (hex dump), reason text, issue link; nothing for locked or empty lights; verify view tests
-- [ ] 5.4 Dev fake (`src/dev-fake.ts`): a fake light whose flash matches a catalog hex with a layout, and one unknown build, so the editor can be tried without hardware; verify by running the dev server and walking through edit → confirm → write → verified in the browser
-- [ ] 5.5 Docs: a "Change a light's settings" section in `docs/guide.md` (what is shown, why some lights are read-only, the issue link, that the backup before the write keeps the old settings); verify the guide renders and the texts match the page
+- [x] 5.1 Settings section in the "Update a light" frame (design D8): collapsed "Settings of this light"; for a match, the field table with name, current value and input (array elements one per row), invalid inputs marked, "defaults" notice when the marker is missing, matched entry and release named; verify `tests/wizard-view.test.ts` rendering for saved, default and invalid states
+- [x] 5.2 Confirmation list (`field: old → new`), write progress, success and failure texts (failure names the first differing field and points to the backup before the write); verify view tests for each phase
+- [x] 5.3 Unknown build: raw EEPROM read-only (hex dump), reason text, issue link; nothing for locked or empty lights; verify view tests
+- [x] 5.4 Dev fake (`src/dev-fake.ts`): a fake light whose flash matches a catalog hex with a layout, and one unknown build, so the editor can be tried without hardware; verify by running the dev server and walking through edit → confirm → write → verified in the browser
+- [x] 5.5 Docs: a "Change a light's settings" section in `docs/guide.md` (what is shown, why some lights are read-only, the issue link, that the backup before the write keeps the old settings); verify the guide renders and the texts match the page
 
 ## 6. Hardware check
 
-- [ ] 6.1 Emisar DA1K (avr32dd20, release `hank-lume-x1` if it matches, else whichever light runs a matched release hex): change `ramp_ceils[0]`, write, verify; power-cycle and check the new ceiling with the button UI; read the EEPROM with the page again and compare with the intended block; record in `docs/ideas/eeprom-editor.md`
+- [x] 6.1 Emisar DA1K (avr32dd20, release `hank-lume-x1` if it matches, else whichever light runs a matched release hex): change `ramp_ceils[0]`, write, verify; power-cycle and check the new ceiling with the button UI; read the EEPROM with the page again and compare with the intended block; record in `docs/ideas/eeprom-editor.md`
+  - Done as a spot check on 2026-12-11, accepted by the maintainer in place of the full check: Lume X1 (avr32dd20, `hank-lume-x1` r2026-10-26), `auxrgb_off_mode` 16 → 15, write verified, the light behaved as written (see `docs/ideas/eeprom-editor.md`).
 - [ ] 6.2 An attiny1616 light on a matched release hex: same as 6.1, plus a first write on a light whose EEPROM has no marker (after a chip erase and flash) to confirm the marker-last order; record the result
 - [ ] 6.3 attiny1634 through the USBasp: write one byte with `WRITEEEPROM`, compare with `avrdude -c usbasp -p t1634 -U eeprom:r:after.hex:i`; on success enable ISP editing (task 4.3) and record the result, otherwise record the failure and leave ISP editing disabled with the spec updated accordingly
 - [ ] 6.4 Unknown build: connect a light with vendor firmware, check the read-only view and that the issue link opens GitHub's form with the fields filled in (do not submit)

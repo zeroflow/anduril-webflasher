@@ -87,3 +87,23 @@ Open points:
 - Builds before a given release may use a different struct; each release is built at its
   own tag, so this is handled per release, but older releases need their own ingest run.
 - Build time and DFP download in the ingest workflow (cache `arch/dfp` as upstream does).
+
+## Hardware spot check (2026-12-11)
+
+First settings write on real hardware, with the editor of change add-eeprom-editor (dev
+instance, UPDI adapter):
+
+- **Light:** Lume X1 (avr32dd20). Its flash matched the release hex of `hank-lume-x1` in
+  r2026-10-26 byte for byte, so the editor offered the settings.
+- **Change:** `auxrgb_off_mode` 16 → 15. The page wrote it, read the EEPROM back and reported
+  the write as verified.
+- **On the light:** after disconnecting, the aux LEDs in Off changed from low red to off. That
+  is what 15 means: the byte is `(pattern << 4) + colour` (`ui/anduril/aux-leds.h`,
+  `auxrgb_cfg_byte`), so `0x10` is low (1) red (0) and `0x0F` is off (0) with colour 15.
+  The firmware read the new value at boot; the write landed on the right byte.
+- **Lesson for the UI phase:** a raw number hides this encoding (16 → 15 reads like "one
+  colour on", but it is "off"). Packed fields such as `auxrgb_off_mode` and
+  `auxrgb_lockout_mode` need pattern and colour as two choices.
+
+The maintainer accepted this spot check in place of the full check of task 6.1 (DA1K,
+`ramp_ceils[0]`, power cycle, second read with the page).

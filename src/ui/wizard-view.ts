@@ -9,6 +9,7 @@ import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
+import { settingsBlock } from './settings-view';
 
 const STEP_TITLE: Record<StepId, string> = {
   connect: 'connect',
@@ -83,6 +84,8 @@ export class WizardView {
   private restoreOpen = false;
   /** Open state of "flash a different model", kept across renders. */
   private otherOpen = false;
+  /** Open state of "Settings of this light", kept across renders. */
+  private settingsOpen = false;
   /** The adapter a "connect" reuses without a chooser; null: offer both adapter keys. */
   private reuse: 'updi' | 'usbasp' | null = null;
   /** The adapter of the last connect, for "try again" and "reconnect". */
@@ -98,7 +101,15 @@ export class WizardView {
       const d = ev.target as HTMLElement;
       if (d.id === 'restore-details') this.restoreOpen = (d as HTMLDetailsElement).open;
       if (d.id === 'other-model-details') this.otherOpen = (d as HTMLDetailsElement).open;
+      if (d.id === 'settings-details') this.settingsOpen = (d as HTMLDetailsElement).open;
     }, true);
+    // Settings inputs: every keystroke updates the edits; render gives the focus back.
+    root.addEventListener('input', (ev) => {
+      const t = ev.target as HTMLElement;
+      if (t instanceof HTMLInputElement && t.dataset.field !== undefined && t.dataset.element !== undefined) {
+        void this.run(() => this.wf.editSetting(Number(t.dataset.field), Number(t.dataset.element), t.value));
+      }
+    });
     root.addEventListener('change', (ev) => {
       const t = ev.target as HTMLElement;
       if (t instanceof HTMLSelectElement && t.id === 'manual-select') {
@@ -147,7 +158,7 @@ export class WizardView {
       case 'connect-updi': return this.connect('updi');
       case 'connect-usbasp': return this.connect('usbasp');
       case 'start-over': return this.run(() => this.startOver());
-      case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; return wf.startOver(); });
+      case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; this.settingsOpen = false; return wf.startOver(); });
       case 'cancel-start-over': return this.run(() => { this.confirmStartOver = false; this.render(wf.state); });
       case 'backup': return this.run(() => wf.backup());
       case 'download-backup': return this.run(() => this.downloadZip());
@@ -159,6 +170,10 @@ export class WizardView {
       case 'confirm-restore': return this.run(() => wf.confirmRestore());
       case 'cancel-restore': return this.run(() => wf.cancelRestore());
       case 'choose-again': return this.run(() => wf.chooseAgain());
+      case 'review-settings': return this.run(() => wf.reviewSettings());
+      case 'cancel-settings': return this.run(() => wf.cancelSettingsWrite());
+      case 'reset-settings': return this.run(() => wf.resetSettingsEdits());
+      case 'write-settings': return this.run(() => wf.writeSettings());
       default: return Promise.resolve();
     }
   }
@@ -179,6 +194,7 @@ export class WizardView {
     }
     this.restoreOpen = false;
     this.otherOpen = false;
+    this.settingsOpen = false;
     await this.wf.startOver();
   }
 
@@ -213,7 +229,20 @@ export class WizardView {
   }
 
   private render(s: State): void {
+    // Re-rendering replaces the inputs: keep the focused settings input and its caret.
+    const doc = typeof document === 'undefined' ? null : document;
+    const active = doc?.activeElement;
+    const focus = doc && active instanceof HTMLInputElement && active.id && this.root.contains(active)
+      ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+    const previous = this.lastPhase;
     this.root.innerHTML = this.markup(s);
+    if (focus) {
+      const el = doc!.getElementById(focus.id);
+      if (el instanceof HTMLInputElement && !el.disabled) {
+        el.focus({ preventScroll: true });
+        if (focus.start !== null) el.setSelectionRange(focus.start, focus.end);
+      }
+    }
     // Scroll rules (design D4): a new fault is brought into view; otherwise a phase change
     // brings the active step's content (its data-focus anchor) into view. Never on page load.
     const first = this.lastPhase === null;
@@ -223,6 +252,8 @@ export class WizardView {
     this.lastFault = s.notice?.level === 'fault' ? s.notice : null;
     if (first) return;
     if (newFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
+    // After a settings write the result is the settings section, not the update step.
+    else if (phaseChanged && previous === 'settings-writing' && s.phase.name === 'ready') revealIfHidden(this.root.querySelector('#settings-details'), 'top');
     else if (phaseChanged) revealIfHidden(this.root.querySelector('.panel [data-focus]'), 'top');
   }
 
@@ -235,7 +266,7 @@ export class WizardView {
         : p.name === 'no-device' ? 'no-light'
           : p.name === 'unsupported' ? 'unsupported'
             : p.name === 'locked' ? 'locked'
-              : p.name === 'failed' && p.kind === 'connection' ? 'lost'
+              : (p.name === 'failed' || p.name === 'settings-failed') && p.kind === 'connection' ? 'lost'
                 : 'connected';
     const i: StatusLineInput = { link, busy: this.wf.busy(), protocol: s.device ? protocolOf(s.device) : undefined };
     const isp = !!s.device && protocolOf(s.device) === 'isp';
@@ -303,7 +334,12 @@ export class WizardView {
         return html`${this.result(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
       case 'ready':
       case 'failed':
-        return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
+        return html`${this.result(s)}${this.offer(s, p.name === 'ready')}${this.flashBlock(s)}${settingsBlock(s, this.wf, this.settingsOpen)}${this.restoreBlock(s)}${this.backupBlock(s)}`;
+      case 'settings-writing':
+        return html`<h3 data-focus>Writing settings…</h3><p>Do not remove the adapter.</p>
+          ${p.stage === 'write' ? progressBar('writing settings', p.progress.done, p.progress.total) : html`<p class="progress-text">Reading the EEPROM back to compare…</p>`}`;
+      case 'settings-failed':
+        return html`${this.settingsFailed(s, p)}${this.backupBlock(s)}`;
     }
   }
 
@@ -497,6 +533,18 @@ export class WizardView {
     }
     const via = s.device && protocolOf(s.device) === 'isp' ? 'the USBasp' : 'UPDI';
     return html`<p>The light can still be reached over ${via}. ${kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>`;
+  }
+
+  /** A settings write that did not verify or lost the connection (add-eeprom-editor 5.2). */
+  private settingsFailed(s: State, p: Extract<Phase, { name: 'settings-failed' }>): Raw {
+    // Reconnecting reads a new backup; the one from before the write must not get lost.
+    const safe = s.zipSaved || keptInBrowser(s);
+    return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Settings write failed' : 'Writing settings was interrupted'}</h3>
+      <p>${p.error}</p>
+      <p>The settings on the light are now not known. Reconnect: the page reads a new backup and shows the settings as they are.
+        ${safe ? (keptInBrowser(s) ? 'The backup from before the write stays in this browser.' : 'The backup from before the write is in the ZIP you saved.')
+          : html`<strong>The backup from before the write is not kept in this browser.</strong> Save it as a ZIP first.`}</p>
+      <p class="actions">${safe ? '' : html`${key('save ZIP', 'download-backup', 'primary')} `}${key('reconnect', 'connect', safe ? 'primary' : 'plain')}</p></div>`;
   }
 
   private result(s: State): Raw {

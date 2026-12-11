@@ -3,6 +3,7 @@
  * Markup only; the wizard view routes its actions and input changes to the workflow.
  */
 import { hexDump } from '../lib/issue-link';
+import { isExperimentalMcu } from '../lib/mcu';
 import { elementLabel, typeRange, validate } from '../lib/settings';
 import type { SettingsState, State, Workflow } from '../workflow/machine';
 import { html, type Raw } from './dom';
@@ -21,10 +22,10 @@ export function settingsBlock(s: State, wf: Workflow, open: boolean): Raw {
   const st = s.settings;
   if (!st || s.phase.name !== 'ready') return html``;
   return html`<details class="block" id="settings-details" ${open || (st.kind === 'editable' && st.confirming) ? 'open' : ''}>
-    <summary>Settings of this light</summary>${body(st, wf)}</details>`;
+    <summary>Settings of this light</summary>${body(s, st, wf)}</details>`;
 }
 
-function body(st: SettingsState, wf: Workflow): Raw {
+function body(s: State, st: SettingsState, wf: Workflow): Raw {
   switch (st.kind) {
     case 'checking':
       return html`<p class="muted">Checking which firmware build the light runs…</p>`;
@@ -38,11 +39,12 @@ function body(st: SettingsState, wf: Workflow): Raw {
         <p class="hint">EEPROM, read-only (${st.eeprom.length} bytes):</p>
         <pre class="eeprom-dump num">${hexDump(st.eeprom)}</pre>`;
     case 'editable':
-      return editable(st, wf);
+      return editable(s, st, wf);
   }
 }
 
-function editable(st: Extract<SettingsState, { kind: 'editable' }>, wf: Workflow): Raw {
+function editable(s: State, st: Extract<SettingsState, { kind: 'editable' }>, wf: Workflow): Raw {
+  const experimental = !!s.device && isExperimentalMcu(s.device.mcu);
   const changes = wf.settingsChanges();
   const invalid = wf.editedValues() === null;
   const rows = st.layout.fields.flatMap((f, fi) => Array.from({ length: f.count }, (_, i) => {
@@ -67,8 +69,9 @@ function editable(st: Extract<SettingsState, { kind: 'editable' }>, wf: Workflow
   return html`<p>Firmware <strong>${st.entry.modelNumber} ${st.entry.name}</strong> from release ${st.release}: this build's settings are shown with the firmware's own names.
     Values are only checked against their type; the light's own limits are not checked yet.</p>
     ${st.saved ? '' : html`<p class="caution">No settings have been saved on this light yet: it runs on the defaults of its firmware, shown below. Writing saves all of them.</p>`}
-    ${st.readOnly ? html`<p class="caution"><span class="tag">experimental</span> ${st.readOnly}</p>` : ''}
-    <table class="states settings"><thead><tr><th scope="col">setting</th><th scope="col">on the light</th><th scope="col">new value</th></tr></thead>
+    ${st.readOnly ? html`<p class="caution"><span class="tag">experimental</span> ${st.readOnly}</p>`
+      : experimental ? html`<p class="caution"><span class="tag">experimental</span> Writing settings on ${s.device!.mcu} with this page has not yet been confirmed on many lights. Keep your backup.</p>` : ''}
+    <table class="settings-table"><thead><tr><th scope="col">setting</th><th scope="col">on the light</th><th scope="col">new value</th></tr></thead>
     <tbody>${rows}</tbody></table>
     ${confirm}
     ${st.confirming ? '' : html`<p class="actions">${key(changes.length ? `review ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : 'review changes', 'review-settings', 'primary', !!blocker)}

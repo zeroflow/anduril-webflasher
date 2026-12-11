@@ -12,7 +12,7 @@ import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
 import { OverviewModel } from './ui/overview-model';
 import { OverviewView } from './ui/overview-view';
-import { loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
+import { catalogSource, loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
 import { html } from './ui/dom';
 import { mountThemeControl } from './ui/theme';
 
@@ -39,6 +39,8 @@ const wf = new Workflow({
   autoBackup: true,
   library,
   persistence,
+  // Build match for the settings editor, across all ingested releases (add-eeprom-editor D4).
+  catalog: catalogSource(),
 });
 
 function showError(message: string): void {

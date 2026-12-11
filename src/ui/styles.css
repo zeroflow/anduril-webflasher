@@ -251,6 +251,16 @@ table.states { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
   .states .confirm-row td { display: block; }
   .states .confirm-row td::before { content: none; }
 }
+/* Settings of this light (add-eeprom-editor D8): one row per field element. */
+table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 0.5rem 0; }
+.settings-table th, .settings-table td { text-align: left; vertical-align: middle; padding: 0.25rem 1rem 0.25rem 0; border-bottom: 1px solid var(--frame); }
+.settings-table thead th { font-weight: 600; font-size: 0.875rem; color: var(--housing-muted); border-bottom: 1.5px solid var(--housing-ink); }
+.settings-table tbody th { font-weight: 400; }
+.settings-table input[type='text'] { min-height: 2.25rem; padding: 0.2rem 0.45rem; width: 6.5rem; }
+.settings-table tr.changed th code, .settings-table tr.changed input { border-color: var(--housing-ink); border-width: 2px; }
+.settings-table input[aria-invalid='true'] { border: 2px solid var(--lamp-fault); }
+.field-error { margin-left: 0.5rem; color: var(--fault-ink); font-size: 0.875rem; white-space: nowrap; }
+.eeprom-dump { background: var(--display-bg); color: var(--display-ink); border: 1px solid var(--frame); padding: 0.75rem 1rem; overflow-x: auto; line-height: 1.35; font-size: 0.8125rem; }
 /* Overview of all stored lights: one expandable row per light. The name is the row's
    heading; the facts sit below it in fixed columns that align across rows (D6). */
 .overview { background: var(--panel); border: 1px solid var(--frame); padding: 1rem 1.5rem; container-type: inline-size; }

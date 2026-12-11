@@ -7,7 +7,9 @@ import { AdapterError } from '../src/workflow/programmer';
 import { MemoryLibrary } from '../src/lib/library';
 import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import { parseIntelHex } from '../src/lib/ihex';
-import type { ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
+import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
+import type { CatalogSource } from '../src/lib/build-match';
+import { defaultsOf } from '../src/lib/settings';
 
 const ROOT = join(__dirname, '..', 'public');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
@@ -316,5 +318,136 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).toContain('data-action="decline-erase"');
     expect(out).not.toContain('NVM P:');
     expect(out).not.toContain('cannot unlock');
+  });
+});
+
+describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () => {
+  const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
+  const catalog: CatalogSource = {
+    index: async () => json<ReleaseIndex>('releases.json'),
+    manifest: async (p) => json<ReleaseManifest>(p),
+    hexImage: async (e, m) => parseIntelHex(readFileSync(join(ROOT, 'releases', m.tag, 'hex', e.file), 'utf8')).data,
+    layout: async (m, p) => json<EepromLayout>(`releases/${m.tag}/${p}`),
+  };
+  const LUME = manifest.entries.find((e) => e.name === 'hank-lume-x1')!;
+  const layout = json<EepromLayout>(`releases/${manifest.tag}/${LUME.layout}`);
+  const ceil = layout.fields.findIndex((f) => f.name === 'ramp_ceils');
+  const saved = () => {
+    const e = new Uint8Array(256).fill(0xff);
+    e[0] = 0xa5;
+    e.set(defaultsOf(layout), 1);
+    return e;
+  };
+  async function light(opts: FakeOptions, extra: Partial<WorkflowDeps> = {}) {
+    const t = setup({ mcu: 'avr32dd20', ...opts }, { catalog, ...extra });
+    await t.wf.connect();
+    await t.wf.backup();
+    return t;
+  }
+
+  it('shows the fields of a matched light with their saved values, collapsed, naming entry and release', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const out = t.out();
+    expect(out).toMatch(/<details class="block" id="settings-details"\s*>\s*<summary>Settings of this light<\/summary>/);
+    expect(out).toContain(`Firmware <strong>${LUME.modelNumber} hank-lume-x1</strong> from release r2026-10-26`);
+    expect(out).toMatch(/<code>ramp_ceils\[0\]<\/code><\/label><\/th>\s*<td class="num">130<\/td>/);
+    expect(out).toContain(`id="setting-${ceil}-2"`);
+    expect(out).not.toContain('No settings have been saved');
+    expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
+    // the settings come after the update step
+    expect(out.indexOf('<h3>Flash</h3>')).toBeLessThan(out.indexOf('settings-details'));
+  });
+
+  it('says the light runs on its defaults when the marker is missing', async () => {
+    const t = await light({ flash: hexOf(LUME) });
+    expect(t.out()).toContain('No settings have been saved on this light yet: it runs on the defaults of its firmware');
+  });
+
+  it('marks an out-of-range value invalid and blocks the review', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    t.wf.editSetting(ceil, 0, '300');
+    const out = t.out();
+    expect(out).toContain(`aria-invalid="true" aria-describedby="setting-${ceil}-0-err"`);
+    expect(out).toContain('<span class="field-error" id="setting-0-0-err">'.replace('0-0', `${ceil}-0`));
+    expect(out).toContain('0 to 255');
+    expect(out).toContain('Correct the marked values first.');
+    expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
+  });
+
+  it('lists the changes for confirmation, then shows progress and the verified result', async () => {
+    let release!: () => void;
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    t.wf.editSetting(ceil, 0, '120');
+    expect(t.out()).toMatch(/<tr class="changed">/);
+    expect(t.out()).toContain('review 1 change');
+    t.wf.reviewSettings();
+    const confirm = t.out();
+    expect(confirm).toMatch(/<details class="block" id="settings-details"\s*open/);
+    expect(confirm).toContain('Write 1 change to the light?');
+    expect(confirm).toContain('<li><code>ramp_ceils[0]</code>: <span class="num">130 → 120</span></li>');
+    expect(confirm).toContain('data-action="write-settings"');
+    expect(confirm).toContain('data-action="cancel-settings"');
+    // hold the read-back to see the writing phase
+    const prog = (t.wf as unknown as { prog: FakeProgrammer }).prog;
+    const readSection = prog.readSection.bind(prog);
+    prog.readSection = async (...a) => { await new Promise<void>((r) => { release = r; }); return readSection(...a); };
+    const done = t.wf.writeSettings();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.out()).toContain('Writing settings…');
+    expect(t.out()).toContain('Reading the EEPROM back to compare');
+    release();
+    await done;
+    const out = t.out();
+    expect(out).toContain('Settings written and verified (1 change)');
+    expect(out).toMatch(/<code>ramp_ceils\[0\]<\/code><\/label><\/th>\s*<td class="num">120<\/td>/);
+  });
+
+  it('names the first differing field after a failed verify and points to the backup', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    (t.wf as unknown as { prog: FakeProgrammer }).prog.corruptEepromWrites = true;
+    t.wf.editSetting(ceil, 0, '120');
+    t.wf.reviewSettings();
+    await t.wf.writeSettings();
+    const out = t.out();
+    expect(out).toContain('Settings write failed');
+    expect(out).toContain('first at ramp_ceils[0]');
+    expect(out).toContain('backup taken before');
+    expect(out).toContain('<strong>The backup from before the write is not kept in this browser.</strong>');
+    expect(out).toContain('data-action="download-backup"');
+    expect(out).toContain('data-action="connect"');
+    expect(out).not.toContain('settings-details');
+  });
+
+  it('reports an interrupted write as a lost link, and the kept backup when it is in the library', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() }, { library: new MemoryLibrary() });
+    (t.wf as unknown as { prog: FakeProgrammer }).prog.failEepromWriteAfter = 0;
+    t.wf.editSetting(ceil, 0, '120');
+    t.wf.reviewSettings();
+    await t.wf.writeSettings();
+    const out = t.out();
+    expect(out).toContain('Writing settings was interrupted');
+    expect(out).toContain('connection lost');
+    expect(out).toContain('The backup from before the write stays in this browser.');
+  });
+
+  it('shows an unknown build read-only with the reason, the issue link and the EEPROM dump', async () => {
+    const flash = hexOf(LUME).slice();
+    flash[0x2000] ^= 1;
+    const t = await light({ flash, eeprom: saved() });
+    const out = t.out();
+    expect(out).toContain('cannot be edited here: the page does not know its firmware build');
+    expect(out).toContain('not byte for byte one of the release hex files');
+    expect(out).toMatch(/<a href="https:\/\/github\.com\/zeroflow\/anduril-webflasher\/issues\/new\?[^"]+" target="_blank" rel="noopener">Report this build on GitHub<\/a>/);
+    expect(out).toContain('<pre class="eeprom-dump num">0000: A5 ');
+    expect(out).not.toContain('<input type="text" inputmode="numeric"');
+  });
+
+  it('shows no settings for an empty or a locked light', async () => {
+    const empty = await light({ flash: new Uint8Array(0x1000).fill(0xff) });
+    expect(empty.out()).not.toContain('Settings of this light');
+    const locked = setup({ mcu: 'avr32dd20', locked: true }, { catalog });
+    await locked.wf.connect();
+    expect(locked.out()).not.toContain('Settings of this light');
+    expect(locked.out()).not.toContain('issues/new');
   });
 });
