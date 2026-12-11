@@ -34,7 +34,9 @@ This change is phase 1: read, modify, write, on the firmware that is on the ligh
   says why it cannot edit it, and offers a link that opens a GitHub issue with model number, version
   string, MCU, flash checksum and the EEPROM bytes filled in.
 - **EEPROM write on both protocols.** UPDI (attiny1616, avr32dd20) through WebUPDI's existing NVM
-  EEPROM write, ISP (attiny85, attiny1634) through the USBasp EEPROM write request.
+  EEPROM write, ISP (attiny85, attiny1634) through the USBasp EEPROM write request. The USBasp
+  write is implemented but not confirmed on hardware, so ISP lights show their settings
+  read-only in this phase.
 - **Not in this change:** undo (restore the EEPROM from the backup before the edit), carrying
   settings across a firmware update, favourite settings, value ranges, readable labels, grouping and
   help texts. The rule that an update never restores EEPROM stays.

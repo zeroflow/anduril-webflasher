@@ -123,11 +123,17 @@ before the write holds the previous settings.
 - **WHEN** the read-back differs from the intended content
 - **THEN** the page names the first differing field and states that the previous settings are in the backup taken before the write
 
-### Requirement: Editing works on UPDI and ISP lights
-The system SHALL offer editing on every MCU the page reads: attiny1616 and avr32dd20 over UPDI,
-attiny85 and attiny1634 over a USBasp. On the experimental ISP MCUs the editor SHALL carry the same
-experimental marking as flashing.
+### Requirement: Editing works on UPDI lights; ISP lights are read-only
+The system SHALL offer editing on the UPDI MCUs, attiny1616 and avr32dd20. On the ISP MCUs,
+attiny85 and attiny1634 over a USBasp, it SHALL show the settings of a matched build read-only,
+marked experimental, and state that writing settings through a USBasp has not been tested on
+hardware. The USBasp EEPROM write is not confirmed on hardware, so it SHALL NOT be offered in this
+phase.
+
+#### Scenario: UPDI light
+- **WHEN** an avr32dd20 light whose flash matches a catalog hex with a layout is connected over UPDI
+- **THEN** its settings can be edited and written
 
 #### Scenario: ISP light
 - **WHEN** an attiny1634 light whose flash matches a catalog hex with a layout is connected through a USBasp
-- **THEN** its settings can be edited and written like those of a UPDI light, marked experimental
+- **THEN** its settings are shown by name, marked experimental, with no inputs that can be written and the reason stated

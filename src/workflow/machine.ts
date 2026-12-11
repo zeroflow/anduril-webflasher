@@ -112,8 +112,8 @@ export type Phase =
   | { name: 'settings-failed'; kind: 'verify' | 'connection'; error: string };
 
 /**
- * ISP settings writes wait for the hardware check of USBASP WRITEEEPROM (add-eeprom-editor task
- * 6.3); until then ISP lights show their settings read-only.
+ * ISP settings writes wait for a hardware check of USBASP WRITEEEPROM, which add-eeprom-editor
+ * closed without running (task 6.3); until one passes, ISP lights show their settings read-only.
  */
 export const ISP_SETTINGS_WRITE_ENABLED = false;
 export const ISP_SETTINGS_PENDING =

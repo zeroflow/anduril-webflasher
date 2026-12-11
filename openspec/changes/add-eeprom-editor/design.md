@@ -176,6 +176,8 @@ they stay read-only, as D1 intends.
   layout step leaves entries without layouts and does not fail the ingest.
 - [`USBASP_FUNC_WRITEEEPROM` behaves differently on clone firmware] → hardware check on the
   attiny1634 before ISP editing is enabled. Until it passes, editing is not offered on ISP MCUs.
+  The check was not run in this change (closed 2026-12-11), so ISP settings stay read-only
+  (`ISP_SETTINGS_WRITE_ENABLED = false`).
 - [The firmware reads EEPROM only at boot] → leaving programming mode resets the MCU on UPDI and ISP,
   so the light starts with the new settings. Confirmed by the hardware check in tasks.
 
