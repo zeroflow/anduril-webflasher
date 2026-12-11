@@ -11,7 +11,7 @@ import { parseIntelHex } from '../src/lib/ihex';
 import type { BuildFacts, EepromLayout, LayoutField, ManifestEntry, ReleaseManifest } from '../src/lib/manifest';
 import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { isIspMcu, isUpdiMcu } from '../src/lib/mcu';
-import { buildCommit, describeFallback } from './layout-lib';
+import { buildCommit, combineLayouts, describeFallback } from './layout-lib';
 import { fieldsWithoutMeaning } from '../src/lib/semantics';
 
 export const LAYOUT_IMAGE = 'anduril-layout';
@@ -115,12 +115,15 @@ export interface LayoutSummary {
   without: { name: string; note: string }[];
   /** Layout field names the page has no meaning for (add-settings-semantics D6), with their entries. */
   withoutMeaning: { field: string; entries: string[] }[];
+  /** Number of layouts in the combined settings layout; 0 when the release has none (add-favourite-settings D1). */
+  combined: number;
 }
 
 /** Ingest output lines for a layout summary. */
 export function layoutReport(s: LayoutSummary): string[] {
   const lines = [`  layouts (commit ${s.commit}): ${s.withLayout.length} with layout, ${s.without.length} without`];
   for (const w of s.without) lines.push(`    ${w.name}: ${w.note}`);
+  lines.push(s.combined ? `  combined settings layout: ${COMBINED_FILE} over ${s.combined} layouts` : '  combined settings layout: none');
   if (s.withoutMeaning.length) {
     lines.push(`  fields without meaning in src/lib/semantics.ts (shown as raw numbers): ${s.withoutMeaning.length}`);
     for (const m of s.withoutMeaning) lines.push(`    ${m.field}: ${m.entries.join(', ')}`);
@@ -151,8 +154,9 @@ export async function addLayouts(releaseDir: string, builder: LayoutBuilder): Pr
 
   const layoutsDir = join(releaseDir, 'layouts');
   rmSync(layoutsDir, { recursive: true, force: true });
-  const summary: LayoutSummary = { commit, withLayout: [], without: [], withoutMeaning: [] };
+  const summary: LayoutSummary = { commit, withLayout: [], without: [], withoutMeaning: [], combined: 0 };
   const written: { entry: string; fields: LayoutField[] }[] = [];
+  const layouts: EepromLayout[] = [];
   for (const entry of manifest.entries) {
     delete entry.layout;
     delete entry.layoutNote;
@@ -165,14 +169,50 @@ export async function addLayouts(releaseDir: string, builder: LayoutBuilder): Pr
       entry.layout = `layouts/${entry.name}.json`;
       summary.withLayout.push(entry.name);
       written.push({ entry: entry.name, fields: d.layout.fields });
+      layouts.push(d.layout);
     } else {
       entry.layoutNote = d.note;
       summary.without.push({ name: entry.name, note: d.note });
     }
   }
   summary.withoutMeaning = [...fieldsWithoutMeaning(written)].map(([field, entries]) => ({ field, entries }));
-  const tmp = `${manifestPath}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n');
-  renameSync(tmp, manifestPath);
+  summary.combined = writeCombined(releaseDir, manifest, layouts);
+  writeManifest(manifestPath, manifest);
   return summary;
+}
+
+export const COMBINED_FILE = 'settings-combined.json';
+
+function writeManifest(path: string, manifest: ReleaseManifest): void {
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n');
+  renameSync(tmp, path);
+}
+
+/** Write or remove the combined layout and set `settingsCombined` in `manifest` (not saved). */
+function writeCombined(releaseDir: string, manifest: ReleaseManifest, layouts: EepromLayout[]): number {
+  const file = join(releaseDir, COMBINED_FILE);
+  delete manifest.settingsCombined;
+  if (!layouts.length) {
+    rmSync(file, { force: true });
+    return 0;
+  }
+  writeFileSync(file, JSON.stringify(combineLayouts(layouts), null, 2) + '\n');
+  manifest.settingsCombined = COMBINED_FILE;
+  return layouts.length;
+}
+
+/**
+ * (Re)derive the combined settings layout of an ingested release from its layout files, without
+ * building the firmware (add-favourite-settings D1). Touches only `settings-combined.json` and
+ * `settingsCombined` in manifest.json. Returns the number of layouts combined.
+ */
+export function addCombinedLayout(releaseDir: string): number {
+  const manifestPath = join(releaseDir, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ReleaseManifest;
+  const layouts = manifest.entries.filter((e) => e.layout)
+    .map((e) => JSON.parse(readFileSync(join(releaseDir, e.layout!), 'utf8')) as EepromLayout);
+  const n = writeCombined(releaseDir, manifest, layouts);
+  writeManifest(manifestPath, manifest);
+  return n;
 }

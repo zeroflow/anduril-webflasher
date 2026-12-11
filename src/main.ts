@@ -5,6 +5,8 @@ import { Workflow, chipIdOf } from './workflow/machine';
 import { IdbLibrary } from './lib/library-idb';
 import { LibraryStore } from './lib/library-store';
 import { storagePersistence } from './lib/persistence';
+import { FavouritesHub } from './lib/favourites';
+import { IdbFavouritesStore } from './lib/favourites-idb';
 import { webSerialSupported } from './workflow/updi-programmer';
 import { browserPlatform, webUsb } from './workflow/usbasp-programmer';
 import { grantedAdapters, openAdapter, singleGranted, type AdapterEnv } from './workflow/adapter';
@@ -12,6 +14,8 @@ import { CatalogView } from './ui/catalog-view';
 import { WizardView } from './ui/wizard-view';
 import { OverviewModel } from './ui/overview-model';
 import { OverviewView } from './ui/overview-view';
+import { FavouritesModel } from './ui/favourites-model';
+import { FavouritesView } from './ui/favourites-view';
 import { catalogSource, loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
 import { html } from './ui/dom';
 import { mountThemeControl } from './ui/theme';
@@ -31,8 +35,13 @@ const adapters: AdapterEnv = {
 };
 // Backup library in IndexedDB, shared by the wizard and the overview (one store per page);
 // a rejected open is reported by each view when it uses the library.
-const library = new LibraryStore(IdbLibrary.open());
 const persistence = storagePersistence();
+// Favourite settings in a database of their own (add-favourite-settings D4), shared by the light
+// editor and the favourites section; persistent storage is asked on the first save. The library's
+// export carries them and its import replaces them (D7).
+const favourites = new FavouritesHub(IdbFavouritesStore.open(indexedDB, persistence));
+const library = new LibraryStore(IdbLibrary.open(), favourites);
+const catalogSrc = catalogSource();
 const wf = new Workflow({
   programmer: fake ?? ((choice) => openAdapter(choice ?? 'auto', adapters)),
   loadHex: loadHexImage,
@@ -40,7 +49,8 @@ const wf = new Workflow({
   library,
   persistence,
   // Build match for the settings editor, across all ingested releases (add-eeprom-editor D4).
-  catalog: catalogSource(),
+  catalog: catalogSrc,
+  favourites,
 });
 
 function showError(message: string): void {
@@ -59,6 +69,11 @@ for (const target of [adapters.usb, adapters.serial] as unknown as (EventTarget 
   target?.addEventListener?.('connect', () => void wizard.refreshGranted());
   target?.addEventListener?.('disconnect', () => void wizard.refreshGranted());
 }
+
+// Favourite settings: viewed and edited without a light and without Web Serial (add-favourite-settings D5).
+const favouritesModel = new FavouritesModel(favourites);
+new FavouritesView($('favourites-body'), favouritesModel, showError);
+void favouritesModel.loadCombined(catalogSrc);
 
 // Overview of all stored lights: works without a connection and without Web Serial.
 const overview = new OverviewModel(library, persistence);

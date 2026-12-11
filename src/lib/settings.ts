@@ -125,8 +125,10 @@ function pages(start: number, bytes: Uint8Array, pageSize: number): WriteStep[] 
  * What to write for `edited` on a light whose EEPROM is `eeprom`. With the marker present, only
  * the runs of changed bytes; without it the whole struct, then the marker on its own, so an
  * interrupted first write leaves no marker and the light keeps its defaults. No changes: no steps.
+ * Refuses the combined layout of a release, whose offsets are synthetic (add-favourite-settings D1).
  */
 export function planWrite(layout: EepromLayout, eeprom: Uint8Array, edited: Values, pageSize: number): WritePlan {
+  if (layout.combined) throw new Error('the combined settings layout is never written to a light');
   const struct = encode(layout, edited);
   const image = new Uint8Array(layout.size + 1);
   image[0] = layout.marker;

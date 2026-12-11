@@ -14,7 +14,11 @@ import type { Mcu } from '../lib/mcu';
 import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { matchBuild, type CatalogSource } from '../lib/build-match';
 import { decode, diff, planWrite, verify, type Change, type Values } from '../lib/settings';
-import { describeChange, validate, type ChangeText } from '../lib/settings-model';
+import {
+  describeChange, elementInfo, favouriteLabel, favouriteValueText, findFavourite, fromFavourite, toFavourite, validate, valueOf,
+  type ChangeText, type Favourite,
+} from '../lib/settings-model';
+import { withFavourite, withoutFavourite, type FavouritesHub } from '../lib/favourites';
 import { unknownBuildIssueUrl } from '../lib/issue-link';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
@@ -123,6 +127,21 @@ export interface PendingChange extends Change {
  */
 export type SettingEdit = { set: number } | { hi: number } | { lo: number } | { bit: number; on: boolean };
 
+/** One favourite in the apply report, by meaning. */
+export interface ReportItem {
+  label: string;
+  value: string;
+  /** Why it was left out (not available items only). */
+  reason?: string;
+}
+
+/** The result of applying favourites to the editor (add-favourite-settings D6). */
+export interface ApplyReport {
+  applied: ReportItem[];
+  alreadySet: ReportItem[];
+  notAvailable: ReportItem[];
+}
+
 /** The settings editor of the session (add-eeprom-editor D7). */
 export type SettingsState =
   | { kind: 'checking' }
@@ -140,6 +159,8 @@ export type SettingsState =
     inputs: string[][];
     /** Changes waiting for the user's confirmation. */
     confirming: PendingChange[] | null;
+    /** What the last "apply favourites" did (add-favourite-settings D6); null before. */
+    applied?: ApplyReport | null;
   }
   | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout'; eeprom: Uint8Array; issueUrl: string }
   | { kind: 'error'; message: string };
@@ -172,6 +193,8 @@ export interface State {
   manifest: ReleaseManifest | null;
   /** Settings of the connected light; null when not offered (no backup, empty flash, after a flash write). */
   settings: SettingsState | null;
+  /** The stored favourite settings (add-favourite-settings D6); null without favourites storage. */
+  favourites: Favourite[] | null;
 }
 
 /** A refusal or error (`fault`) or a plain message (`info`). */
@@ -241,6 +264,8 @@ export interface WorkflowDeps {
   persistence?: Persistence;
   /** Catalog for the settings editor's build match (add-eeprom-editor D4); without it no settings are shown. */
   catalog?: CatalogSource;
+  /** Favourite settings of this browser, shared with the favourites section (add-favourite-settings D6). */
+  favourites?: FavouritesHub;
 }
 
 export class WorkflowError extends Error {}
@@ -262,6 +287,7 @@ const initialState = (): State => ({
   recovery: null,
   manifest: null,
   settings: null,
+  favourites: null,
 });
 
 export class Workflow {
@@ -272,6 +298,11 @@ export class Workflow {
   private pendingImage: Uint8Array | null = null;
 
   constructor(private deps: WorkflowDeps) {
+    if (deps.favourites) {
+      const hub = deps.favourites;
+      this.s = { ...this.s, favourites: hub.items };
+      hub.subscribe(() => this.set({ favourites: hub.items }));
+    }
     // Changes made elsewhere on the page (the overview) to the connected chip (design D1).
     if (deps.library instanceof LibraryStore) {
       deps.library.subscribe((touched) => {
@@ -555,7 +586,7 @@ export class Workflow {
   }
 
   private discardEdits(st: SettingsState | null): SettingsState | null {
-    return st?.kind === 'editable' ? { ...st, inputs: st.current.map((v) => v.map(String)), confirming: null } : st;
+    return st?.kind === 'editable' ? { ...st, inputs: st.current.map((v) => v.map(String)), confirming: null, applied: null } : st;
   }
 
   private editable(): Extract<SettingsState, { kind: 'editable' }> {
@@ -606,12 +637,58 @@ export class Workflow {
     this.require(!!f && element >= 0 && element < f.count, 'No such setting');
     const v = validate(st.layout, f, element, st.inputs[field][element], st.current[field][element]);
     const base = 'value' in v ? v.value : st.current[field][element];
-    let raw: number;
-    if ('set' in edit) raw = edit.set;
-    else if ('hi' in edit) raw = ((edit.hi & 0x0f) << 4) | (base & 0x0f);
-    else if ('lo' in edit) raw = (base & 0xf0) | (edit.lo & 0x0f);
-    else raw = edit.on ? base | (1 << edit.bit) : base & ~(1 << edit.bit);
-    this.editSetting(field, element, String(raw));
+    this.editSetting(field, element, String(applySettingEdit(base, edit)));
+  }
+
+  // ---- favourites (add-favourite-settings D6) ----
+
+  /**
+   * Mark or unmark a field element as a favourite: stores its edited value (the light's value when
+   * unedited) by meaning, or removes the stored one. Touches only the browser, never the light.
+   */
+  async toggleFavourite(field: number, element: number): Promise<void> {
+    const st = this.editable();
+    const hub = this.deps.favourites;
+    this.require(!!hub, 'Favourites are not available');
+    const f = st.layout.fields[field];
+    this.require(!!f && element >= 0 && element < f.count, 'No such setting');
+    const items = hub!.items;
+    const stored = findFavourite(st.layout, items, f, element);
+    if (stored) {
+      await hub!.save(withoutFavourite(items, stored), st.release);
+      return;
+    }
+    const v = validate(st.layout, f, element, st.inputs[field][element], st.current[field][element]);
+    this.require('value' in v, 'Correct the value first');
+    const value = valueOf(st.layout, elementInfo(st.layout, f, element), (v as { value: number }).value);
+    const fav = toFavourite(st.layout, { field: f, index: element, value });
+    if ('reason' in fav) throw new WorkflowError(`This value cannot be a favourite: it ${fav.reason}.`);
+    await hub!.save(withFavourite(items, fav), st.release);
+  }
+
+  /**
+   * Fill in the stored favourites that fit this build, as edits (D6): nothing is written; review,
+   * confirmation, write and read-back stay the existing ones. Edits to other elements stay; an
+   * edit to the same element is replaced, which the report shows.
+   */
+  applyFavourites(): void {
+    const st = this.editable();
+    this.require(!this.busy() && !st.confirming, 'Busy');
+    const favs = this.s.favourites ?? [];
+    this.require(favs.length > 0, 'No favourite settings are stored');
+    const inputs = st.inputs.map((row) => [...row]);
+    const report: ApplyReport = { applied: [], alreadySet: [], notAvailable: [] };
+    for (const fav of favs) {
+      const item: ReportItem = { label: favouriteLabel(fav), value: favouriteValueText(fav) };
+      const r = fromFavourite(st.layout, fav, st.current);
+      if ('reason' in r) {
+        report.notAvailable.push({ ...item, reason: r.reason });
+        continue;
+      }
+      inputs[r.fi][r.index] = String(r.raw);
+      (r.raw === st.current[r.fi][r.index] ? report.alreadySet : report.applied).push(item);
+    }
+    this.set({ settings: { ...st, inputs, confirming: null, applied: report } });
   }
 
   resetSettingsEdits(): void {
@@ -663,7 +740,7 @@ export class Workflow {
       const decoded = decode(st.layout, readBack);
       this.set({
         phase: { name: 'ready' },
-        settings: { ...st, eeprom: readBack, saved: decoded.saved, current: decoded.values, inputs: decoded.values.map((v) => v.map(String)), confirming: null },
+        settings: { ...st, eeprom: readBack, saved: decoded.saved, current: decoded.values, inputs: decoded.values.map((v) => v.map(String)), confirming: null, applied: null },
         notice: infoNotice(`Settings written and verified (${st.confirming!.length} ${st.confirming!.length === 1 ? 'change' : 'changes'}). The light starts with them after it is disconnected.`),
       });
     } catch (e) {
@@ -1044,3 +1121,11 @@ export class Workflow {
   }
 }
 
+
+/** The raw number after a control edit (add-settings-semantics D4): a whole value, a nibble or a bit of `base`. */
+export function applySettingEdit(base: number, edit: SettingEdit): number {
+  if ('set' in edit) return edit.set;
+  if ('hi' in edit) return ((edit.hi & 0x0f) << 4) | (base & 0x0f);
+  if ('lo' in edit) return (base & 0xf0) | (edit.lo & 0x0f);
+  return edit.on ? base | (1 << edit.bit) : base & ~(1 << edit.bit);
+}

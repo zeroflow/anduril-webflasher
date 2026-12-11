@@ -39,7 +39,11 @@ export async function matchBuild(facts: FlashFacts, src: CatalogSource): Promise
     for (const entry of manifest.entries) {
       if (entry.embeddedVersion !== facts.versionString) continue;
       if (!flashEquals(facts.flash, await src.hexImage(entry, manifest))) continue;
-      if (entry.layout) return { kind: 'matched', entry, manifest, layout: await src.layout(manifest, entry.layout) };
+      if (entry.layout) {
+        const layout = await src.layout(manifest, entry.layout);
+        // the combined layout of a release stands for all builds and never matches a light (add-favourite-settings D1)
+        if (!layout.combined) return { kind: 'matched', entry, manifest, layout };
+      }
       equalWithoutLayout ??= { entry, manifest };
     }
   }

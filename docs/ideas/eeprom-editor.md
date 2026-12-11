@@ -307,3 +307,13 @@ look as the axis showed. Levels were not read out level by level.
 
 Found while implementing (r2026-10-26 `nearest_level`): steps apply only with `ramp_style` set, so
 the Simple UI ramp is smooth while the ramp style is smooth; the axis draws it that way.
+
+### Hardware check: favourite settings (2026-12-11, `add-favourite-settings` 7.2)
+UPDI light: favourites made without a light were applied with "apply favourites", reviewed,
+written and verified; the maintainer approved the result. The USBasp part (Emisar D4v2) is out of
+scope for now and will be tested later (decided 2026-12-11). Dev fake beforehand (5.3): one set
+applied to `hank-emisar-2ch-fet` and `fireflies-e01`, lightning storm landing on strobe value 3 and 2.
+
+Found while implementing: the combined layout of a release cannot carry `channel_modes_enabled`
+(27 channel modes in r2026-10-26, 22 in r2026-09-12, more than 16 bits); the rotation is marked as
+a favourite on a connected light only.

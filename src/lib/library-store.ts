@@ -4,6 +4,7 @@
  * successful write touched (`'*'` after an import), so every view can reload.
  */
 import { exportAll, importZip, type ImportReport } from './library-transfer';
+import type { FavouritesHub } from './favourites';
 import type { BackupLibrary, PutInput, PutResult, StoredChip, StoredState } from './library';
 
 /** A stored chip with the number of its states, for the overview. */
@@ -18,7 +19,8 @@ export class LibraryStore implements BackupLibrary {
   private listeners = new Set<(touched: Touched) => void>();
   private readonly lib: Promise<BackupLibrary>;
 
-  constructor(lib: BackupLibrary | Promise<BackupLibrary>) {
+  /** `favourites`: exported with the library and replaced by an import (add-favourite-settings D7). */
+  constructor(lib: BackupLibrary | Promise<BackupLibrary>, private readonly favourites?: FavouritesHub) {
     this.lib = Promise.resolve(lib);
     this.lib.catch(() => undefined); // reported by each call
   }
@@ -85,13 +87,14 @@ export class LibraryStore implements BackupLibrary {
   /** Import an export or single backup ZIP (see library-transfer); notifies `'*'` once. */
   async importZip(bytes: Uint8Array): Promise<ImportReport> {
     // Writes go to the inner library: one notification for the whole file, not one per state.
-    const report = await importZip(await this.lib, bytes);
+    const report = await importZip(await this.lib, bytes, this.favourites);
     if (report.added + report.updated > 0) this.notify('*');
     return report;
   }
 
   async exportAll(now = new Date()): Promise<{ name: string; bytes: Uint8Array; states: number }> {
-    return exportAll(await this.lib, now);
+    const fav = this.favourites?.status;
+    return exportAll(await this.lib, now, fav?.kind === 'ready' ? fav.set : null);
   }
 }
 

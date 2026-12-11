@@ -8,6 +8,11 @@ import type { CatalogSource } from '../src/lib/build-match';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import { parseIntelHex } from '../src/lib/ihex';
 import { defaultsOf } from '../src/lib/settings';
+import { FavouritesHub, MemoryFavouritesStore } from '../src/lib/favourites';
+import type { Favourite } from '../src/lib/settings-model';
+import type { Mcu } from '../src/lib/mcu';
+import { MEMORY_MAPS } from '../src/workflow/memory-map';
+import { settingsBlock } from '../src/ui/settings-view';
 
 const ROOT = join(__dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
@@ -216,5 +221,94 @@ describe('ISP settings are editable, marked experimental (add-settings-semantics
     await wf.writeSettings();
     expect(fake.eepromWrites).toEqual([`${1 + ispLayout.fields[ceil].offset}:1`]);
     expect(wf.state.notice?.text).toMatch(/written and verified/);
+  });
+});
+
+// ---- favourites (add-favourite-settings 5.1, 5.2) ----
+
+describe('favourites in the light editor', () => {
+  const lightOf = (name: string, tweak?: Record<string, number>) => {
+    const e = entry(name);
+    const l = json<EepromLayout>(`releases/${manifest.tag}/${e.layout}`);
+    const eeprom = new Uint8Array(MEMORY_MAPS[e.mcu as Mcu].regions.eeprom.size).fill(0xff);
+    eeprom[l.eepStart] = 0xa5;
+    const struct = defaultsOf(l);
+    for (const [f, v] of Object.entries(tweak ?? {})) struct[l.fields.find((x) => x.name === f)!.offset] = v;
+    eeprom.set(struct, l.eepStart + 1);
+    return { e, l, eeprom, ix: (n: string) => l.fields.findIndex((f) => f.name === n) };
+  };
+  async function withFavourites(name: string, items: Favourite[] = [], tweak?: Record<string, number>) {
+    const { e, l, eeprom, ix } = lightOf(name, tweak);
+    const store = new MemoryFavouritesStore();
+    const hub = new FavouritesHub(store);
+    await hub.ready();
+    if (items.length) await hub.save(items, null);
+    const fake = new FakeProgrammer({ mcu: e.mcu as Mcu, flash: image(e), eeprom });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (x) => image(x), autoBackup: true, catalog, favourites: hub });
+    wf.setManifest(manifest);
+    await wf.connect();
+    return { wf, fake, hub, store, l, ix };
+  }
+  const LIGHTNING: Favourite = { field: 'strobe_type', element: null, value: { key: 'lightning_storm' } };
+  const POLICE: Favourite = { field: 'strobe_type', element: null, value: { key: 'police_color_strobe' } };
+
+  it('marks an edited ceiling 120 as level 120 of 150, without writing', async () => {
+    const { wf, fake, hub, ix } = await withFavourites('hank-emisar-d4v2');
+    wf.editSetting(ix('ramp_ceils'), 0, '120');
+    await wf.toggleFavourite(ix('ramp_ceils'), 0);
+    expect(hub.items).toEqual([{ field: 'ramp_ceils', element: 0, value: { level: 120, of: 150 } }]);
+    expect(wf.state.favourites).toEqual(hub.items);
+    expect(fake.eepromWrites).toEqual([]);
+    // the mark shows as pressed; toggling again removes it
+    expect(settingsBlock(wf.state, wf, true).html).toMatch(new RegExp(`data-fav="${ix('ramp_ceils')}:0" aria-pressed="true"`));
+    await wf.toggleFavourite(ix('ramp_ceils'), 0);
+    expect(hub.items).toEqual([]);
+  });
+
+  it('states why an unnamed aux colour cannot be a favourite, and offers no mark for calibration', async () => {
+    const { wf, ix } = await withFavourites('hank-emisar-d4v2', [], { auxrgb_off_mode: 0x1f });
+    await expect(wf.toggleFavourite(ix('auxrgb_off_mode'), 0)).rejects.toThrow(/colour 15 is not named by this build/);
+    const h = settingsBlock(wf.state, wf, true).html;
+    expect(h).toContain('not a favourite: colour 15 is not named by this build');
+    expect(h).not.toContain(`data-fav="${ix('voltage_correction')}:0"`);
+  });
+
+  it('applies lightning storm to a 2ch-fet as strobe_type 3, confirmed as a change, written only after confirmation', async () => {
+    const { wf, fake, ix } = await withFavourites('hank-emisar-2ch-fet', [LIGHTNING]);
+    const before = editable(wf.state.settings).current[ix('strobe_type')][0];
+    expect(before).not.toBe(3);
+    wf.applyFavourites();
+    const st = editable(wf.state.settings);
+    expect(st.inputs[ix('strobe_type')][0]).toBe('3');
+    expect(st.applied).toMatchObject({ applied: [{ label: 'Strobe mode', value: 'lightning storm' }], notAvailable: [] });
+    expect(fake.eepromWrites).toEqual([]);
+    wf.reviewSettings();
+    expect(editable(wf.state.settings).confirming!.map((c) => c.text.to)).toEqual(['lightning storm']);
+    expect(fake.eepromWrites).toEqual([]);
+    await wf.writeSettings();
+    expect(wf.state.phase.name).toBe('ready');
+    expect(editable(wf.state.settings).current[ix('strobe_type')][0]).toBe(3);
+  });
+
+  it('reports police colour strobe as not available on an e01 and leaves strobe_type', async () => {
+    const { wf, ix } = await withFavourites('fireflies-e01', [POLICE, { field: 'autolock_time', element: null, value: { n: 10 } }]);
+    const before = editable(wf.state.settings).inputs[ix('strobe_type')][0];
+    wf.applyFavourites();
+    const st = editable(wf.state.settings);
+    expect(st.inputs[ix('strobe_type')][0]).toBe(before);
+    expect(st.applied!.notAvailable).toEqual([{ label: 'Strobe mode', value: 'police colour strobe', reason: 'not available on this build: no police colour strobe' }]);
+    expect(st.inputs[ix('autolock_time')][0]).toBe('10');
+    expect(settingsBlock(wf.state, wf, true).html).toContain('Not available on this build, left out');
+  });
+
+  it('reports a favourite equal to the light as already set', async () => {
+    const { wf, l, ix } = await withFavourites('hank-emisar-2ch-fet');
+    const now = editable(wf.state.settings).current[ix('autolock_time')][0];
+    await wf.toggleFavourite(ix('autolock_time'), 0);
+    wf.applyFavourites();
+    expect(editable(wf.state.settings).applied).toMatchObject({ applied: [], alreadySet: [{ label: 'Auto lock' }] });
+    expect(wf.settingsChanges()).toEqual([]);
+    expect(l.fields[ix('autolock_time')]).toBeDefined();
+    expect(now).toBeGreaterThanOrEqual(0);
   });
 });

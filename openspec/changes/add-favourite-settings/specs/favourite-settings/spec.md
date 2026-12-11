@@ -50,6 +50,10 @@ options that only some builds have, and SHALL offer no write to a light.
 - **WHEN** no light is connected and the user opens the favourites editor
 - **THEN** every setting with a meaning is shown, including channel modes and strobe modes that only some builds have, each with how many builds have it
 
+#### Scenario: Channel mode rotation without a light
+- **WHEN** the user opens the favourites editor
+- **THEN** the channel modes in rotation are not offered, because a rotation over the channel modes of all builds does not fit one setting; it can be marked as a favourite on a connected light
+
 #### Scenario: Include a setting
 - **WHEN** the user marks the auto lock setting, sets it to 10 minutes and saves
 - **THEN** the favourites list shows auto lock with "10 min"

@@ -80,6 +80,11 @@ export interface FieldMeaning {
   elements?: ElementMeaning[];
   /** Per-element labels of an array field from a fact list, by the fact's value. */
   elementsFrom?: FactList;
+  /**
+   * `false`: the setting corrects or tunes one light's hardware and is never a favourite
+   * (add-favourite-settings D3). `raw` kinds are never portable either.
+   */
+  portable?: false;
 }
 
 const choice = (...opts: [number, string, string][]): Kind =>
@@ -150,7 +155,7 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
   // fsm/ramping.c: from off, a level below JUMP_START_LEVEL (= cfg.jump_start_level) first pulses this level
   jump_start_level: {
     label: 'Jump start level', group: 'ramp', help: 'Level pulsed briefly when turning on at a lower level, to wake the driver.',
-    kind: { kind: 'level', specials: { 0: 'off' } },
+    kind: { kind: 'level', specials: { 0: 'off' } }, portable: false,
   },
 
   // ---- Simple UI ----
@@ -173,14 +178,14 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
   // ui/anduril/tempcheck-mode.c thermal_config_save: `therm_cal_offset = value - rawtemp`
   therm_cal_offset: {
     label: 'Temperature calibration', group: 'thermal', help: 'Added to the sensor reading to get the real temperature.',
-    kind: { kind: 'number', min: -128, max: 127, unit: '°C' },
+    kind: { kind: 'number', min: -128, max: 127, unit: '°C' }, portable: false,
   },
 
   // ---- voltage ----
   // fsm/adc.h: `VOLTAGE_CORRECTION (cfg.voltage_correction - 20)`, "1" is -0.19V, "20" 0.00V, "40" +0.20V
   voltage_correction: {
     label: 'Voltage correction', group: 'voltage', help: 'Corrects the battery voltage the light measures, in 0.01 V steps.',
-    kind: { kind: 'number', min: 1, max: 40, unit: 'V', display: { offset: 20, step: 0.01, digits: 2, signed: true } },
+    kind: { kind: 'number', min: 1, max: 40, unit: 'V', display: { offset: 20, step: 0.01, digits: 2, signed: true } }, portable: false,
   },
 
   // ---- aux LEDs ----
@@ -220,10 +225,10 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
     kind: { kind: 'number', min: 0, max: 255, unit: 's', specials: { 0: 'off' } },
   },
   // ui/anduril/off-mode.c, channel-modes.c, battcheck-mode.c: rows of the AW2016 current table (aw2016_next_ramp_row)
-  aw2016_level_lo: { label: 'Aux low brightness', group: 'aux', help: 'Row of the aux driver current table for aux low.', kind: { kind: 'raw' } },
-  aw2016_level_hi: { label: 'Aux high brightness', group: 'aux', help: 'Row of the aux driver current table for aux high.', kind: { kind: 'raw' } },
-  aw2016_level_on: { label: 'Aux brightness as channel', group: 'aux', help: 'Row of the aux driver current table when the aux LEDs are the channel.', kind: { kind: 'raw' } },
-  aw2016_level_povd: { label: 'Aux brightness for voltage', group: 'aux', help: 'Row of the aux driver current table for the voltage display.', kind: { kind: 'raw' } },
+  aw2016_level_lo: { label: 'Aux low brightness', group: 'aux', help: 'Row of the aux driver current table for aux low.', kind: { kind: 'raw' }, portable: false },
+  aw2016_level_hi: { label: 'Aux high brightness', group: 'aux', help: 'Row of the aux driver current table for aux high.', kind: { kind: 'raw' }, portable: false },
+  aw2016_level_on: { label: 'Aux brightness as channel', group: 'aux', help: 'Row of the aux driver current table when the aux LEDs are the channel.', kind: { kind: 'raw' }, portable: false },
+  aw2016_level_povd: { label: 'Aux brightness for voltage', group: 'aux', help: 'Row of the aux driver current table for the voltage display.', kind: { kind: 'raw' }, portable: false },
 
   // ---- channels ----
   // ui/anduril/channel-modes.c: current channel mode, an entry of enum channel_modes_e
@@ -395,6 +400,16 @@ export const MATRICES: MatrixDecl[] = [
 /** Meaning of a field name, or undefined. The single lookup used by the page, the test and the ingest. */
 export function meaningOf(name: string): FieldMeaning | undefined {
   return Object.prototype.hasOwnProperty.call(SEMANTICS, name) ? SEMANTICS[name] : undefined;
+}
+
+/**
+ * Whether element `index` of field `name` can be a favourite (add-favourite-settings D3): the page
+ * knows it, it is not marked `portable: false`, and its kind is not `raw`.
+ */
+export function isPortable(name: string, index = 0): boolean {
+  const m = meaningOf(name);
+  if (!m || m.portable === false) return false;
+  return (m.elements?.[index]?.kind ?? m.kind).kind !== 'raw';
 }
 
 /** Field names of `layouts` without a meaning, each with the entries that have it. */

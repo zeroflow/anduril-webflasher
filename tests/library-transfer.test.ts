@@ -132,3 +132,53 @@ describe('library export and import', () => {
     expect(report.skipped).toEqual([{ path: 'backup', reason: expect.stringMatching(/not identified/) }]);
   });
 });
+
+describe('favourites in the export (add-favourite-settings 6.1)', () => {
+  const SET = { format: 1 as const, name: null, release: 'r2026-10-26', savedAt: '2026-12-11T10:00:00.000Z', items: [
+    { field: 'autolock_time', element: null, value: { n: 10 } },
+    { field: 'channel_mode_args', element: { key: 'cm_blend' }, value: { n: 77 } },
+  ] };
+  const target = () => {
+    const t = { set: null as unknown, replace: async (s: unknown) => { t.set = s; } };
+    return t;
+  };
+
+  it('exports favourites.json only when a set is stored', async () => {
+    const lib = await seeded();
+    expect(unzipSync((await exportAll(lib, day(9))).bytes)['favourites.json']).toBeUndefined();
+    const files = unzipSync((await exportAll(lib, day(9), SET)).bytes);
+    expect(JSON.parse(strFromU8(files['favourites.json']))).toEqual(SET);
+    expect(JSON.parse(strFromU8(files['library.json'])).format).toBe(2);
+  });
+
+  it('import replaces the stored set and says so', async () => {
+    const t = target();
+    const report = await importZip(new MemoryLibrary(), (await exportAll(await seeded(), day(9), SET)).bytes, t);
+    expect(t.set).toEqual(SET);
+    expect(report.favourites).toEqual({ result: 'replaced' });
+    expect(report.added).toBeGreaterThan(0);
+    expect(importSummary(report)).toContain('The favourite settings were replaced by those in the file.');
+  });
+
+  it('an export without favourites and a single backup ZIP leave the set', async () => {
+    const t = target();
+    const old = await importZip(new MemoryLibrary(), (await exportAll(await seeded(), day(9))).bytes, t);
+    expect(old.favourites).toBeUndefined();
+    const single = buildBackupZip(await makeBackup());
+    await importZip(new MemoryLibrary(), single.bytes, t);
+    expect(t.set).toBeNull();
+  });
+
+  it('reports favourites of an unknown format and still imports the backups', async () => {
+    const files = unzipSync((await exportAll(await seeded(), day(9))).bytes);
+    files['favourites.json'] = strToU8(JSON.stringify({ format: 2, sets: [] }));
+    const t = target();
+    const lib = new MemoryLibrary();
+    const report = await importZip(lib, zipSync(files), t);
+    expect(t.set).toBeNull();
+    expect(report.favourites).toEqual({ result: 'not-imported', reason: 'format 2 is newer than this page' });
+    expect(report.added).toBeGreaterThan(0);
+    expect((await lib.chips()).length).toBeGreaterThan(0);
+    expect(importSummary(report)).toMatch(/were not imported \(format 2 is newer than this page\); yours are unchanged/);
+  });
+});

@@ -34,12 +34,16 @@ export interface LayoutField {
   type: FieldType;
   /** Element count; 1 for scalars. */
   count: number;
+  /** Combined layout only: how many builds have the field (add-favourite-settings D1). */
+  builds?: number;
 }
 
 /** One enumerator of a build, as the build spells it (`lightning_storm_e`, `CM_CH1`). */
 export interface BuildFactItem {
   name: string;
   value: number;
+  /** Combined layout only: how many builds have the entry (add-favourite-settings D1). */
+  builds?: number;
 }
 
 /**
@@ -74,6 +78,13 @@ export interface EepromLayout {
   build: { commit: string; toolchain: string };
   /** Schema 2: the build's facts. Without them the page shows raw values (D2). */
   facts?: BuildFacts;
+  /**
+   * The combined layout of a release (add-favourite-settings D1): stands for all builds, is never
+   * matched to a light and never written. Its offsets and fact numbers are synthetic.
+   */
+  combined?: true;
+  /** Combined layout only: the number of builds it combines. */
+  builds?: number;
 }
 
 export interface UnmatchedHex {
@@ -104,6 +115,8 @@ export interface ReleaseManifest {
     license: string;
   };
   entries: ManifestEntry[];
+  /** Combined settings layout of all entry layouts, path relative to the release directory (add-favourite-settings D1). */
+  settingsCombined?: string;
   modelsWithoutHex: ModelWithoutHex[];
   hexWithoutModel: UnmatchedHex[];
 }

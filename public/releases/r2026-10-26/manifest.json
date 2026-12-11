@@ -1209,5 +1209,6 @@
       "note": "(old, use 0263)"
     }
   ],
-  "hexWithoutModel": []
+  "hexWithoutModel": [],
+  "settingsCombined": "settings-combined.json"
 }

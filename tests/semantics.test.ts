@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ingestedLayouts } from './helpers';
-import { factKey, factLabel, factOptions, fieldsWithoutMeaning, meaningOf } from '../src/lib/semantics';
+import { factKey, factLabel, factOptions, fieldsWithoutMeaning, isPortable, meaningOf, SEMANTICS } from '../src/lib/semantics';
 
 describe('fact keys and labels', () => {
   it('drops the _e suffix and lower-cases', () => {
@@ -55,5 +55,23 @@ describe('semantics coverage (design D6)', () => {
   it('does not treat object prototype names as meanings', () => {
     expect(meaningOf('constructor')).toBeUndefined();
     expect(meaningOf('toString')).toBeUndefined();
+  });
+});
+
+describe('portable settings (add-favourite-settings 2.1)', () => {
+  it('lists exactly the calibration settings and raw kinds as non-portable', () => {
+    const elements = Object.entries(SEMANTICS).flatMap(([name, m]) => Array.from({ length: Math.max(1, m.elements?.length ?? 0) }, (_, i) => ({ name, i })));
+    const non = elements.filter((e) => !isPortable(e.name, e.i)).map((e) => e.name);
+    expect(new Set(non)).toEqual(new Set([
+      'therm_cal_offset', 'voltage_correction', 'jump_start_level',
+      'aw2016_level_lo', 'aw2016_level_hi', 'aw2016_level_on', 'aw2016_level_povd',
+    ]));
+    const raw = Object.entries(SEMANTICS).filter(([, m]) => m.kind.kind === 'raw').map(([n]) => n);
+    expect(raw.every((n) => !isPortable(n))).toBe(true);
+  });
+
+  it('treats fields without a meaning as non-portable', () => {
+    expect(isPortable('fancy_new_setting')).toBe(false);
+    expect(isPortable('autolock_time')).toBe(true);
   });
 });

@@ -95,6 +95,12 @@ describe('diff', () => {
 });
 
 describe('planWrite', () => {
+  it('refuses the combined layout of a release (add-favourite-settings 1.3)', () => {
+    const e = savedEeprom();
+    const edited = clone(decode(layout, e).values);
+    edited[fi('ramp_ceils')][0] = 120;
+    expect(() => planWrite({ ...layout, combined: true }, e, edited, PAGE)).toThrow(/combined settings layout is never written/);
+  });
   it('writes one byte for one changed u8', () => {
     const e = savedEeprom();
     const edited = clone(decode(layout, e).values);

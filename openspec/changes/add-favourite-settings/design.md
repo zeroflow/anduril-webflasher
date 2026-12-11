@@ -48,9 +48,12 @@ views work on it unchanged:
   `builds: <count>`. The numbers are local to the combined layout and never leave it (D2 converts
   by name). `rampSize` is the largest (150 everywhere today).
 - **Fields:** the union of field names in semantics table order; `count` is the largest count, or
-  the length of the combined fact list for `elementsFrom` fields; `channel_modes_enabled` stays
-  `uint16_t` (at most 16 combined channel modes; ingest fails loudly if more). Offsets are
-  contiguous synthetic offsets; `eepStart` 0, `marker` 0.
+  the length of the combined fact list for `elementsFrom` fields. `channel_modes_enabled` is left
+  out: one bit per channel mode does not fit `uint16_t` once the builds are combined (27 channel
+  modes in r2026-10-26, 22 in r2026-09-12; decided 2026-12-11 during apply). The rotation can still
+  be marked as a favourite in a connected light's editor, where the mask is the build's own; the
+  favourite holds mode names either way. Offsets are contiguous synthetic offsets; `eepStart` 0,
+  `marker` 0.
 - **Defaults:** per element, the most common default across builds by meaning (via `describe` on
   each build, then `toRaw` into the combined layout), so the editor starts from sensible values.
 - **`builds` per field:** how many layouts have the field, for the "only on some builds" note.

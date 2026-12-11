@@ -9,7 +9,7 @@ import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
-import { dragHandleOf, settingsBlock } from './settings-view';
+import { dragHandleOf, lightEditorOf, settingsBlock } from './settings-view';
 import { dragLevel, type DragHandle } from './ramp-axis';
 
 const STEP_TITLE: Record<StepId, string> = {
@@ -96,6 +96,13 @@ export class WizardView {
 
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
     root.addEventListener('click', (ev) => {
+      // Favourite toggle of a setting (add-favourite-settings D6): stores in the browser only.
+      const fav = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-fav]');
+      if (fav) {
+        const [field, element] = fav.dataset.fav!.split(':').map(Number);
+        void this.run(() => this.wf.toggleFavourite(field, element));
+        return;
+      }
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
       if (btn && !btn.disabled) void this.act(btn.dataset.action!);
     });
@@ -136,7 +143,7 @@ export class WizardView {
     root.addEventListener('pointerdown', (ev) => {
       const h = (ev.target as Element | null)?.closest?.('[data-handle]') as HTMLElement | null;
       if (!h || ev.button !== 0) return;
-      this.drag = dragHandleOf(this.wf.state, Number(h.dataset.field), Number(h.dataset.element), h.dataset.handle ?? '');
+      this.drag = dragHandleOf(lightEditorOf(this.wf.state), Number(h.dataset.field), Number(h.dataset.element), h.dataset.handle ?? '');
       if (this.drag) ev.preventDefault();
     });
     root.addEventListener('pointermove', (ev) => {
@@ -211,6 +218,7 @@ export class WizardView {
       case 'review-settings': return this.run(() => wf.reviewSettings());
       case 'cancel-settings': return this.run(() => wf.cancelSettingsWrite());
       case 'reset-settings': return this.run(() => wf.resetSettingsEdits());
+      case 'apply-favourites': return this.run(() => wf.applyFavourites());
       case 'write-settings': return this.run(() => wf.writeSettings());
       default: return Promise.resolve();
     }

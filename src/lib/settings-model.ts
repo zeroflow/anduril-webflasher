@@ -9,7 +9,7 @@
  */
 import type { EepromLayout, LayoutField } from './manifest';
 import {
-  factOptions, MATRICES, meaningOf, type ChoiceOption, type ElementMeaning, type FactList, type GroupId, type Kind,
+  factLabel, factOptions, isPortable, MATRICES, meaningOf, type ChoiceOption, type ElementMeaning, type FactList, type GroupId, type Kind,
   type MatrixColumn, type MatrixDecl, type Specials,
 } from './semantics';
 import { elementLabel, typeRange, type Change, type Values } from './settings';
@@ -437,4 +437,188 @@ export function describeChange(layout: EepromLayout, change: Change): ChangeText
     from: valueText(valueOf(layout, info, change.old), false),
     to: valueText(valueOf(layout, info, change.new), false),
   };
+}
+
+// ---- favourites: portable values (add-favourite-settings D2) ----
+
+/** Which element of a field: none for scalars, a position with a fixed meaning, or a fact entry by key. */
+export type FavouriteElement = null | number | { key: string };
+
+/** A value by meaning, never a build's number. */
+export type FavouriteValue =
+  | { level: number; of: number }
+  /** A choice, a build choice or a tactical slot's strobe, by key. */
+  | { key: string }
+  | { lastStrobe: true }
+  /** Packed aux byte by keys; `lo` is absent when `hi` is the off pattern and the colour does not matter. */
+  | { hi: string; lo?: string }
+  | { modes: string[] }
+  /** A number or a special value. */
+  | { n: number };
+
+export interface Favourite {
+  field: string;
+  element: FavouriteElement;
+  value: FavouriteValue;
+}
+
+export type Reason = { reason: string };
+
+/** The element of a field element by meaning, or a reason (a fact entry the build does not name). */
+export function favouriteElement(layout: EepromLayout, field: LayoutField, index: number): FavouriteElement | Reason {
+  const m = meaningOf(field.name);
+  if (m?.elementsFrom) {
+    const key = factOptions(layout.facts, m.elementsFrom)?.find((o) => o.value === index)?.key;
+    return key === undefined ? { reason: `element ${index} is not named by this build` } : { key };
+  }
+  return field.count === 1 ? null : index;
+}
+
+/**
+ * A setting as a favourite, by meaning (design D2), or the reason it cannot be one: the field is
+ * not portable (D3), or its value is not named by this build.
+ */
+export function toFavourite(layout: EepromLayout, setting: { field: LayoutField; index: number; value: Value }): Favourite | Reason {
+  const { field, index, value: v } = setting;
+  if (!isPortable(field.name, index)) {
+    return { reason: meaningOf(field.name) ? 'belongs to this light’s hardware' : 'has no meaning on this page' };
+  }
+  if (!elementInfo(layout, field, index).known) return { reason: 'has no meaning in this build' };
+  const element = favouriteElement(layout, field, index);
+  if (element !== null && typeof element === 'object' && 'reason' in element) return element;
+  const fav = (value: FavouriteValue): Favourite => ({ field: field.name, element, value });
+  switch (v.kind) {
+    case 'level': return fav({ level: v.level, of: v.of });
+    case 'special':
+    case 'number': return fav({ n: v.n });
+    case 'choice':
+    case 'strobe': return fav({ key: v.key });
+    case 'lastStrobe': return fav({ lastStrobe: true });
+    case 'packed': {
+      if (!('key' in v.hi)) return { reason: `${v.hiLabel} ${v.hi.unnamed} is not named by this build` };
+      if (v.offKey && v.hi.key === v.offKey) return fav('key' in v.lo ? { hi: v.hi.key, lo: v.lo.key } : { hi: v.hi.key });
+      if (!('key' in v.lo)) return { reason: `${v.loLabel} ${v.lo.unnamed} is not named by this build` };
+      return fav({ hi: v.hi.key, lo: v.lo.key });
+    }
+    case 'modes':
+      if (v.otherBits) return { reason: 'has channel modes this build does not name' };
+      return fav({ modes: v.on.map((m) => m.key) });
+    case 'unnamed': return { reason: `${v.n} is not named by this build` };
+    case 'raw': return { reason: 'has no meaning on this page' };
+  }
+}
+
+const NOT_HERE = 'not available on this build';
+
+/** Element index of a favourite's element in `layout`'s build, or a reason. */
+function elementIndex(layout: EepromLayout, field: LayoutField, el: FavouriteElement): number | Reason {
+  if (el === null) return 0;
+  if (typeof el === 'number') return el < field.count ? el : { reason: `${NOT_HERE}: no element ${el}` };
+  const from = meaningOf(field.name)?.elementsFrom;
+  const o = from ? factOptions(layout.facts, from)?.find((x) => x.key === el.key) : undefined;
+  return o && o.value < field.count ? o.value : { reason: `${NOT_HERE}: no ${factLabel(el.key)}` };
+}
+
+/**
+ * A favourite for `layout`'s build: the field index, element index and raw number, or the reason
+ * it does not fit (design D2). Named values are looked up by key and never mapped to another one;
+ * levels scale by ramp size; a channel mode rotation fits only as a whole. `current` (the light's
+ * values) keeps the colour of an aux byte whose favourite pattern is off.
+ */
+export function fromFavourite(layout: EepromLayout, fav: Favourite, current?: Values): { fi: number; index: number; raw: number } | Reason {
+  const fi = layout.fields.findIndex((f) => f.name === fav.field);
+  if (fi < 0) return { reason: NOT_HERE };
+  const field = layout.fields[fi];
+  const index = elementIndex(layout, field, fav.element);
+  if (typeof index !== 'number') return index;
+  const info = elementInfo(layout, field, index);
+  if (!info.known || !isPortable(field.name, index)) return { reason: NOT_HERE };
+  const k = info.kind;
+  const v = fav.value;
+  const lookup = (opts: ChoiceOption[], key: string): number | Reason =>
+    opts.find((o) => o.key === key)?.value ?? { reason: `${NOT_HERE}: no ${factLabelOf(opts, key)}` };
+  let raw: number | Reason;
+  if ('level' in v) {
+    raw = v.of === rampSize(layout) ? v.level : Math.round((v.level * rampSize(layout)) / v.of);
+  } else if ('n' in v) {
+    raw = v.n;
+  } else if ('lastStrobe' in v) {
+    raw = k.kind === 'tacticalSlot' ? 0 : { reason: NOT_HERE };
+  } else if ('key' in v) {
+    if (k.kind === 'tacticalSlot') {
+      const s = lookup(factOptions(layout.facts, 'strobeModes') ?? [], v.key);
+      raw = typeof s === 'number' ? rampSize(layout) + 1 + s : s;
+    } else {
+      raw = lookup(options(layout, k), v.key);
+    }
+  } else if ('hi' in v) {
+    if (k.kind !== 'auxPacked') return { reason: NOT_HERE };
+    const hi = lookup(factOptions(layout.facts, k.hi.fact) ?? [], v.hi);
+    const lo = v.lo === undefined
+      ? (k.offKey === v.hi ? (current?.[fi]?.[index] ?? 0) & 0x0f : { reason: NOT_HERE })
+      : lookup(factOptions(layout.facts, k.lo.fact) ?? [], v.lo);
+    raw = typeof hi !== 'number' ? hi : typeof lo !== 'number' ? lo : (hi << 4) | lo;
+  } else {
+    if (k.kind !== 'channelMask') return { reason: NOT_HERE };
+    const modes = factOptions(layout.facts, 'channelModes') ?? [];
+    const missing = v.modes.filter((m) => !modes.some((o) => o.key === m));
+    raw = missing.length
+      ? { reason: `${NOT_HERE}: no ${missing.map(factLabel).join(', ')}` }
+      : v.modes.reduce((acc, m) => acc | (1 << modes.find((o) => o.key === m)!.value), 0);
+  }
+  if (typeof raw !== 'number') return raw;
+  const ok = validate(layout, field, index, String(raw), current?.[fi]?.[index]);
+  if ('error' in ok) return { reason: `${favouriteValueText(fav)} is outside this build’s range (${ok.error})` };
+  return { fi, index, raw };
+}
+
+function factLabelOf(opts: ChoiceOption[], key: string): string {
+  return opts.find((o) => o.key === key)?.label ?? factLabel(key);
+}
+
+/** Readable label of a favourite, without a build: "Ceiling, smooth ramp", "Tint, blend". */
+export function favouriteLabel(fav: Favourite): string {
+  const m = meaningOf(fav.field);
+  if (!m) return fav.field;
+  const el = fav.element;
+  if (el === null) return m.label;
+  const part = typeof el === 'number' ? m.elements?.[el]?.label ?? `#${el}` : factLabel(el.key);
+  return `${m.label}, ${part}`;
+}
+
+/** Text of a favourite's value, without a build: "10 min", "lightning storm", "level 120 of 150". */
+export function favouriteValueText(fav: Favourite): string {
+  const m = meaningOf(fav.field);
+  const v = fav.value;
+  const k = (typeof fav.element === 'number' ? m?.elements?.[fav.element]?.kind : undefined) ?? m?.kind;
+  const choiceLabel = (key: string) => (k?.kind === 'choice' ? k.options.find((o) => o.key === key)?.label : undefined) ?? factLabel(key);
+  if ('level' in v) return valueText({ kind: 'level', level: v.level, of: v.of, ...(k?.kind === 'level' && k.above ? { above: true } : {}) });
+  if ('n' in v) {
+    const special = k && (k.kind === 'level' || k.kind === 'number') ? k.specials?.[v.n] : undefined;
+    if (special !== undefined) return special;
+    return k?.kind === 'number' ? numberText(k, v.n) : String(v.n);
+  }
+  if ('lastStrobe' in v) return valueText({ kind: 'lastStrobe' });
+  if ('key' in v) return choiceLabel(v.key);
+  if ('hi' in v) {
+    if (k?.kind === 'auxPacked' && k.format === 'aux1') return `off: ${factLabel(v.lo ?? '')}, lockout: ${factLabel(v.hi)}`;
+    return v.lo === undefined || (k?.kind === 'auxPacked' && k.offKey === v.hi) ? factLabel(v.hi) : `${factLabel(v.hi)}, ${factLabel(v.lo)}`;
+  }
+  return v.modes.length ? v.modes.map(factLabel).join(', ') : 'none';
+}
+
+/** Same element of the same field: the identity of a favourite in a set. */
+export function sameFavouriteElement(a: Favourite, b: Favourite): boolean {
+  if (a.field !== b.field) return false;
+  const x = a.element;
+  const y = b.element;
+  if (x === null || y === null || typeof x === 'number' || typeof y === 'number') return x === y;
+  return x.key === y.key;
+}
+
+/** The favourite in `favs` for field element `index` of `field` in `layout`'s build, if any. */
+export function findFavourite(layout: EepromLayout, favs: Favourite[], field: LayoutField, index: number): Favourite | undefined {
+  const element = favouriteElement(layout, field, index);
+  if (element !== null && typeof element === 'object' && 'reason' in element) return undefined;
+  return favs.find((f) => sameFavouriteElement(f, { field: field.name, element, value: { n: 0 } }));
 }

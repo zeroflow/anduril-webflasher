@@ -7,6 +7,7 @@
  *   npm run ingest -- --force           # re-ingest even if present
  *   npm run ingest -- --tag r2026-10-26 --layouts-only   # (re)build only the EEPROM layouts
  *   npm run ingest -- --no-layouts      # skip the layout step (no Docker needed)
+ *   npm run ingest -- --tag r2026-10-26 --combined-only  # rederive only the combined settings layout
  *
  * The layout step (add-eeprom-editor) builds the release in Docker (scripts/layout/); its
  * clone and DFPs are cached in --layout-cache (default .cache/layout). A failing layout step
@@ -19,7 +20,7 @@ import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';
 import { IngestError, UPSTREAM_REPO, ingestZip, readIndex } from './ingest-lib';
-import { DockerLayoutBuilder, addLayouts, layoutReport } from './layout-build';
+import { COMBINED_FILE, DockerLayoutBuilder, addCombinedLayout, addLayouts, layoutReport } from './layout-build';
 
 interface GhRelease {
   tag_name: string;
@@ -34,6 +35,7 @@ const { values } = parseArgs({
     force: { type: 'boolean', default: false },
     'layouts-only': { type: 'boolean', default: false },
     'no-layouts': { type: 'boolean', default: false },
+    'combined-only': { type: 'boolean', default: false },
     'layout-cache': { type: 'string', default: '.cache/layout' },
   },
 });
@@ -60,6 +62,15 @@ async function main(): Promise<void> {
   const outDir = values.out!;
   let tag = values.tag;
 
+  if (values['combined-only']) {
+    if (!tag) throw new IngestError('--combined-only needs --tag');
+    if (!readIndex(outDir).releases.some((r) => r.tag === tag)) throw new IngestError(`Release ${tag} is not ingested`);
+    const n = addCombinedLayout(join(outDir, 'releases', tag));
+    console.log(n ? `Combined settings layout: ${COMBINED_FILE} over ${n} layouts` : 'No layouts; no combined settings layout');
+    output('changed', 'true');
+    output('tag', tag);
+    return;
+  }
   if (values['layouts-only']) {
     if (!tag) throw new IngestError('--layouts-only needs --tag');
     if (!readIndex(outDir).releases.some((r) => r.tag === tag)) throw new IngestError(`Release ${tag} is not ingested`);

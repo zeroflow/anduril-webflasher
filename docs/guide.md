@@ -146,6 +146,42 @@ ISP lights (attiny85, attiny1634, through a USBasp) can be edited like UPDI ligh
 their settings is marked **experimental**: it has been checked on few lights so far, so keep
 the backup.
 
+## Favourite settings
+
+The section **Favourite settings**, below the update frame, keeps one set of settings you want
+on every light: a ramp ceiling, aux LEDs off, a strobe mode, auto lock. The set stays in this
+browser and is never sent anywhere.
+
+Favourites are stored **by meaning**, not as bytes: a strobe mode by its name (lightning storm
+is 2 on one build and 3 on another), a level relative to the ramp size ("level 120 of 150"), a
+tint by its channel mode ("Tint, blend"), aux LEDs by pattern and colour names. That is why one
+set fits lights with different builds.
+
+**Edit without a light.** **edit** opens all settings of the builds of the newest release, with
+the same tables and ramp axis as the settings of a light. Mark a setting to include it; an
+unmarked setting shows the most common default and cannot be changed. Options that only some
+builds have say so, e.g. "police colour strobe (on 53 of 89 builds)". **save** stores the
+marked settings, **cancel** leaves the stored set as it was, **remove all** asks first. This
+works without a connected light and in browsers without Web Serial.
+
+**Mark on a light.** In **Settings of this light**, ☆ next to a setting stores its value, the
+edited one if you changed it, as a favourite; ★ removes it again. Nothing is written to the
+light. A value the build does not name cannot be a favourite; the editor says why. The channel
+modes in rotation can only be marked here, not in the editor without a light.
+
+**Calibration is excluded.** Temperature calibration, voltage correction, jump start level and
+the aux driver current rows belong to one light's hardware and are never favourites.
+
+**Apply.** With favourites stored, **apply favourites** fills in those that fit the connected
+light's build as ordinary edits, then lists what changed, what was already set, and what is not
+available on this build with the reason (a mode the build lacks, a setting it does not have, a
+level outside its range). A favourite is never mapped to another value. Nothing is written
+until you review the changes and confirm them, exactly as for any other edit; the light's
+backup, the write and the read-back are the same.
+
+**Export.** **Export all** in the backup overview also includes the favourites; importing such
+a file replaces the stored favourites (see below).
+
 ## Backups in this browser
 
 Each light is recognised by its chip's factory serial number, read from the signature row
@@ -188,6 +224,11 @@ files from older backups (`…_<mcu>_<date-time>_flash.hex`) are still accepted.
 **Export all** and **import** are in the backup overview. Export all downloads the whole
 library as one ZIP (`library.json` plus one folder per state). Import takes such an export
 or a single backup ZIP, verifies every checksum and merges without duplicates.
+
+When favourite settings are stored, the export also holds `favourites.json`. Importing an export
+with favourites replaces the stored favourites and the import message says so; an export without
+them, or a single backup ZIP, leaves them unchanged. Favourites saved by a newer version of the
+page are not imported, and the message says so; the backups in the file are imported anyway.
 
 ## Privacy
 

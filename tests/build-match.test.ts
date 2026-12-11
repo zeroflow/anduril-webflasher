@@ -65,4 +65,21 @@ describe('matchBuild', () => {
     expect(await matchBuild({ flash: FLASH, versionString: null }, src)).toEqual({ kind: 'unknown', reason: 'no-version' });
     expect(fetched).toEqual([]);
   });
+
+  it('never matches the combined layout (add-favourite-settings 1.3)', async () => {
+    const m = { ...manifest('r2', [entry('a', '0281.2026-10-26', 'settings-combined.json')]), settingsCombined: 'settings-combined.json' };
+    const src: CatalogSource = {
+      ...source([{ m, hex: { a: [1, 2, 3, 4] } }]).src,
+      layout: async () => ({ ...LAYOUT, combined: true }),
+    };
+    expect(await matchBuild({ flash: FLASH, versionString: '0281.2026-10-26' }, src)).toMatchObject({ kind: 'unknown', reason: 'no-layout', entry: { name: 'a' } });
+  });
+
+  it('ignores settingsCombined of a release when matching entries', async () => {
+    const m = { ...newer, settingsCombined: 'settings-combined.json' };
+    const loaded: string[] = [];
+    const src: CatalogSource = { ...source([{ m, hex: { a: [1, 2, 3, 4], b: [9] } }]).src, layout: async (_m, p) => { loaded.push(p); return LAYOUT; } };
+    expect(await matchBuild({ flash: FLASH, versionString: '0281.2026-10-26' }, src)).toMatchObject({ kind: 'matched', entry: { name: 'a' } });
+    expect(loaded).toEqual(['layouts/a.json']);
+  });
 });

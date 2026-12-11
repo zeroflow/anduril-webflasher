@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EepromLayout } from '../src/lib/manifest';
 import { defaultsOf, valuesOf, type Values } from '../src/lib/settings';
-import { describe, describeChange, rangeOf, toRaw, valueText, type Setting } from '../src/lib/settings-model';
+import {
+  describe, describeChange, favouriteLabel, favouriteValueText, fromFavourite, rangeOf, toFavourite, toRaw, valueText, type Favourite, type Setting,
+} from '../src/lib/settings-model';
 import { ingestedLayouts } from './helpers';
 
 const load = (name: string, tag = 'r2026-10-26') =>
@@ -151,5 +153,125 @@ group('describeChange', () => {
     const c = d4v2.fields.find((x) => x.name === 'ramp_ceils')!;
     expect(describeChange(d4v2, { field: c, index: 0, label: 'ramp_ceils[0]', old: 130, new: 120 }))
       .toMatchObject({ name: 'ramp_ceils[0]', from: 'level 130', to: 'level 120' });
+  });
+});
+
+// ---- favourites (add-favourite-settings 2.2, 2.3) ----
+
+const combined = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'public', 'releases', 'r2026-10-26', 'settings-combined.json'), 'utf8')) as EepromLayout;
+
+group('toFavourite / fromFavourite (2.2)', () => {
+  const fav = (layout: EepromLayout, name: string, index: number, n: number) => toFavourite(layout, setting(layout, name, index, n));
+  const fi = (layout: EepromLayout, name: string) => layout.fields.findIndex((f) => f.name === name);
+
+  it('carries a strobe mode by name across builds with a different order', () => {
+    const f = fav(e01, 'strobe_type', 0, 2);
+    expect(f).toEqual({ field: 'strobe_type', element: null, value: { key: 'lightning_storm' } });
+    expect(fromFavourite(fet, f as Favourite)).toEqual({ fi: fi(fet, 'strobe_type'), index: 0, raw: 3 });
+    expect(fromFavourite(combined, f as Favourite)).toMatchObject({ raw: combined.facts!.strobeModes!.find((s) => s.name === 'lightning_storm_e')!.value });
+  });
+
+  it('reports a strobe mode the build lacks, never another one', () => {
+    const f = fav(fet, 'strobe_type', 0, 2);
+    expect(f).toMatchObject({ value: { key: 'police_color_strobe' } });
+    expect(fromFavourite(e01, f as Favourite)).toEqual({ reason: 'not available on this build: no police colour strobe' });
+  });
+
+  it('addresses a channel mode element by the mode’s key', () => {
+    const f = fav(fet, 'channel_mode_args', 3, 77);
+    expect(f).toEqual({ field: 'channel_mode_args', element: { key: 'cm_blend' }, value: { n: 77 } });
+    const blend = combined.facts!.channelModes!.find((m) => m.name === 'CM_BLEND')!.value;
+    expect(fromFavourite(combined, f as Favourite)).toEqual({ fi: fi(combined, 'channel_mode_args'), index: blend, raw: 77 });
+    expect(fromFavourite(fet, f as Favourite)).toEqual({ fi: fi(fet, 'channel_mode_args'), index: 3, raw: 77 });
+    expect(fromFavourite(d4v2, f as Favourite)).toEqual({ reason: 'not available on this build' });
+    // from the combined layout back to the build
+    const back = toFavourite(combined, describe(combined, withValue(combined, 'channel_mode_args', blend, 77)).find((s) => s.field.name === 'channel_mode_args' && s.index === blend)!);
+    expect(back).toEqual(f);
+  });
+
+  it('keeps a level of the ramp size', () => {
+    const f = fav(d4v2, 'ramp_ceils', 0, 130);
+    expect(f).toEqual({ field: 'ramp_ceils', element: 0, value: { level: 130, of: 150 } });
+    expect(fromFavourite(fet, f as Favourite)).toEqual({ fi: fi(fet, 'ramp_ceils'), index: 0, raw: 130 });
+    expect(fromFavourite(e01, f as Favourite)).toMatchObject({ raw: 130 });
+    // scales by ramp size, and refuses what falls outside the range
+    expect(fromFavourite(d4v2, { field: 'ramp_ceils', element: 0, value: { level: 65, of: 75 } })).toMatchObject({ raw: 130 });
+    expect(fromFavourite(d4v2, { field: 'bike_flasher_brightness', element: null, value: { level: 140, of: 150 } }))
+      .toEqual({ reason: expect.stringMatching(/^level 140 of 150 is outside this build’s range \(2 to 120\)$/) });
+  });
+
+  it('refuses an unnamed aux colour and calibration settings', () => {
+    expect(fav(d4v2, 'auxrgb_off_mode', 0, 0x1f)).toEqual({ reason: 'colour 15 is not named by this build' });
+    expect(fav(d4v2, 'voltage_correction', 0, 20)).toEqual({ reason: 'belongs to this light’s hardware' });
+    expect(fav(d4v2, 'ramp_style', 0, 7)).toEqual({ reason: '7 is not named by this build' });
+    // off needs no colour: the light's colour is kept
+    const off = fav(d4v2, 'auxrgb_off_mode', 0, 0x0f);
+    expect(off).toEqual({ field: 'auxrgb_off_mode', element: null, value: { hi: 'aux_off' } });
+    const cur = withValue(fet, 'auxrgb_off_mode', 0, 0x13);
+    expect(fromFavourite(fet, off as Favourite, cur)).toMatchObject({ raw: 0x03 });
+    expect(fav(d4v2, 'auxrgb_off_mode', 0, 0x10)).toMatchObject({ value: { hi: 'aux_low', lo: 'aux_rgb_red' } });
+  });
+
+  it('applies a channel mode rotation only as a whole', () => {
+    const f = fav(fet, 'channel_modes_enabled', 0, 0b1001);
+    expect(f).toMatchObject({ value: { modes: ['cm_ch1', 'cm_blend'] } });
+    expect(fromFavourite(fet, f as Favourite)).toMatchObject({ raw: 0b1001 });
+    expect(fromFavourite(d4v2, f as Favourite)).toEqual({ reason: 'not available on this build: no channel 1, blend' });
+    expect(fav(fet, 'channel_modes_enabled', 0, 1 << 14)).toEqual({ reason: 'has channel modes this build does not name' });
+  });
+
+  it('carries tactical slots, specials and numbers', () => {
+    expect(fav(fet, 'tactical_levels', 2, 153)).toMatchObject({ element: 2, value: { key: 'police_color_strobe' } });
+    expect(fromFavourite(d4v2, fav(fet, 'tactical_levels', 2, 154) as Favourite)).toMatchObject({ raw: 154 });
+    expect(fromFavourite(e01, fav(fet, 'tactical_levels', 2, 154) as Favourite)).toMatchObject({ raw: 153 });
+    expect(fav(fet, 'tactical_levels', 0, 0)).toMatchObject({ value: { lastStrobe: true } });
+    expect(fromFavourite(e01, fav(fet, 'manual_memory', 0, 0) as Favourite)).toMatchObject({ raw: 0 });
+    expect(fromFavourite(e01, fav(fet, 'autolock_time', 0, 10) as Favourite)).toMatchObject({ raw: 10 });
+  });
+
+  it('labels a favourite without a build', () => {
+    const show = (f: Favourite) => `${favouriteLabel(f)}: ${favouriteValueText(f)}`;
+    expect(show(fav(fet, 'autolock_time', 0, 10) as Favourite)).toBe('Auto lock: 10 min');
+    expect(show(fav(fet, 'autolock_time', 0, 0) as Favourite)).toBe('Auto lock: off');
+    expect(show(fav(fet, 'ramp_ceils', 0, 120) as Favourite)).toBe('Ceiling, smooth ramp: level 120 of 150');
+    expect(show(fav(fet, 'strobe_type', 0, 3) as Favourite)).toBe('Strobe mode: lightning storm');
+    expect(show(fav(fet, 'channel_mode_args', 3, 77) as Favourite)).toBe('Tint, blend: 77');
+    expect(show(fav(fet, 'auxrgb_off_mode', 0, 0x10) as Favourite)).toBe('Aux LEDs while off: low, red');
+    expect(show(fav(fet, 'ramp_style', 0, 1) as Favourite)).toBe('Ramp style: stepped');
+    expect(show(fav(fet, 'aux_high_ramp_level', 0, 24) as Favourite)).toBe('Aux high while on: above level 24 of 150');
+  });
+});
+
+group('favourites from the combined layout (2.3)', () => {
+  /** Every number a favourite holds, anywhere in it. */
+  const numbersIn = (x: unknown): number[] =>
+    typeof x === 'number' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(numbersIn) : [];
+
+  it('never holds a combined fact number', () => {
+    const values = valuesOf(combined, defaultsOf(combined));
+    let made = 0;
+    combined.fields.forEach((field, fi) => {
+      const r = rangeOf(combined, field, 0);
+      // every allowed value of every element: options by number, numeric ranges at their ends
+      const candidates = r.kind === 'choices' ? r.options.map((o) => o.value)
+        : r.kind === 'packed' ? r.hi.flatMap((h) => r.lo.map((l) => (h.value << 4) | l.value))
+          : r.kind === 'tactical' ? Array.from({ length: r.rampSize + r.strobes.length + 1 }, (_, i) => i)
+            : r.kind === 'numeric' ? [r.lo, r.hi, ...r.specials.map((s) => s.value)] : [values[fi][0]];
+      for (let index = 0; index < field.count; index++) {
+        for (const n of candidates) {
+          const v = values.map((x) => [...x]);
+          v[fi][index] = n;
+          const s = describe(combined, v).find((x) => x.field === field && x.index === index)!;
+          const f = toFavourite(combined, s);
+          if ('reason' in f) continue;
+          made++;
+          const allowed = 'level' in f.value || 'n' in f.value ? numbersIn(f.value) : [];
+          const el = typeof f.element === 'number' ? [f.element] : [];
+          expect(numbersIn(f).sort()).toEqual([...allowed, ...el].sort());
+          if (f.element !== null && typeof f.element === 'object') expect(typeof f.element.key).toBe('string');
+        }
+      }
+    });
+    expect(made).toBeGreaterThan(500);
   });
 });
