@@ -126,13 +126,14 @@ persistent or may be cleared by the browser.
 - **THEN** the overview shows an unlit lamp with the words that the browser may clear the backups, and recommends "Export all"
 
 ### Requirement: Export and import of the library
-The system SHALL export all stored chips, names and states as one ZIP file, and SHALL
-import such a file or a single backup ZIP into the library, verifying the checksums first.
-Both SHALL be offered in the overview, with or without a connected light.
+The system SHALL export all stored chips, names and states, and the favourite settings, as one ZIP
+file, and SHALL import such a file or a single backup ZIP into the library, verifying the checksums
+first. Favourite settings in an imported file SHALL replace the stored favourite settings. Both
+SHALL be offered in the overview, with or without a connected light.
 
 #### Scenario: Export all
 - **WHEN** the user chooses "Export all"
-- **THEN** one ZIP is downloaded that contains every stored state with its section files and metadata, including chip serial numbers and names
+- **THEN** one ZIP is downloaded that contains every stored state with its section files and metadata, including chip serial numbers and names, and the favourite settings when any are stored
 
 #### Scenario: Import into an empty browser
 - **WHEN** the user imports an export ZIP in a browser without stored backups
@@ -145,6 +146,18 @@ Both SHALL be offered in the overview, with or without a connected light.
 #### Scenario: Corrupt import
 - **WHEN** a section in the imported file does not match its recorded checksum
 - **THEN** that state is not imported and the page names it
+
+#### Scenario: Import with favourites
+- **WHEN** the user imports an export ZIP that contains favourite settings
+- **THEN** the stored favourite settings are replaced by the imported ones, and the import report says so
+
+#### Scenario: Import without favourites
+- **WHEN** the user imports an export ZIP without favourite settings, such as one made before favourites existed, or a single backup ZIP
+- **THEN** the stored favourite settings are unchanged
+
+#### Scenario: Favourites of a newer format
+- **WHEN** the imported favourite settings have a format version the page does not know
+- **THEN** the stored favourite settings are unchanged, the backups are imported, and the report names the favourites as not imported
 
 ### Requirement: Serial numbers stay in the browser
 The system SHALL NOT send serial numbers, chip names or backup content to any server.
