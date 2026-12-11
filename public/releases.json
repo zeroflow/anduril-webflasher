@@ -6,6 +6,12 @@
       "releaseDate": "2026-10-26",
       "hexCount": 89,
       "manifest": "releases/r2026-10-26/manifest.json"
+    },
+    {
+      "tag": "r2026-09-12",
+      "releaseDate": "2026-09-12",
+      "hexCount": 85,
+      "manifest": "releases/r2026-09-12/manifest.json"
     }
   ]
 }
