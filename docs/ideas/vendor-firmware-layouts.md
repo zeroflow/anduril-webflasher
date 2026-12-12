@@ -1,7 +1,8 @@
 # Idea: settings layouts for vendor firmware and older releases
 
-Status: explored 2026-12-12 (`/gsd-explore`), spike done the same day (see below). Not yet an
-OpenSpec change. Builds on [eeprom-editor](eeprom-editor.md).
+Status: explored 2026-12-12 (`/gsd-explore`), spike done the same day (see below). Implemented
+and archived as [add-defaults-match](../../openspec/changes/archive/2026-12-12-add-defaults-match/)
+(2026-12-12). Builds on [eeprom-editor](eeprom-editor.md).
 
 ## Question
 How do we ingest for the settings editor beyond the current releases? Ingest all 43 upstream
