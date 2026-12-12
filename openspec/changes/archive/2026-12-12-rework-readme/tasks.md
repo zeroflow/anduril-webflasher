@@ -21,7 +21,7 @@
 
 ## 5. Integration check
 
-- [ ] 5.1 Go through the old README (git show HEAD:README.md) fact by fact and confirm each is in the new README or `docs/guide.md` (or deliberately dropped, listed in the commit message); then view the pushed README on GitHub in light and dark theme and confirm the matching screenshot shows above the first scroll
+- [x] 5.1 Go through the old README (git show HEAD:README.md) fact by fact and confirm each is in the new README or `docs/guide.md` (or deliberately dropped, listed in the commit message); then view the pushed README on GitHub in light and dark theme and confirm the matching screenshot shows above the first scroll
 
 ## Workflow follow-up
 

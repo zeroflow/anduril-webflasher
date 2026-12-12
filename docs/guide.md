@@ -7,6 +7,7 @@ wiring and power, see the [hardware help](https://zeroflow.github.io/anduril-web
 - [The update wizard](#the-update-wizard)
 - [Identifying the firmware](#identifying-the-firmware)
 - [Change a light's settings](#change-a-lights-settings)
+- [Favourite settings](#favourite-settings)
 - [Backups in this browser](#backups-in-this-browser)
 - [Backup ZIP format](#backup-zip-format)
 - [Export and import](#export-and-import)
