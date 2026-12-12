@@ -68,7 +68,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add public/releases.json "public/releases/$TAG"
+          git add public/releases.json public/layout-releases.json public/fingerprints.json "public/releases/$TAG"
           if git diff --cached --quiet; then
             echo "No data changes for $TAG"
             echo "pushed=false" >> "$GITHUB_OUTPUT"

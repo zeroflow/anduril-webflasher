@@ -3,9 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
-import { IngestError, ingestZip } from '../scripts/ingest-lib';
+import { IngestError, ingestForMatching, ingestZip } from '../scripts/ingest-lib';
 import { addCombinedLayout, addLayouts, layoutReport, type BuildResult, type ExtractOutput } from '../scripts/layout-build';
-import type { EepromLayout, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
+import type { EepromLayout, LayoutOnlyManifest, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
+import type { FingerprintIndex } from '../src/lib/fingerprints';
+import { parseIntelHex } from '../src/lib/ihex';
+import { createHash } from 'node:crypto';
 import { fixture } from './helpers';
 
 const TAG = 'r2026-10-26';
@@ -104,6 +107,25 @@ describe('ingestZip', () => {
     const hexDir = join(out, 'releases', TAG, 'hex');
     expect(readdirSync(hexDir).sort()).toEqual(HEX.map(name).sort());
     expect(readFileSync(join(hexDir, name('fireflies-lume10')), 'utf8')).toBe(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`));
+  });
+
+  it('adds the release fingerprints to fingerprints.json, keeping other releases (add-defaults-match 6.2)', async () => {
+    const older = { tag: 'r2018-05-01', releaseDate: '2018-05-01', hex: [{ name: 'fw3a', modelNumber: null, mcu: null, version: null, length: 1, sha256: 'ab' }] };
+    writeFileSync(join(out, 'fingerprints.json'), JSON.stringify({ schema: 1, releases: [older] }));
+    await ingestZip(releaseZip(), { tag: TAG, zipName: 'x.zip', outDir: out });
+    const idx = read<FingerprintIndex>('fingerprints.json');
+    expect(idx.releases.map((r) => r.tag)).toEqual([TAG, 'r2018-05-01']);
+    expect(idx.releases[1]).toEqual(older);
+    const image = parseIntelHex(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`)).data;
+    expect(idx.releases[0].hex.map((h) => h.name).sort()).toEqual([...HEX].sort());
+    expect(idx.releases[0].hex.find((h) => h.name === 'fireflies-lume10')).toEqual({
+      name: 'fireflies-lume10', modelNumber: '0453', mcu: 'avr32dd20', version: '0453.2026-10-26',
+      length: image.length, sha256: createHash('sha256').update(image).digest('hex'),
+    });
+
+    // re-ingest replaces the release, it does not add it twice
+    await ingestZip(releaseZip(), { tag: TAG, zipName: 'x.zip', outDir: out });
+    expect(read<FingerprintIndex>('fingerprints.json').releases.map((r) => r.tag)).toEqual([TAG, 'r2018-05-01']);
   });
 
   it('keeps several releases newest first', async () => {
@@ -261,5 +283,77 @@ describe('combined settings layout (add-favourite-settings 1.2)', () => {
     expect(read<ReleaseManifest>('releases', TAG, 'manifest.json')).toEqual(manifestBefore);
     expect(files()).toEqual(before);
     expect(read<EepromLayout>('releases', TAG, 'settings-combined.json')).toMatchObject({ combined: true, builds: 1 });
+  });
+});
+
+describe('layout-only releases (add-defaults-match 3.1, 3.2)', () => {
+  const opts = () => ({ tag: TAG, zipName: `anduril.${TAG}.zip`, outDir: out });
+  const LAYOUT: ExtractOutput = {
+    layout: {
+      eepStart: 0, marker: 0xa5, size: 2, fields: [{ name: 'ramp_style', offset: 0, type: 'u8', count: 2 }],
+      defaults: '0001', facts: { rampSize: 150 },
+    },
+  };
+  /** Identical build for lume10 only. */
+  const layouts = (dir: string) => addLayouts(dir, {
+    build: async () => new Map<string, BuildResult>([
+      ['fireflies-lume10', { status: 'ok', hex: fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`), extract: LAYOUT }],
+    ]),
+  });
+  const otherIndex = { schema: 1, releases: [{ tag: 'r2026-12-11', releaseDate: '2026-12-11', hexCount: 1, manifest: 'releases/r2026-12-11/manifest.json' }] };
+
+  it('writes manifest, layouts and LICENSE only, and lists the tag in layout-releases.json', async () => {
+    writeFileSync(join(out, 'releases.json'), JSON.stringify(otherIndex));
+    const before = readFileSync(join(out, 'releases.json'), 'utf8');
+    const { summary } = await ingestForMatching(releaseZip(), opts(), layouts);
+    expect(summary.identical).toEqual(['fireflies-lume10']);
+
+    const dir = join(out, 'releases', TAG);
+    expect(readdirSync(dir).sort()).toEqual(['LICENSE', 'layouts', 'manifest.json']);
+    const m = read<LayoutOnlyManifest>('releases', TAG, 'manifest.json');
+    expect(m.layoutOnly).toBe(true);
+    expect(m.settingsCombined).toBeUndefined();
+    const lume = m.entries.find((e) => e.name === 'fireflies-lume10')!;
+    expect(lume).toMatchObject({ modelNumber: '0453', mcu: 'avr32dd20', embeddedVersion: '0453.2026-10-26', layout: 'layouts/fireflies-lume10.json' });
+    for (const e of m.entries) {
+      expect(e).not.toHaveProperty('file');
+      expect(e).not.toHaveProperty('sha256');
+      expect(e).not.toHaveProperty('readme');
+    }
+    expect(read<EepromLayout>('releases', TAG, 'layouts', 'fireflies-lume10.json').evidence).toBe('identical');
+
+    expect(read<ReleaseIndex>('layout-releases.json').releases).toEqual([
+      { tag: TAG, releaseDate: '2026-10-26', hexCount: 3, manifest: `releases/${TAG}/manifest.json` },
+    ]);
+    expect(readFileSync(join(out, 'releases.json'), 'utf8')).toBe(before);
+    expect(readdirSync(join(out, 'releases')).filter((f) => f.startsWith('.'))).toEqual([]);
+  });
+
+  it('refuses a tag that is a full release', async () => {
+    await ingestZip(releaseZip(), opts());
+    await expect(ingestForMatching(releaseZip(), opts(), layouts)).rejects.toThrow(/is a full release/);
+    expect(existsSync(join(out, 'layout-releases.json'))).toBe(false);
+  });
+
+  it('a later full ingest moves the tag to releases.json and keeps the layouts', async () => {
+    await ingestForMatching(releaseZip(), opts(), layouts);
+    const layoutBefore = readFileSync(join(out, 'releases', TAG, 'layouts', 'fireflies-lume10.json'), 'utf8');
+    const notesBefore = read<LayoutOnlyManifest>('releases', TAG, 'manifest.json').entries.map((e) => [e.name, e.layout, e.layoutNote]);
+
+    const r = await ingestZip(releaseZip(), opts());
+    expect(r.promoted).toBe(true);
+    expect(read<ReleaseIndex>('layout-releases.json').releases).toEqual([]);
+    expect(read<ReleaseIndex>('releases.json').releases.map((x) => x.tag)).toEqual([TAG]);
+    const m = read<ReleaseManifest>('releases', TAG, 'manifest.json');
+    expect(m.layoutOnly).toBeUndefined();
+    expect(m.entries.map((e) => [e.name, e.layout, e.layoutNote])).toEqual(notesBefore);
+    expect(m.entries.every((e) => e.file && e.sha256)).toBe(true);
+    expect(readFileSync(join(out, 'releases', TAG, 'layouts', 'fireflies-lume10.json'), 'utf8')).toBe(layoutBefore);
+    expect(readdirSync(join(out, 'releases', TAG, 'hex'))).toHaveLength(3);
+  });
+
+  it('a plain full ingest is no promotion', async () => {
+    expect((await ingestZip(releaseZip(), opts())).promoted).toBe(false);
+    expect(existsSync(join(out, 'layout-releases.json'))).toBe(false);
   });
 });

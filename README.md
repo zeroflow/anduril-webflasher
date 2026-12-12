@@ -93,7 +93,19 @@ npm run dev          # dev server
 npm test             # Vitest
 npm run build        # type-check + production build into dist/
 npm run ingest -- --tag r2026-10-26   # ingest an Anduril release into public/
+npm run ingest -- --tag r2025-07-07 --for-matching   # older release, for its settings layouts only
+npm run fingerprints # regenerate public/fingerprints.json from all upstream releases
 ```
+
+A release ingested `--for-matching` keeps only its manifest, settings layouts and LICENSE (no hex
+files) and is listed in `public/layout-releases.json`, not in `releases.json`: it is never offered
+for flashing, but the page uses its layouts to recognise lights by their default settings. A later
+plain ingest of the same tag turns it into a full release and keeps its layouts. Options and
+details are in the header of `scripts/ingest.ts`.
+
+`public/fingerprints.json` holds the length and SHA-256 of every hex of every upstream release
+(no build). The page uses it to name the release an unknown light runs. A full ingest adds its
+release; `npm run fingerprints` rebuilds the whole file (zips cached in `.cache/fingerprints`).
 
 During `npm run dev`, `?fake=attiny1616&model=0631&date=2025-01-01` replaces the serial port
 with an in-memory light (flags: `locked`, `absent`, `slow` to watch the progress bars,
@@ -114,7 +126,8 @@ Layout:
 - `src/ui/` – catalog, wizard and backup overview views (`overview-model.ts`, `overview-view.ts`; shared state table in `library-view.ts`), front-panel parts (`panel.ts`), theme switch (`theme.ts`),
   styles with all colours as tokens (`styles.css`; `tests/contrast.test.ts` checks contrast)
 - `scripts/` – release ingest (also used by CI)
-- `public/releases/<tag>/` – ingested release data (manifest, hex, readmes, upstream LICENSE)
+- `public/releases/<tag>/` – ingested release data (manifest, hex, readmes, upstream LICENSE);
+  layout-only releases have no hex or readmes (`public/layout-releases.json`)
 - `vendor/webupdi/` – vendored WebUPDI UPDI stack, see `UPSTREAM.md`
 
 GitHub Actions: `deploy.yml` builds and deploys Pages on push to `main`; `ingest.yml` checks

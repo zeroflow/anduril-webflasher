@@ -6,11 +6,16 @@
  *   public/releases/<tag>/readme/readme.<name>.md
  *   public/releases/<tag>/LICENSE           (upstream GPL-3.0 license)
  *   public/releases.json                    (index, newest first)
+ *   public/fingerprints.json                (the release's hex fingerprints added; add-defaults-match D8)
+ *
+ * A layout-only release (add-defaults-match D3, `ingestForMatching`) keeps manifest.json
+ * (`layoutOnly: true`, entries without file/sha256/readme), layouts/ and LICENSE, and is listed
+ * in public/layout-releases.json instead of releases.json.
  *
  * Everything is validated and assembled in memory first, then written to a temporary
  * directory and renamed into place, so a failing ingest never touches published data.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { parseModels } from '../src/lib/models';
@@ -19,8 +24,11 @@ import { extractVersion, releaseDate } from '../src/lib/version';
 import { parseIntelHex } from '../src/lib/ihex';
 import { sha256Hex } from '../src/lib/hash';
 import { flashableFor } from '../src/lib/mcu';
+import { releaseFingerprints, writeFingerprints } from './fingerprints-lib';
 import {
   sortReleasesNewestFirst,
+  type LayoutOnlyEntry,
+  type LayoutOnlyManifest,
   type ManifestEntry,
   type ReleaseIndex,
   type ReleaseManifest,
@@ -46,6 +54,8 @@ export interface IngestOptions {
 export interface IngestResult {
   manifest: ReleaseManifest;
   releaseDir: string;
+  /** The tag was a layout-only release; its layouts were kept (add-defaults-match D3). */
+  promoted: boolean;
 }
 
 interface ZipLayout {
@@ -165,11 +175,18 @@ export async function buildManifest(zip: Uint8Array, tag: string, zipName: strin
   return { manifest, layout };
 }
 
-export function readIndex(outDir: string): ReleaseIndex {
-  const p = join(outDir, 'releases.json');
+export const INDEX_FILE = 'releases.json';
+/** Index of layout-only releases (add-defaults-match D3), same shape as releases.json. */
+export const LAYOUT_INDEX_FILE = 'layout-releases.json';
+
+function readIndexFile(outDir: string, file: string): ReleaseIndex {
+  const p = join(outDir, file);
   if (!existsSync(p)) return { schema: 1, releases: [] };
   return JSON.parse(readFileSync(p, 'utf8')) as ReleaseIndex;
 }
+
+export const readIndex = (outDir: string) => readIndexFile(outDir, INDEX_FILE);
+export const readLayoutIndex = (outDir: string) => readIndexFile(outDir, LAYOUT_INDEX_FILE);
 
 function writeAtomic(path: string, content: string): void {
   const tmp = `${path}.tmp-${process.pid}`;
@@ -177,7 +194,17 @@ function writeAtomic(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
-export async function ingestZip(zip: Uint8Array, opts: IngestOptions): Promise<IngestResult> {
+/** Add or replace `tag` in an index; `manifest` null removes it. */
+function updateIndex(outDir: string, file: string, tag: string, manifest: { releaseDate: string | null; hexCount: number } | null): void {
+  const index = readIndexFile(outDir, file);
+  const others = index.releases.filter((r) => r.tag !== tag);
+  if (!manifest && others.length === index.releases.length) return;
+  if (manifest) others.push({ tag, releaseDate: manifest.releaseDate, hexCount: manifest.hexCount, manifest: `releases/${tag}/manifest.json` });
+  writeAtomic(join(outDir, file), JSON.stringify({ schema: 1, releases: sortReleasesNewestFirst(others) }, null, 2) + '\n');
+}
+
+/** Validate the zip and write a full release directory (hex, readmes, LICENSE, manifest) to a staging directory. */
+async function stage(zip: Uint8Array, opts: IngestOptions): Promise<{ manifest: ReleaseManifest; staging: string; releaseDir: string }> {
   if (!/^[A-Za-z0-9._+-]+$/.test(opts.tag)) throw new IngestError(`Unsafe release tag: ${opts.tag}`);
   const { manifest, layout } = await buildManifest(zip, opts.tag, opts.zipName);
   if (!layout.license) throw new IngestError('Release zip is missing: LICENSE (required when redistributing GPL hex files)');
@@ -197,25 +224,87 @@ export async function ingestZip(zip: Uint8Array, opts: IngestOptions): Promise<I
     }
     writeFileSync(join(staging, 'LICENSE'), layout.license!);
     writeFileSync(join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-
-    const old = `${releaseDir}.old-${process.pid}`;
-    if (existsSync(releaseDir)) renameSync(releaseDir, old);
-    renameSync(staging, releaseDir);
-    rmSync(old, { recursive: true, force: true });
   } catch (e) {
     rmSync(staging, { recursive: true, force: true });
     throw e;
   }
+  return { manifest, staging, releaseDir };
+}
 
-  const index = readIndex(opts.outDir);
-  const others = index.releases.filter((r) => r.tag !== opts.tag);
-  others.push({
-    tag: opts.tag,
-    releaseDate: manifest.releaseDate,
-    hexCount: manifest.entries.length + manifest.hexWithoutModel.length,
-    manifest: `releases/${opts.tag}/manifest.json`,
-  });
-  writeAtomic(join(opts.outDir, 'releases.json'), JSON.stringify({ schema: 1, releases: sortReleasesNewestFirst(others) }, null, 2) + '\n');
+/** Replace `releaseDir` by `staging`. */
+function publish(staging: string, releaseDir: string): void {
+  const old = `${releaseDir}.old-${process.pid}`;
+  if (existsSync(releaseDir)) renameSync(releaseDir, old);
+  renameSync(staging, releaseDir);
+  rmSync(old, { recursive: true, force: true });
+}
 
-  return { manifest, releaseDir };
+/** Take the layouts of a layout-only release over into a staged full release (promotion, D3). */
+function carryLayouts(from: string, staging: string, manifest: ReleaseManifest): void {
+  const prev = JSON.parse(readFileSync(join(from, 'manifest.json'), 'utf8')) as LayoutOnlyManifest;
+  if (existsSync(join(from, 'layouts'))) cpSync(join(from, 'layouts'), join(staging, 'layouts'), { recursive: true });
+  for (const e of manifest.entries) {
+    const p = prev.entries.find((x) => x.name === e.name);
+    if (p?.layout && existsSync(join(staging, p.layout))) e.layout = p.layout;
+    else if (p?.layoutNote) e.layoutNote = p.layoutNote;
+  }
+}
+
+export async function ingestZip(zip: Uint8Array, opts: IngestOptions): Promise<IngestResult> {
+  const { manifest, staging, releaseDir } = await stage(zip, opts);
+  const promoted = readLayoutIndex(opts.outDir).releases.some((r) => r.tag === opts.tag) && existsSync(join(releaseDir, 'manifest.json'));
+  try {
+    if (promoted) {
+      carryLayouts(releaseDir, staging, manifest);
+      writeFileSync(join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+    }
+    publish(staging, releaseDir);
+  } catch (e) {
+    rmSync(staging, { recursive: true, force: true });
+    throw e;
+  }
+  updateIndex(opts.outDir, INDEX_FILE, opts.tag, { releaseDate: manifest.releaseDate, hexCount: manifest.entries.length + manifest.hexWithoutModel.length });
+  updateIndex(opts.outDir, LAYOUT_INDEX_FILE, opts.tag, null);
+  writeFingerprints(opts.outDir, [(await releaseFingerprints(zip, opts.tag)).release]);
+  return { manifest, releaseDir, promoted };
+}
+
+/** The layout-only form of a staged full manifest: no hex, checksum, readme or combined layout. */
+export function layoutOnlyManifest(m: ReleaseManifest): LayoutOnlyManifest {
+  const { entries, settingsCombined: _c, layoutOnly: _l, ...rest } = m;
+  return {
+    ...rest,
+    layoutOnly: true,
+    entries: entries.map(({ file: _f, sha256: _s, readme: _r, ...e }): LayoutOnlyEntry => e),
+  };
+}
+
+/**
+ * Ingest a release for its layouts only (add-defaults-match D3): stage it like a full release,
+ * let `addLayouts` build and check against the downloaded hex files, then drop hex files and
+ * readmes and list the tag in layout-releases.json. Refuses a tag that is a full release.
+ */
+export async function ingestForMatching<S>(
+  zip: Uint8Array, opts: IngestOptions, addLayouts: (stagedDir: string) => Promise<S>,
+): Promise<{ manifest: LayoutOnlyManifest; releaseDir: string; summary: S }> {
+  if (readIndex(opts.outDir).releases.some((r) => r.tag === opts.tag)) {
+    throw new IngestError(`Release ${opts.tag} is a full release; it cannot become layout-only`);
+  }
+  const { staging, releaseDir } = await stage(zip, opts);
+  let manifest: LayoutOnlyManifest;
+  let summary: S;
+  try {
+    summary = await addLayouts(staging);
+    const full = JSON.parse(readFileSync(join(staging, 'manifest.json'), 'utf8')) as ReleaseManifest;
+    manifest = layoutOnlyManifest(full);
+    for (const d of ['hex', 'readme']) rmSync(join(staging, d), { recursive: true, force: true });
+    if (full.settingsCombined) rmSync(join(staging, full.settingsCombined), { force: true });
+    writeFileSync(join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+    publish(staging, releaseDir);
+  } catch (e) {
+    rmSync(staging, { recursive: true, force: true });
+    throw e;
+  }
+  updateIndex(opts.outDir, LAYOUT_INDEX_FILE, opts.tag, { releaseDate: manifest.releaseDate, hexCount: manifest.entries.length + manifest.hexWithoutModel.length });
+  return { manifest, releaseDir, summary };
 }

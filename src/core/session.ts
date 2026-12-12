@@ -12,15 +12,16 @@
  * confirmation (D9).
  */
 import type { Mcu } from '../lib/mcu';
-import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import type { EepromLayout, LayoutEvidence, ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { matchBuild, type BuildMatch, type CatalogSource } from '../lib/build-match';
 import { buildBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import { sha256Hex } from '../lib/hash';
-import { extractVersion, type VersionResult } from '../lib/version';
+import { extractVersion, parseVersionString, type VersionResult } from '../lib/version';
 import { decode, diff, type Change } from '../lib/settings';
 import { describeChange, type ChangeText } from '../lib/settings-model';
 import { layoutsAgree } from '../lib/layout-agree';
 import { checkImage } from '../lib/image-check';
+import { writeCheck, writeCheckText } from '../lib/write-check';
 import { MEMORY_MAPS, formatSerial, formatSignature, mcuForSignature, regionOf, type Protocol } from '../workflow/memory-map';
 import { AdapterError, NoDeviceError, type Programmer } from '../workflow/programmer';
 import { writeSettingsBlock } from './settings-write';
@@ -140,6 +141,12 @@ export interface ReadResult {
   serial: string | null;
   eeprom: Uint8Array;
   layout: EepromLayout | null;
+  /**
+   * How the build was matched (add-defaults-match D4): `identical` when the flash is the catalog
+   * hex of an identical build, `defaults` when matched by the build's default values; null for an
+   * unknown build.
+   */
+  evidence: LayoutEvidence | null;
   backup: Backup;
   /** Why the catalog could not be read (the layout is then null); null when it was read. */
   catalogError: string | null;
@@ -256,6 +263,7 @@ export class Session {
         serial: s.device!.serial,
         eeprom: s.eeprom!.slice(),
         layout: m.kind === 'matched' ? m.layout : null,
+        evidence: m.kind === 'matched' ? m.evidence : null,
         backup: s.backup!,
         catalogError: s.catalogError,
       };
@@ -287,7 +295,21 @@ export class Session {
       if (m.kind !== 'matched') {
         throw new AndurilLightError('unknown-build', `Refused: the build on this light is not in the catalog with a settings layout${m.entry ? ` (${m.entry.modelNumber} ${m.entry.name})` : ''}, so its settings cannot be written.`);
       }
-      const image = await target;
+      // add-defaults-match D6: a build matched by its default values is written only when its EEPROM fits the layout
+      const fits = writeCheck(m.layout, this.s.eeprom!, m.evidence);
+      if (!fits.writable) {
+        throw new AndurilLightError('unknown-build', `Refused: this light's build was matched by its default values (${m.entry.modelNumber} ${m.entry.name}, release ${m.manifest.tag}), and its settings cannot be written safely. ${writeCheckText(fits)} Nothing was written.`);
+      }
+      let image: { layout: EepromLayout };
+      try {
+        image = await target;
+      } catch (e) {
+        // An image made for the light's own build, which the catalog knows only by its default values (vendor firmware).
+        const own = this.s.backup!.versionString ? parseVersionString(this.s.backup!.versionString) : null;
+        const isOwn = m.evidence === 'defaults' && own?.modelNumber === made.model.trim() && own.buildDate === made.build.trim();
+        if (!(e instanceof AndurilLightError && e.code === 'unknown-build' && isOwn)) throw e;
+        image = { layout: m.layout };
+      }
       const differs = layoutsAgree(image.layout, m.layout);
       if (differs) {
         throw new AndurilLightError('mismatch',
@@ -527,7 +549,7 @@ export class Session {
   private async matchLight(backup: Backup): Promise<{ match: BuildMatch; catalogError: string | null }> {
     if (backup.flashEmpty || !backup.versionString) return { match: { kind: 'unknown', reason: 'no-version' }, catalogError: null };
     try {
-      return { match: await matchBuild({ flash: backup.sections.flash.data, versionString: backup.versionString }, this.deps.catalog), catalogError: null };
+      return { match: await matchBuild({ flash: backup.sections.flash.data, versionString: backup.versionString, mcu: backup.mcu }, this.deps.catalog), catalogError: null };
     } catch (e) {
       return { match: { kind: 'unknown', reason: 'no-match' }, catalogError: (e as Error)?.message || String(e) };
     }

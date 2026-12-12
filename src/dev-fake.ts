@@ -21,13 +21,21 @@
  *   two channels, RGB aux, ISP: `?fake=attiny1634&hex=hank-emisar-2ch-fet&settings=unnamed`
  *   ISP, Emisar D4v2:           `?fake=attiny1634&hex=hank-emisar-d4v2&settings=unnamed`
  *   UPDI, channel modes + aux:  `?fake=avr32dd20&hex=hank-lume-x1&settings=unnamed`
+ *
+ * Match by default values (add-defaults-match 7.1): `vendor=<entry name>` gives firmware that is
+ * no catalog hex but holds the defaults of that entry's layout in a layout-only release
+ * (`release=<tag>`, default the newest layout-only release), with the version string
+ * `<model>.<date>` (`date=`, default 2025-11-02) as vendor firmware has it. `settings=` as above:
+ *   `?fake=attiny1634&vendor=hank-emisar-d4v2&settings=saved`
  */
 import { isIspMcu, type Mcu } from './lib/mcu';
 import { MEMORY_MAPS } from './workflow/memory-map';
 import { FakeProgrammer, serialBytes } from './workflow/fake-programmer';
 import type { Programmer } from './workflow/programmer';
-import { PAGE_BASE, loadHexImage, loadIndex, loadLayout, loadManifest } from './lib/catalog-source';
+import { PAGE_BASE, loadHexImage, loadIndex, loadLayout, loadLayoutIndex, loadManifest } from './lib/catalog-source';
 import { defaultsOf } from './lib/settings';
+import { hexBytes } from './lib/defaults-match';
+import type { EepromLayout, LayoutOnlyManifest } from './lib/manifest';
 
 /** Flash and EEPROM of a light that runs a catalog hex (`hex=`, `release=`, `unknown`, `settings=saved`). */
 async function catalogLight(q: URLSearchParams, mcu: Mcu, base: string): Promise<{ flash: Uint8Array; eeprom: Uint8Array }> {
@@ -38,10 +46,14 @@ async function catalogLight(q: URLSearchParams, mcu: Mcu, base: string): Promise
   if (!entry) throw new Error(`fake: no ${mcu} entry "${q.get('hex')}" in ${m.tag}`);
   const flash = (await loadHexImage(entry, m, base)).slice();
   if (q.has('unknown')) flash[flash.length - 1] ^= 0x01;
+  return { flash, eeprom: eepromFor(q, mcu, entry.layout ? await loadLayout(m, entry.layout, base) : null) };
+}
+
+/** EEPROM for `settings=saved|unnamed` (marker and the build's defaults), else erased. */
+function eepromFor(q: URLSearchParams, mcu: Mcu, layout: EepromLayout | null): Uint8Array {
   const eeprom = new Uint8Array(MEMORY_MAPS[mcu].regions.eeprom.size).fill(0xff);
   const settings = q.get('settings');
-  if ((settings === 'saved' || settings === 'unnamed') && entry.layout) {
-    const layout = await loadLayout(m, entry.layout, base);
+  if ((settings === 'saved' || settings === 'unnamed') && layout) {
     const struct = defaultsOf(layout);
     if (settings === 'unnamed') {
       const rgb = layout.fields.find((f) => f.name === 'auxrgb_off_mode');
@@ -52,7 +64,24 @@ async function catalogLight(q: URLSearchParams, mcu: Mcu, base: string): Promise
     eeprom[layout.eepStart] = layout.marker;
     eeprom.set(struct, layout.eepStart + 1);
   }
-  return { flash, eeprom };
+  return eeprom;
+}
+
+/** Vendor-like firmware holding a layout-only release's defaults once (`vendor=`, `release=`, `date=`). */
+async function vendorLight(q: URLSearchParams, mcu: Mcu, base: string): Promise<{ flash: Uint8Array; eeprom: Uint8Array }> {
+  const index = await loadLayoutIndex(base);
+  const rel = index.releases.find((r) => r.tag === q.get('release')) ?? index.releases[0]; // newest first
+  if (!rel) throw new Error('fake: the catalog has no layout-only release');
+  const m = (await loadManifest(rel.manifest, base)) as unknown as LayoutOnlyManifest;
+  const entry = m.entries.find((e) => e.name === q.get('vendor') && e.mcu === mcu);
+  if (!entry?.layout) throw new Error(`fake: no ${mcu} entry "${q.get('vendor')}" with a layout in ${m.tag}`);
+  const layout = await loadLayout(m, entry.layout, base);
+  const flash = new Uint8Array(Math.min(0x2000, MEMORY_MAPS[mcu].regions.flash.size)).fill(0x5a);
+  // hex letters of a model number are stored as the characters after '9' (see version.ts)
+  const model = entry.modelNumber.replace(/[a-f]/g, (c) => ':;<=>?'['abcdef'.indexOf(c)]);
+  flash.set(new TextEncoder().encode(`${model}.${q.get('date') ?? '2025-11-02'}\0`), 0x90);
+  flash.set(hexBytes(layout.defaults), 0x400);
+  return { flash, eeprom: eepromFor(q, mcu, layout) };
 }
 
 /** `base`: where the catalog is (the widget's example page is not at the site root). */
@@ -66,7 +95,7 @@ export function fakeProgrammerFromUrl(search: string, base = PAGE_BASE): (() => 
   const serials = isIspMcu(mcu) ? [] : [q.get('serial'), q.get('serial2')].filter((s): s is string => s !== null);
   let device: FakeProgrammer | null = null;
   let connects = 0;
-  const fromCatalog = q.get('hex') ? catalogLight(q, mcu, base) : null;
+  const fromCatalog = q.get('hex') ? catalogLight(q, mcu, base) : q.get('vendor') ? vendorLight(q, mcu, base) : null;
   return async () => {
     const serial = serials.length ? serials[connects++ % serials.length] : undefined;
     const light = fromCatalog ? await fromCatalog : { flash, eeprom: q.get('eeprom') ? serialBytes(q.get('eeprom')!) : new Uint8Array([1, 2, 3]) };

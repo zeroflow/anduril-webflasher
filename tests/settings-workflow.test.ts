@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Workflow, type SettingsState } from '../src/workflow/machine';
 import { isExperimentalMcu } from '../src/lib/mcu';
@@ -13,11 +13,14 @@ import type { Favourite } from '../src/lib/settings-model';
 import type { Mcu } from '../src/lib/mcu';
 import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { settingsBlock } from '../src/ui/settings-view';
+import { unmatchedFlash, vendorFlash } from './helpers';
+import { fakeProgrammerFromUrl } from '../src/dev-fake';
 
 const ROOT = join(__dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
 const catalog: CatalogSource = {
   index: async () => json<ReleaseIndex>('releases.json'),
+  layoutIndex: async () => (existsSync(join(ROOT, 'layout-releases.json')) ? json<ReleaseIndex>('layout-releases.json') : { schema: 1, releases: [] }),
   manifest: async (p) => json<ReleaseManifest>(p),
   hexImage: async (e, m) => parseIntelHex(readFileSync(join(ROOT, 'releases', m.tag, 'hex', e.file), 'utf8')).data,
   layout: async (m, p) => json<EepromLayout>(`releases/${m.tag}/${p}`),
@@ -60,8 +63,7 @@ describe('settings editor in the workflow (add-eeprom-editor 4.1, 4.2)', () => {
   });
 
   it('shows an unknown build read-only with an issue link', async () => {
-    const flash = image(LUME).slice();
-    flash[0x2000] ^= 1;
+    const flash = unmatchedFlash(image(LUME));
     const { wf } = await connected({ mcu: 'avr32dd20', flash, eeprom: savedEeprom() });
     const s = wf.state.settings;
     expect(s).toMatchObject({ kind: 'unknown', reason: 'no-match' });
@@ -159,8 +161,8 @@ describe('settings after a verified flash (add-settings-after-flash)', () => {
 
   it('offers the new build\'s editor after an update, with its defaults and no saved settings', async () => {
     const { wf, fake } = await connected({ mcu: 'avr32dd20', flash: oldImage('hank-lume-x1'), eeprom: savedEeprom() });
-    // r2026-09-12 lume has no layout: the light's own build is not editable
-    expect(wf.state.settings?.kind).toBe('unknown');
+    // the light's own build is the r2026-09-12 entry
+    expect(editable(wf.state.settings)).toMatchObject({ entry: { name: 'hank-lume-x1' }, release: 'r2026-09-12' });
     await wf.flash();
     expect(wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'update', release: 'r2026-10-26' } });
     const st = editable(wf.state.settings);
@@ -170,8 +172,7 @@ describe('settings after a verified flash (add-settings-after-flash)', () => {
   });
 
   it('shows no editor after restoring an image that matches no build', async () => {
-    const flash = image(LUME).slice();
-    flash[0x2000] ^= 1;
+    const flash = unmatchedFlash(image(LUME));
     const { wf } = await connected({ mcu: 'avr32dd20', flash, eeprom: savedEeprom() });
     await wf.restoreSessionBackup();
     expect(wf.state.phase.name).toBe('verified');
@@ -421,5 +422,62 @@ describe('favourites in the light editor', () => {
     expect(wf.settingsChanges()).toEqual([]);
     expect(l.fields[ix('autolock_time')]).toBeDefined();
     expect(now).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('settings of a light matched by defaults (add-defaults-match 4.3, 5.2)', () => {
+  const vendor = () => vendorFlash(image(LUME));
+
+  it('reaches the editor with evidence defaults, from the nearest release whose defaults are found', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: vendor(), eeprom: savedEeprom() });
+    expect(editable(wf.state.settings)).toMatchObject({ evidence: 'defaults', entry: { name: 'hank-lume-x1' }, release: 'r2026-10-26', saved: true });
+  });
+
+  it('is editable on a blank EEPROM', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: vendor(), eeprom: new Uint8Array(256).fill(0xff) });
+    expect(editable(wf.state.settings)).toMatchObject({ evidence: 'defaults', saved: false });
+  });
+
+  it('is blocked, by name and read-only, when a saved value is out of range', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: vendor(), eeprom: savedEeprom(256, (s) => { s[offsetOf('ramp_style')] = 7; }) });
+    const st = wf.state.settings;
+    expect(st).toMatchObject({ kind: 'blocked', saved: true, release: 'r2026-10-26' });
+    expect(st?.kind === 'blocked' && st.why).toContain('ramp_style');
+    expect(st?.kind === 'blocked' && st.issueUrl).toMatch(/^https:\/\/github\.com\//);
+  });
+
+  it('is blocked when the marker is elsewhere', async () => {
+    const e = new Uint8Array(256).fill(0xff);
+    e[0x80] = 0xa5;
+    e.set(defaultsOf(layout), 0x81);
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: vendor(), eeprom: e });
+    expect(wf.state.settings).toMatchObject({ kind: 'blocked', saved: false });
+    expect(wf.state.settings?.kind === 'blocked' && wf.state.settings.why).toMatch(/not where this layout puts them/);
+  });
+
+  it('an identical match has evidence identical', async () => {
+    const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom: savedEeprom() });
+    expect(editable(wf.state.settings).evidence).toBe('identical');
+  });
+});
+
+describe('dev fake: vendor firmware matched by defaults (add-defaults-match 7.1)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('?fake=attiny1634&vendor=hank-emisar-d4v2&settings=saved is editable with the experimental notice', async () => {
+    // the page's catalog below the base, served from public/
+    vi.stubGlobal('fetch', async (url: string) => {
+      const p = join(ROOT, decodeURIComponent(url.replace('https://page.example/', '')));
+      return existsSync(p) ? new Response(readFileSync(p)) : new Response('', { status: 404 });
+    });
+    const programmer = fakeProgrammerFromUrl('?fake=attiny1634&vendor=hank-emisar-d4v2&settings=saved', 'https://page.example/')!;
+    const wf = new Workflow({ programmer, loadHex: async (e) => image(e), autoBackup: true, catalog });
+    wf.setManifest(manifest);
+    await wf.connect();
+    expect(wf.state.backup?.versionString).toBe('0113.2025-11-02');
+    const st = editable(wf.state.settings);
+    expect(st).toMatchObject({ evidence: 'defaults', entry: { name: 'hank-emisar-d4v2' }, release: 'r2025-07-07', saved: true });
+    const html = settingsBlock(wf.state, wf, true).html;
+    expect(html).toContain('matched by default values, not by an identical build: <strong>0113 hank-emisar-d4v2</strong> from release r2025-07-07');
   });
 });

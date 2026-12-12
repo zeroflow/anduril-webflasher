@@ -64,3 +64,29 @@ describe('catalog source with a base URL (add-embeddable-widget 1.1)', () => {
     expect(hexUrl(m, 'a b.hex')).toBe('./releases/r2026-10-26/hex/a%20b.hex');
   });
 });
+
+describe('layoutIndex (add-defaults-match 4.1)', () => {
+  const base = 'https://catalog.example/';
+  const INDEX = { schema: 1, releases: [{ tag: 'r2025-07-07', releaseDate: '2025-07-07', hexCount: 77, manifest: 'releases/r2025-07-07/manifest.json' }] };
+  const serve = (status: number, body = '') => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => { urls.push(url); return new Response(body, { status }); });
+    return urls;
+  };
+
+  it('reads layout-releases.json below the base', async () => {
+    const urls = serve(200, JSON.stringify(INDEX));
+    expect(await catalogSource(base).layoutIndex()).toEqual(INDEX);
+    expect(urls).toEqual([`${base}layout-releases.json`]);
+  });
+
+  it('is empty when the catalog has no layout-releases.json (404)', async () => {
+    serve(404);
+    expect(await catalogSource(base).layoutIndex()).toEqual({ schema: 1, releases: [] });
+  });
+
+  it('fails on other HTTP errors', async () => {
+    serve(503);
+    await expect(catalogSource(base).layoutIndex()).rejects.toThrow(/layout-releases\.json: HTTP 503/);
+  });
+});

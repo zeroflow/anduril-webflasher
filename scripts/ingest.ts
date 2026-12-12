@@ -8,10 +8,21 @@
  *   npm run ingest -- --tag r2026-10-26 --layouts-only   # (re)build only the EEPROM layouts
  *   npm run ingest -- --no-layouts      # skip the layout step (no Docker needed)
  *   npm run ingest -- --tag r2026-10-26 --combined-only  # rederive only the combined settings layout
+ *   npm run ingest -- --tag r2025-07-07 --for-matching   # layout-only release (add-defaults-match D3)
+ *
+ * --for-matching downloads and builds the release like a full ingest, gives layouts by identical
+ * build or defaults match against the downloaded hex files, then drops the hex files and readmes.
+ * The release is listed in layout-releases.json, never in releases.json, so neither page nor
+ * widget offers it for flashing; the page uses its layouts to match lights by default values.
+ * A later full ingest of the same tag moves it to releases.json and keeps its layouts (no layout
+ * build; run --layouts-only afterwards to rebuild them).
  *
  * The layout step (add-eeprom-editor) builds the release in Docker (scripts/layout/); its
  * clone and DFPs are cached in --layout-cache (default .cache/layout). A failing layout step
  * leaves entries without layouts and does not fail the ingest.
+ *
+ * A full ingest also adds the release's hex fingerprints to fingerprints.json (add-defaults-match
+ * D8; `npm run fingerprints` rebuilds that file from all upstream releases).
  *
  * Writes `changed=true|false` and `tag=<tag>` to $GITHUB_OUTPUT when set.
  */
@@ -19,7 +30,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';
-import { IngestError, UPSTREAM_REPO, ingestZip, readIndex } from './ingest-lib';
+import { IngestError, UPSTREAM_REPO, ingestForMatching, ingestZip, readIndex, readLayoutIndex } from './ingest-lib';
 import { COMBINED_FILE, DockerLayoutBuilder, addCombinedLayout, addLayouts, layoutReport } from './layout-build';
 
 interface GhRelease {
@@ -36,6 +47,7 @@ const { values } = parseArgs({
     'layouts-only': { type: 'boolean', default: false },
     'no-layouts': { type: 'boolean', default: false },
     'combined-only': { type: 'boolean', default: false },
+    'for-matching': { type: 'boolean', default: false },
     'layout-cache': { type: 'string', default: '.cache/layout' },
   },
 });
@@ -91,7 +103,8 @@ async function main(): Promise<void> {
       tag ? `/repos/${UPSTREAM_REPO}/releases/tags/${encodeURIComponent(tag)}` : `/repos/${UPSTREAM_REPO}/releases/latest`,
     );
     tag = rel.tag_name;
-    if (!values.force && readIndex(outDir).releases.some((r) => r.tag === tag)) {
+    const present = values['for-matching'] ? readLayoutIndex(outDir) : readIndex(outDir);
+    if (!values.force && present.releases.some((r) => r.tag === tag)) {
       console.log(`Release ${tag} is already ingested; nothing to do.`);
       output('changed', 'false');
       output('tag', tag);
@@ -106,7 +119,20 @@ async function main(): Promise<void> {
     zipName = asset.name;
   }
 
-  const { manifest, releaseDir } = await ingestZip(zip, { tag: tag!, zipName, outDir });
+  if (values['for-matching']) {
+    if (!tag) throw new IngestError('--for-matching needs --tag');
+    console.log('Building EEPROM layouts (layout-only release) ...');
+    const { manifest, releaseDir, summary } = await ingestForMatching(zip, { tag, zipName, outDir },
+      (dir) => addLayouts(dir, new DockerLayoutBuilder(values['layout-cache']!)));
+    console.log(`Ingested ${tag} as a layout-only release into ${releaseDir} (no hex files; listed in layout-releases.json)`);
+    console.log(`  entries: ${manifest.entries.length}`);
+    for (const line of layoutReport(summary)) console.log(line);
+    output('changed', 'true');
+    output('tag', tag);
+    return;
+  }
+
+  const { manifest, releaseDir, promoted } = await ingestZip(zip, { tag: tag!, zipName, outDir });
   const verified = manifest.entries.filter((e) => e.verified).length;
   console.log(`Ingested ${tag} into ${releaseDir}`);
   console.log(`  hex entries:        ${manifest.entries.length} (${verified} verified)`);
@@ -115,7 +141,8 @@ async function main(): Promise<void> {
   for (const e of manifest.entries.filter((x) => !x.verified)) {
     console.warn(`  WARNING: ${e.file}: embedded model ${e.embeddedModelNumber ?? 'none'} != MODELS ${e.modelNumber}`);
   }
-  if (!values['no-layouts']) await layouts(releaseDir);
+  if (promoted) console.log('  was a layout-only release: layouts kept (rebuild with --layouts-only)');
+  else if (!values['no-layouts']) await layouts(releaseDir);
   output('changed', 'true');
   output('tag', tag!);
 }

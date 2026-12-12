@@ -8,6 +8,7 @@ import { html, type Raw } from '../ui/dom';
 import { ISP_NO_DEVICE_CAUSES, NO_DEVICE_CAUSES } from '../ui/advice';
 import { extractVersion } from '../lib/version';
 import type { SessionState } from '../core/session';
+import { writeCheck, writeCheckText } from '../lib/write-check';
 
 export interface ViewInput {
   state: SessionState;
@@ -115,10 +116,21 @@ function step(v: ViewInput): Raw {
         return html`<div class="result ok"><h3>${lampWord('ok', 'settings written and verified')}</h3>
           <p>${s.written} ${s.written === 1 ? 'change' : 'changes'}. The light starts with them after it is disconnected.</p></div>`;
       }
-      return s.backup ? html`<p class="hint">The light is read${s.match?.kind === 'matched' ? '' : ' (its build is not in the catalog with a settings layout)'}.</p>` : html``;
+      return s.backup ? readHint(s) : html``;
     case 'idle':
       return html`${connectKeys(v, false)}${s.notice?.code === 'no-light' ? noLightAdvice(s) : ''}`;
   }
+}
+
+/** After reading: whether the build is known, and how (add-defaults-match D6, D7). */
+function readHint(s: SessionState): Raw {
+  const m = s.match;
+  if (m?.kind !== 'matched') return html`<p class="hint">The light is read (its build is not in the catalog with a settings layout).</p>`;
+  if (m.evidence === 'identical') return html`<p class="hint">The light is read.</p>`;
+  const which = html`matched by default values, not by an identical build: ${m.entry.modelNumber} ${m.entry.name} from release ${m.manifest.tag}`;
+  const fits = writeCheck(m.layout, s.eeprom ?? s.backup!.sections.eeprom.data, m.evidence);
+  if (!fits.writable) return html`<p class="hint">The light is read. Its firmware was ${which}. Its settings cannot be written: ${writeCheckText(fits)}</p>`;
+  return html`<p class="hint">The light is read.</p><p class="hint"><span class="tag">experimental</span> Its firmware was ${which}. Keep the backup.</p>`;
 }
 
 function noLightAdvice(s: SessionState): Raw {

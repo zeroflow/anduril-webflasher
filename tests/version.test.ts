@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { decodeModelNumber, extractVersion, releaseDate } from '../src/lib/version';
+import { decodeModelNumber, extractVersion, parseVersionString, releaseDate } from '../src/lib/version';
 import { parseIntelHex } from '../src/lib/ihex';
 import { fixture } from './helpers';
 
@@ -117,5 +117,17 @@ describe('extractVersion: legacy <YYYYMMDD><model> form (add-isp-usbasp, design 
 
   it('reports several legacy strings as ambiguous', () => {
     expect(extractVersion(flashWith('202112130113', '202201010111'), known('0111', '0113')).status).toBe('ambiguous');
+  });
+});
+
+describe('parseVersionString (add-defaults-match 4.2)', () => {
+  it('reads both forms', () => {
+    expect(parseVersionString('0453.2026-10-26')).toEqual({ modelNumber: '0453', buildDate: '2026-10-26' });
+    expect(parseVersionString('1632==20.2026-10-26')).toEqual({ modelNumber: '1632dd20', buildDate: '2026-10-26' });
+    expect(parseVersionString('0452.2025-07-07+158#1')).toEqual({ modelNumber: '0452', buildDate: '2025-07-07' });
+    expect(parseVersionString('202112130113')).toEqual({ modelNumber: '0113', buildDate: '2021-12-13' });
+  });
+  it('is null for anything else', () => {
+    for (const s of ['', 'x0453.2026-10-26', '0453.2026-10-26 ', '202113130113', '0453']) expect(parseVersionString(s)).toBeNull();
   });
 });

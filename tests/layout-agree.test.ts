@@ -7,8 +7,8 @@ import type { EepromLayout } from '../src/lib/manifest';
 const layout = (rel: string, name: string) =>
   JSON.parse(readFileSync(join(__dirname, '..', 'public', 'releases', rel, 'layouts', `${name}.json`), 'utf8')) as EepromLayout;
 
-// 0461 has no layout in r2026-09-12 (its build differs from the published hex), so the
-// cross-release case uses the Emisar D4v2 (0113), which has one in both releases.
+// The cross-release case uses the Emisar D4v2 (0113), whose layout is an identical build in both
+// releases (0461 of r2026-09-12 is a defaults match only, add-defaults-match).
 const D4V2_OLD = layout('r2026-09-12', 'hank-emisar-d4v2');
 const D4V2_NEW = layout('r2026-10-26', 'hank-emisar-d4v2');
 const LUME_0461 = layout('r2026-10-26', 'fireflies-lume-x1-attiny1616');

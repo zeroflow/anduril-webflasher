@@ -219,6 +219,18 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
     label: 'Aux high while on', group: 'aux', help: 'Main LED level above which the aux LEDs light at high while on.',
     kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
   },
+  // Older name (r2025-07-07 ui/anduril/load-save-config-fsm.h): fsm/ramping.c `level > cfg.button_led_low_ramp_level`,
+  // battcheck-mode.c `cfg.button_led_low_ramp_level = value - 1`; same meaning as aux_low_ramp_level
+  button_led_low_ramp_level: {
+    label: 'Aux low while on', group: 'aux', help: 'Main LED level above which the aux LEDs light at low while on.',
+    kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
+  },
+  // Older name (r2025-07-07): fsm/ramping.c `<< (level > cfg.button_led_high_ramp_level)`, battcheck-mode.c `value - 1`;
+  // same meaning as aux_high_ramp_level
+  button_led_high_ramp_level: {
+    label: 'Aux high while on', group: 'aux', help: 'Main LED level above which the aux LEDs light at high while on.',
+    kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
+  },
   // ui/anduril/aux-leds.c: voltage shown while `arg < post_off_voltage * SLEEP_TICKS_PER_SECOND`; 0 skips it (off-mode.c)
   post_off_voltage: {
     label: 'Voltage after off', group: 'aux', help: 'How long the aux LEDs show the battery voltage after turning off.',
@@ -229,6 +241,28 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
   aw2016_level_hi: { label: 'Aux high brightness', group: 'aux', help: 'Row of the aux driver current table for aux high.', kind: { kind: 'raw' }, portable: false },
   aw2016_level_on: { label: 'Aux brightness as channel', group: 'aux', help: 'Row of the aux driver current table when the aux LEDs are the channel.', kind: { kind: 'raw' }, portable: false },
   aw2016_level_povd: { label: 'Aux brightness for voltage', group: 'aux', help: 'Row of the aux driver current table for the voltage display.', kind: { kind: 'raw' }, portable: false },
+  // Older names (r2025-07-07), shown as raw numbers: the source fixes patterns and colours as numbers, not as
+  // enums the build facts can carry. ui/anduril/aux-leds.c rgb_led_update: `pattern = (mode>>4)` (0 off, 1 low,
+  // 2 high, 3 blinking; aux-leds.h RGB_LED_NUM_PATTERNS 4), `color = mode & 0x0f` (0-6 red, yellow, green, cyan,
+  // blue, purple, white per rgb_led_colors; 7 disco; 8 rainbow; 9-10 voltage; RGB_LED_NUM_COLORS 11);
+  // off-mode.c rgb_led_update(cfg.rgb_led_off_mode), lockout-mode.c rgb_led_update(cfg.rgb_led_lockout_mode)
+  rgb_led_off_mode: {
+    label: 'Aux LEDs while off', group: 'aux',
+    help: 'Pattern × 16 + colour. Patterns: 0 off, 1 low, 2 high, 3 blinking. Colours: 0 red, 1 yellow, 2 green, 3 cyan, 4 blue, 5 purple, 6 white, 7 disco, 8 rainbow, 9 voltage.',
+    kind: { kind: 'raw' }, portable: false,
+  },
+  rgb_led_lockout_mode: {
+    label: 'Aux LEDs in lockout', group: 'aux',
+    help: 'Pattern × 16 + colour. Patterns: 0 off, 1 low, 2 high, 3 blinking. Colours: 0 red, 1 yellow, 2 green, 3 cyan, 4 blue, 5 purple, 6 white, 7 disco, 8 rainbow, 9 voltage.',
+    kind: { kind: 'raw' }, portable: false,
+  },
+  // Older name (r2025-07-07): aux-leds.h "bits 2-3 control lockout mode, bits 0-1 control off mode; modes are:
+  // 0=off, 1=low, 2=high, 3=blinking"; off-mode.c `indicator_led_mode & 0x03`, lockout-mode.c `indicator_led_mode >> 2`
+  indicator_led_mode: {
+    label: 'Aux LED', group: 'aux',
+    help: 'Lockout mode × 4 + off mode. Modes: 0 off, 1 low, 2 high, 3 blinking.',
+    kind: { kind: 'raw' }, portable: false,
+  },
 
   // ---- channels ----
   // ui/anduril/channel-modes.c: current channel mode, an entry of enum channel_modes_e

@@ -90,7 +90,8 @@ fuses, user row or lock byte), matches the flash against the catalog, and resolv
 | `name` | `string \| null` | Catalog name of the build, e.g. `hank-lume-x1`; null for an unknown build. |
 | `serial` | `string \| null` | Factory serial number as uppercase hex; null on ISP MCUs, which have none. |
 | `eeprom` | `Uint8Array` | The whole EEPROM. |
-| `layout` | `object \| null` | The build's settings layout (format below); null when the light's flash equals no catalog hex with a layout, or when the catalog could not be read. |
+| `layout` | `object \| null` | The build's settings layout (format below); null for an unknown build (the flash equals no catalog hex with a layout and no layout's default values are found in it), or when the catalog could not be read. |
+| `evidence` | `string \| null` | How the build was matched: `"identical"` (the flash is a catalog hex whose build was reproduced byte for byte) or `"defaults"` (the build's default values were found once in the flash: vendor firmware, older releases; treat writes as experimental). Null for an unknown build. |
 | `backup` | `object` | The full backup (see [The backup](#the-backup)). |
 | `catalogError` | `string \| null` | Why the catalog could not be read (offline, mirror down, your CSP); null when it was read. The light is still read and its backup handed over. |
 

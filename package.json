@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "ingest": "tsx scripts/ingest.ts"
+    "ingest": "tsx scripts/ingest.ts",
+    "fingerprints": "tsx scripts/fingerprints.ts"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
