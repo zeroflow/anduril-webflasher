@@ -32,7 +32,7 @@
 
 ## 5. Integration check on hardware
 
-- [ ] 5.1 From the published site's example page, read and write settings on a UPDI light (0461 or similar) and an ISP light over a USBasp, including a refused write for a layout mismatch and a cancelled confirmation (and, with two ISP lights at hand, `light-changed` after moving the clip between `read()` and `write()`); record the result in `docs/hardware-log.md`
+- [x] 5.1 From the published site's example page, read and write settings on a UPDI light (0461 or similar) and an ISP light over a USBasp, including a refused write for a layout mismatch and a cancelled confirmation (and, with two ISP lights at hand, `light-changed` after moving the clip between `read()` and `write()`); record the result in `docs/hardware-log.md`
 
 ## 6. Review follow-up
 
