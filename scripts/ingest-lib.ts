@@ -112,6 +112,11 @@ export async function buildManifest(zip: Uint8Array, tag: string, zipName: strin
   if (models.length === 0) throw new IngestError('MODELS file contains no model lines');
 
   const match = matchHexFiles(models, [...layout.hexFiles.keys()]);
+  // Nothing matched means the hex names are in a form we do not know: refuse rather than publish an empty catalog.
+  if (match.matched.length === 0) {
+    const files = [...layout.hexFiles.keys()].sort();
+    throw new IngestError(`None of the ${files.length} hex files matches a MODELS line (e.g. ${files[0]}); has the hex file name form changed?`);
+  }
 
   const entries: ManifestEntry[] = [];
   for (const { file, model } of match.matched) {

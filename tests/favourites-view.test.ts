@@ -10,6 +10,11 @@ import { favouritesSection } from '../src/ui/favourites-view';
 const PUBLIC = join(import.meta.dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(PUBLIC, p), 'utf8')) as T;
 const INDEX = json<ReleaseIndex>('releases.json');
+/**
+ * The release the page takes the combined layout from: the newest one that has it. Not simply
+ * releases[0], since a release may be ingested without layouts (the layout step is fail-soft).
+ */
+const COMBINED_TAG = INDEX.releases.find((r) => json<ReleaseManifest>(r.manifest).settingsCombined)!.tag;
 
 /** The ingested catalog, optionally without `settingsCombined` in every manifest. */
 function catalog(opts: { withoutCombined?: boolean } = {}): CatalogSource & { loaded: string[] } {
@@ -90,7 +95,7 @@ describe('favourites section (4.1)', () => {
 describe('favourites editor (4.2)', () => {
   it('uses the newest release’s combined layout', async () => {
     const { m } = await setup();
-    expect(m.state.combined).toMatchObject({ kind: 'ready', release: INDEX.releases[0].tag, layout: { combined: true } });
+    expect(m.state.combined).toMatchObject({ kind: 'ready', release: COMBINED_TAG, layout: { combined: true } });
   });
 
   it('marks auto lock at 10 min, saves, and lists "Auto lock 10 min"', async () => {
@@ -105,7 +110,7 @@ describe('favourites editor (4.2)', () => {
     await m.save();
     expect(m.state.editing).toBeNull();
     expect(text(html())).toContain('Auto lock 10 min');
-    expect(await store.load()).toMatchObject({ release: INDEX.releases[0].tag, items: [{ field: 'autolock_time', element: null, value: { n: 10 } }] });
+    expect(await store.load()).toMatchObject({ release: COMBINED_TAG, items: [{ field: 'autolock_time', element: null, value: { n: 10 } }] });
   });
 
   it('ignores typing into an unmarked setting, and unmarking resets it', async () => {
@@ -185,7 +190,7 @@ describe('without a combined layout (4.3)', () => {
   it('loads only the combined layout of the newest release that has one', async () => {
     const src = catalog();
     const c = await newestCombined(src);
-    expect(c?.release).toBe(INDEX.releases[0].tag);
-    expect(src.loaded).toEqual([`${INDEX.releases[0].tag}/settings-combined.json`]);
+    expect(c?.release).toBe(COMBINED_TAG);
+    expect(src.loaded).toEqual([`${COMBINED_TAG}/settings-combined.json`]);
   });
 });
