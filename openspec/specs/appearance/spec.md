@@ -41,7 +41,7 @@ The chosen theme SHALL be stored in the browser and restored on later visits and
 - **THEN** the page renders according to the system preference, the control still switches the theme for the current page view, and no error is shown
 
 ### Requirement: Each colour has exactly one meaning
-The interface SHALL use a fixed set of colour roles, each with a single meaning in both themes. The accent ("instrument blue") marks only the primary action and keyboard focus. Ok green marks only success or verified state. Fault red marks only errors and destructive actions. Amber marks only "active / working", an update that is waiting to be flashed, the blink-count dots, and cautions (the caution frame and its lamp). No other hues SHALL be used for meaning or decoration.
+The interface SHALL use a fixed set of colour roles, each with a single meaning in both themes. The accent ("instrument blue") marks only the primary action and keyboard focus. Ok green marks only success or verified state. Fault red marks only errors and destructive actions. Amber marks only "active / working", an update that is waiting to be flashed, the blink-count dots, and cautions (the caution frame and its lamp). No other hues SHALL be used for meaning or decoration except LED colours.
 
 #### Scenario: Primary action
 - **WHEN** a wizard step offers its main action (for example "Read backup" or "Flash")
@@ -204,3 +204,18 @@ A `[?]` key SHALL be drawn in ink and housing only, smaller than the page's acti
 #### Scenario: Key next to a setting
 - **WHEN** a settings row shows its `[?]`
 - **THEN** the key is outlined in ink, smaller than "review changes", and uses no colour role
+
+### Requirement: LED colours are content, not roles
+Colours that depict the colour of the light's own LEDs SHALL appear only in the aux LED editor. Each SHALL be drawn inside a lamp bezel with its name beside it, and SHALL NOT signal any status of the page. Which colour is chosen SHALL be marked without relying on colour (a ring and a bold name).
+
+#### Scenario: Red aux colour is not a fault
+- **WHEN** the aux LED editor shows the colour "red"
+- **THEN** it is a lamp in its bezel named "red", and nothing outside the aux LED editor uses that red
+
+#### Scenario: Chosen colour without colour vision
+- **WHEN** the colour "green" is chosen for the aux LEDs while off
+- **THEN** its lamp has a ring and its name is bold, so the choice reads the same in greyscale
+
+#### Scenario: Black lamp stays visible
+- **WHEN** a build names the colour "black" and the dark theme is active
+- **THEN** its lamp's bezel reaches at least 3:1 against the housing, so the lamp can be seen and chosen
