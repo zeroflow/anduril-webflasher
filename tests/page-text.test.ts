@@ -12,7 +12,8 @@ import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programme
 import { parseIntelHex } from '../src/lib/ihex';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import type { CatalogSource } from '../src/lib/build-match';
-import { defaultsOf } from '../src/lib/settings';
+import { defaultsOf, valuesOf } from '../src/lib/settings';
+import { settingsTable } from '../src/ui/settings-view';
 import { caution, notice } from '../src/ui/panel';
 import { applyExplain, resetExplainForTests } from '../src/ui/explain';
 import { vendorFlash } from './helpers';
@@ -320,6 +321,17 @@ describe('settings editor (eeprom-editing "Setting help is behind its [?]")', ()
     expect([rgb.label, one.label]).toEqual(['RGB aux LEDs', 'Single-colour aux LED']);
     expect(rgb.help).toMatch(/single-colour aux LED/);
     expect(one.help).toMatch(/patterns only/);
+    // rendered as aux blocks under their own headings, each with its [?] (aux-led-editor 2.7)
+    const layout = json<EepromLayout>('releases/r2026-12-11/settings-combined.json');
+    const current = valuesOf(layout, defaultsOf(layout));
+    const box = document.createElement('div');
+    box.innerHTML = settingsTable({ layout, current, inputs: current.map((f) => f.map(String)), mode: { kind: 'light', favourites: null } }).html;
+    const heads = [...box.querySelectorAll('.aux-head')];
+    expect(heads.map((h) => h.querySelector('.setting-label')!.textContent)).toEqual(['RGB aux LEDs', 'Single-colour aux LED']);
+    expect(heads.every((h) => h.querySelector('.help-key'))).toBe(true);
+    expect(box.querySelector('#aux-aux-rgb .explain')!.textContent).toContain(rgb.help);
+    expect(box.querySelector('#aux-aux1 .explain')!.textContent).toContain(one.help);
+    expect(box.querySelector('#matrix-aux-rgb, #matrix-aux1')).toBeNull();
   });
 
   it('tactical slots are holds, not clicks', () => {

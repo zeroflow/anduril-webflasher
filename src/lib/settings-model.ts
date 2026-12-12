@@ -349,6 +349,8 @@ export interface ResolvedMatrix {
   help?: string;
   rows: MatrixRow[];
   columns: ResolvedColumn[];
+  /** How the matrix is drawn, from its declaration; absent: a table. */
+  display?: 'aux';
 }
 
 /** Index of a field the build has and the page knows (with its facts), else -1. */
@@ -400,7 +402,7 @@ export function resolveMatrices(layout: EepromLayout): ResolvedMatrix[] {
   return MATRICES.flatMap((m) => {
     const rows = matrixRows(layout, m.rows);
     const columns = rows.length ? m.columns.map((c) => matrixColumn(layout, c, rows)).filter((c): c is ResolvedColumn => !!c) : [];
-    return columns.length ? [{ id: m.id, group: m.group, label: m.label, help: m.help, rows, columns }] : [];
+    return columns.length ? [{ id: m.id, group: m.group, label: m.label, help: m.help, rows, columns, ...(m.display ? { display: m.display } : {}) }] : [];
   });
 }
 

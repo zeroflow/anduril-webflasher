@@ -100,9 +100,6 @@ shows its full name:
 
 - **Ramps**: the smooth, stepped and Simple UI ramp by floor, ceiling and steps (for the
   smooth ramp, "steps" is its ramp speed: 1 is full speed).
-- **RGB aux LEDs** and **Single-colour aux LED**: while off and in lockout, by pattern and
-  colour. Some lights have, besides the RGB aux LEDs, a single-colour aux LED (for example in
-  the button); it has a table of its own with patterns only.
 - **Channel modes**: on lights with more than one set of LEDs (two tints, or the aux LEDs as a
   light source), each channel mode is one way to drive them: one set, both, or a blend. While
   the light is on, 3C goes to the next mode in rotation and 9H chooses the rotation. The table
@@ -114,6 +111,21 @@ shows its full name:
 
 A cell checks its value like a row and is marked when changed, with "was …" naming the
 value on the light. Everything else stays a row in its group.
+
+**Aux LEDs.** **RGB aux LEDs** and **Single-colour aux LED** each have a heading, with a
+block for "while off" and one for "in lockout"; pointing at a block's name shows the
+firmware's name (`auxrgb_off_mode`). Some lights have, besides the RGB aux LEDs, a
+single-colour aux LED (for example in the button); it has patterns only. The pattern is a row
+of segments, one per pattern of the build, the chosen one set in reverse. Each segment shows a
+small sketch of its timing: a flat line at no, low or high brightness for off, low and high,
+and the firmware's animation, one bar per frame, for the blinking patterns (the single-colour
+LED has its own blink). AW2016 breathing patterns and patterns the page does not know show
+their name only. The RGB colour is a row of lamps filled with the LED's colour, disco, rainbow
+and voltage as gradients, the chosen one with a ring and its name in bold; a colour the page
+does not know is a text choice. While the pattern is "off", the lamps are dimmed but can still
+be chosen. "Voltage (again)", the firmware's second copy of "voltage", is not offered: a light
+that has it stored shows the voltage lamp as chosen and keeps its byte until you choose a
+colour. Segments and lamps are radio buttons, so the arrow keys move between them.
 
 **The ramp axis.** Above the ramp table, a drawing shows the levels 1 to the ramp size
 (150 on most lights) with a lane per ramp from its floor to its ceiling. It shows levels,
@@ -139,7 +151,7 @@ change; the table stays the way to enter an exact value and to edit by keyboard.
 named and numbered as the matched firmware build has them, because they differ between
 builds: `strobe_type` 2 is lightning storm on one light and police colour strobe on another.
 They are offered as dropdowns or as the rows of their table; the aux LED settings, which pack
-pattern and colour into one byte, as two dropdowns; the channel modes in rotation as one
+pattern and colour into one byte, as pattern segments and colour lamps; the channel modes in rotation as one
 checkbox per mode; a tactical slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
 temperatures with their unit.
 
@@ -322,6 +334,9 @@ Each colour has one meaning:
 | green  | verified |
 | amber  | working, an update waiting to be flashed, or caution |
 | red    | fault |
+
+The colours of the light's own LEDs appear only in the aux LED editor, each as a lamp in its
+bezel with its name: they are content, not a meaning. A red aux lamp is not a fault.
 
 Text that must be read before acting is a **caution**: an amber frame with a lamp and the word
 "caution" (for example "Settings are reset to the firmware's defaults" above the flash key, or

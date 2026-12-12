@@ -6,6 +6,9 @@ import { FavouritesHub, MemoryFavouritesStore } from '../src/lib/favourites';
 import type { EepromLayout, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import { FavouritesModel, newestCombined } from '../src/ui/favourites-model';
 import { favouritesSection } from '../src/ui/favourites-view';
+import { settingsTable } from '../src/ui/settings-view';
+import { defaultsOf, valuesOf } from '../src/lib/settings';
+import { JSDOM } from 'jsdom';
 
 const PUBLIC = join(import.meta.dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(PUBLIC, p), 'utf8')) as T;
@@ -178,6 +181,41 @@ describe('favourites editor (4.2)', () => {
     m.mark(at('autolock_time'), 0, true);
     await m.save();
     expect(hub.items).toEqual([rotation, expect.objectContaining({ field: 'autolock_time' })]);
+  });
+});
+
+describe('favourite marks of the aux LEDs (aux-led-editor 2.6)', () => {
+  const AUX = ['auxrgb_off_mode', 'auxrgb_lockout_mode', 'aux1_mode'];
+  /** Elements of the aux blocks that carry a mark, by Anduril name, as often as they do. */
+  const marksIn = (html: string, layout: EepromLayout, attr: 'data-mark' | 'data-fav') => {
+    const d = new JSDOM(html).window.document;
+    return [...d.querySelectorAll(`.aux [${attr}]`)].map((x) => layout.fields[Number(x.getAttribute(attr)!.split(':')[0])].name).sort();
+  };
+
+  it('has one mark per aux element in the favourites editor, and unmarked radios are off', async () => {
+    const { m, html, at } = await setup();
+    m.edit();
+    const layout = m.editor()!.layout;
+    expect(marksIn(html(), layout, 'data-mark')).toEqual([...AUX].sort());
+    const d = new JSDOM(html()).window.document;
+    // aux1_mode is one byte for both blocks: its mark sits at the heading
+    expect(d.querySelector('#aux-aux1 .aux-head [data-mark]')).not.toBeNull();
+    expect(d.querySelector('#aux-aux-rgb .aux-label [data-mark]')).not.toBeNull();
+    const radios = [...d.querySelectorAll<HTMLInputElement>('.aux input[type="radio"]')];
+    expect(radios.length).toBeGreaterThan(0);
+    expect(radios.every((x) => x.disabled)).toBe(true);
+    m.mark(at('auxrgb_off_mode'), 0, true);
+    const after = [...new JSDOM(html()).window.document.querySelectorAll<HTMLInputElement>('.aux input[type="radio"]')];
+    const fi = at('auxrgb_off_mode');
+    expect(after.filter((x) => !x.disabled).every((x) => x.dataset.field === String(fi))).toBe(true);
+    expect(after.some((x) => !x.disabled)).toBe(true);
+  });
+
+  it('has one mark per aux element in the light editor', () => {
+    const layout = json<EepromLayout>(`releases/${COMBINED_TAG}/settings-combined.json`);
+    const current = valuesOf(layout, defaultsOf(layout));
+    const out = settingsTable({ layout, current, inputs: current.map((f) => f.map(String)), mode: { kind: 'light', favourites: [] } }).html;
+    expect(marksIn(out, layout, 'data-fav')).toEqual([...AUX].sort());
   });
 });
 

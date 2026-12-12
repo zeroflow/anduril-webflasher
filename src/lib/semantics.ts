@@ -379,6 +379,8 @@ export interface MatrixDecl {
   help?: string;
   rows: MatrixRows;
   columns: MatrixColumn[];
+  /** `aux`: drawn as a block per row with pattern segments and colour lamps, not as a table (aux-led-editor D1). */
+  display?: 'aux';
 }
 
 const AUX_ROWS = { fixed: [{ key: 'off', label: 'while off' }, { key: 'lockout', label: 'in lockout' }] };
@@ -399,8 +401,8 @@ export const MATRICES: MatrixDecl[] = [
     ],
   },
   {
-    id: 'aux-rgb', group: 'aux', label: 'RGB aux LEDs',
-    help: 'The coloured aux LEDs next to the main LEDs. Some lights also have a single-colour aux LED, for example in the button: it has a table of its own, “Single-colour aux LED”.',
+    id: 'aux-rgb', group: 'aux', label: 'RGB aux LEDs', display: 'aux',
+    help: 'The coloured aux LEDs next to the main LEDs. Some lights also have a single-colour aux LED, for example in the button: it is set under its own heading, “Single-colour aux LED”.',
     rows: AUX_ROWS,
     columns: [
       { label: 'pattern', cell: 'packed', byRow: { off: { field: 'auxrgb_off_mode', part: 'hi' }, lockout: { field: 'auxrgb_lockout_mode', part: 'hi' } } },
@@ -409,7 +411,7 @@ export const MATRICES: MatrixDecl[] = [
   },
   {
     // aux1_mode packs both rows into one byte: off in the low nibble, lockout in the high one
-    id: 'aux1', group: 'aux', label: 'Single-colour aux LED',
+    id: 'aux1', group: 'aux', label: 'Single-colour aux LED', display: 'aux',
     help: 'An aux LED with one colour, for example in the button, set apart from the RGB aux LEDs. It has patterns only, no colours.',
     rows: AUX_ROWS,
     columns: [

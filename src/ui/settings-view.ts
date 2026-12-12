@@ -3,11 +3,12 @@
  * by meaning: add-settings-semantics D5). Markup only; the wizard view routes its actions and
  * control changes to the workflow, which keeps raw numbers as the edit state.
  */
+import { auxColour, auxFrames, type Frames } from '../lib/aux-look';
 import { hexDump } from '../lib/issue-link';
 import type { EepromLayout } from '../lib/manifest';
 import { isExperimentalMcu } from '../lib/mcu';
 import { AXIS_FIELDS, rampAxis } from '../lib/ramp-view';
-import type { ChoiceOption, GroupId } from '../lib/semantics';
+import type { ChoiceOption, FactList, GroupId } from '../lib/semantics';
 import { GROUPS, SEMANTICS, isPortable } from '../lib/semantics';
 import { defaultsOf, valuesOf, type Values } from '../lib/settings';
 import {
@@ -411,6 +412,121 @@ function matrix(st: EditorData, m: ResolvedMatrix, byKey: Map<string, Row>): Raw
     ${status.map((n) => html`<p class="hint matrix-status">${n}</p>`)}</td></tr>`;
 }
 
+// ---- aux LEDs (change aux-led-editor) ----
+
+/** Bar heights of a sketch per brightness (none, low, high); none is a hairline, so frames stay countable. */
+const SKETCH_H = 12;
+const BAR = [0.75, SKETCH_H / 3, SKETCH_H];
+
+/**
+ * A pattern's timing (design D3): a steady level as a line at its height, an animation as one bar
+ * per frame. Drawn in currentColor, so it inverts with the chosen segment.
+ */
+function sketch(frames: Frames): Raw {
+  if (frames.length === 1) {
+    const y = SKETCH_H - BAR[frames[0]];
+    return html`<svg class="aux-sketch" viewBox="0 0 48 ${SKETCH_H}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect x="0" y="${y}" width="48" height="1.5"/></svg>`;
+  }
+  const w = 3;
+  return html`<svg class="aux-sketch" viewBox="0 0 ${frames.length * w} ${SKETCH_H}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${frames.map((f, i) =>
+    html`<rect x="${i * w}" y="${SKETCH_H - BAR[f]}" width="${w - 1}" height="${BAR[f]}"/>`)}</svg>`;
+}
+
+/** The build's fact name of a value (`aux_rgb_red_e`), for the look; undefined when it has none. */
+const factName = (st: EditorData, fact: FactList, value: number) => st.layout.facts?.[fact]?.find((i) => i.value === value)?.name;
+
+/**
+ * One choice of a pattern or colour row (design D2): a radio with the select's edit protocol,
+ * visually hidden inside its label, which shows the segment or lamp.
+ */
+function auxChoice(st: EditorData, r: Row, part: 'hi' | 'lo', value: number, checked: boolean, body: Raw, cls: string): Raw {
+  const id = `${inputId(r.fi, r.setting.index)}-${part}-${value}`;
+  const name = `${helpPrefix(st)}-aux-${r.fi}-${r.setting.index}-${part}`;
+  return html`<label class="${cls}"><input type="radio" class="visually-hidden" name="${name}" id="${id}" data-field="${r.fi}" data-element="${r.setting.index}" data-control="${part}" value="${value}" ${checked ? 'checked' : ''}${off(r)}>${body}</label>`;
+}
+
+/**
+ * The choices of one nibble: pattern segments with their sketch, or colour lamps (design D3, D4).
+ * Hidden colours are not offered and show as voltage (D5); a value the build does not name is an
+ * extra chosen text choice.
+ */
+function auxChoices(st: EditorData, r: Row, part: 'hi' | 'lo', what: 'pattern' | 'colour', format: 'rgb' | 'aux1'): Raw {
+  const k = r.setting.info.kind;
+  const range = rangeOf(st.layout, r.setting.field, r.setting.index);
+  if (k.kind !== 'auxPacked' || range.kind !== 'packed') return html``;
+  const fact = k[part].fact;
+  const raw = r.edited ?? r.setting.raw;
+  const now = part === 'hi' ? raw >> 4 : raw & 0x0f;
+  const opts = range[part];
+  const looks = new Map(opts.map((o) => [o.value, what === 'colour' ? auxColour(factName(st, fact, o.value) ?? '') : undefined]));
+  const hidden = (v: number) => { const l = looks.get(v); return !!l && 'hidden' in l; };
+  // a stored hidden colour shows as voltage, the colour it is a copy of
+  const voltage = opts.find((o) => factName(st, fact, o.value) === 'aux_rgb_voltage_e');
+  const shown = hidden(now) && voltage ? voltage.value : now;
+  const named = opts.some((o) => o.value === now);
+  const extra = named ? '' : auxChoice(st, r, part, now, true, html`<span class="aux-name">${now} (${UNNAMED})</span>`, what === 'pattern' ? 'aux-seg' : 'aux-text');
+  const items = opts.filter((o) => !hidden(o.value)).map((o) => {
+    if (what === 'pattern') {
+      const frames = auxFrames(factName(st, fact, o.value) ?? '', format);
+      return auxChoice(st, r, part, o.value, o.value === shown, html`<span class="aux-name">${o.label}</span>${frames ? sketch(frames) : ''}`, 'aux-seg');
+    }
+    const look = looks.get(o.value);
+    return look && 'fill' in look
+      ? auxChoice(st, r, part, o.value, o.value === shown, html`<span class="lamp aux-led" style="background: ${look.fill}"></span><span class="aux-name">${o.label}</span>`, 'aux-lamp')
+      : auxChoice(st, r, part, o.value, o.value === shown, html`<span class="aux-name">${o.label}</span>`, 'aux-text');
+  });
+  return html`${extra}${items}`;
+}
+
+/** Whether the pattern of a packed byte is the build's "off" (its colour row is dimmed, design D3). */
+function patternOff(st: EditorData, r: Row): boolean {
+  const k = r.setting.info.kind;
+  if (k.kind !== 'auxPacked' || !k.offKey) return false;
+  const range = rangeOf(st.layout, r.setting.field, r.setting.index);
+  const hi = (r.edited ?? r.setting.raw) >> 4;
+  return range.kind === 'packed' && range.hi.find((o) => o.value === hi)?.key === k.offKey;
+}
+
+/**
+ * An aux matrix as a block per row (design D1): the state's label with its Anduril name as tooltip,
+ * then a row of pattern segments and, for RGB aux LEDs, a row of colour lamps. Each part keeps the
+ * cell's change mark and "was …" note. The favourite mark of a byte sits on its block's label, or
+ * once at the heading when all blocks edit the same byte (`aux1_mode`, D6).
+ */
+function auxBlocks(st: EditorData, m: ResolvedMatrix, byKey: Map<string, Row>): Raw {
+  const fav = favMode(st);
+  const k = `${helpPrefix(st)}:matrix:${m.id}`;
+  const cells = m.columns.flatMap((c) => c.cells.filter((x): x is CellRef => !!x));
+  const elements = new Set(cells.map((x) => elementKey(x.fi, x.index)));
+  const shared = elements.size === 1 ? byKey.get([...elements][0])! : null;
+  const headMark = shared ? favouriteMark(st, shared, m.label) : '';
+  const blocks = m.rows.map((row, ri) => {
+    const parts = m.columns.flatMap((c) => {
+      const x = c.cells[ri];
+      return x?.cell === 'packed' ? [{ col: c, x, r: byKey.get(elementKey(x.fi, x.index))! }] : [];
+    });
+    if (!parts.length) return '';
+    const label = `${who(m)}${row.label}`;
+    const name = rowName(st, m, ri);
+    const mark = shared ? '' : favouriteMark(st, parts[0].r, label);
+    const r0 = parts[0].r;
+    const format = r0.setting.info.kind.kind === 'auxPacked' ? r0.setting.info.kind.format : 'rgb';
+    const dim = patternOff(st, r0);
+    const rows = parts.map(({ col, x, r }) => {
+      const what = col.label === 'colour' ? 'colour' : 'pattern';
+      const changed = !fav && cellChanged(r, x);
+      const was = changed ? html`<span class="hint was">was ${valueText(r.setting.value, false)}</span>` : '';
+      const cls = `aux-choices aux-${what === 'colour' ? 'colours' : 'patterns'}${what === 'colour' && dim ? ' aux-dim' : ''}${changed ? ' changed' : r.disabled ? ' unmarked' : ''}`;
+      return html`<fieldset class="${cls}"><legend class="visually-hidden">${label}, ${col.label}</legend>${auxChoices(st, r, x.part, what, format)}</fieldset>${was}`;
+    });
+    return html`<div class="aux-block" role="group" aria-label="${label}"><p class="aux-label"><span class="setting-label"${name ? html` title="${name}"` : ''}>${row.label}</span>${mark ? html` ${mark}` : ''}</p>
+      <div class="aux-rows">${rows}</div></div>`;
+  });
+  return html`<tr class="matrix-row aux-row"><td colspan="3"><div class="aux" id="aux-${m.id}">
+    <p class="aux-head"><span class="setting-label">${m.label}</span>${m.help ? helpKey(k, m.label, m.help) : ''}${headMark ? html` ${headMark}` : ''}</p>
+    ${m.help ? helpText(k, html`<p>${m.help}</p>`) : ''}${blocks}</div></td></tr>`;
+}
+
 /**
  * A floor or ceiling handle of the ramp axis being dragged (design D4): its field's range and the
  * other end of the same ramp as it is edited now (null while invalid). Null when it is not one.
@@ -466,7 +582,7 @@ export function settingsTable(st: EditorData): Raw {
       const ax = g.id === 'ramp' ? axis(st, byKey) : '';
       const k = `${helpPrefix(st)}:ramp-axis`;
       const head = ax ? html`${g.label}${helpKey(k, 'the ramp axis', RAMP_AXIS_HELP)}${helpText(k, html`<p>${RAMP_AXIS_HELP}</p>`)}` : g.label;
-      return html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${head}</th></tr>${ax}${g.matrices.map((m) => matrix(st, m, byKey))}${g.rows.map((r) => row(st, r))}</tbody>`;
+      return html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${head}</th></tr>${ax}${g.matrices.map((m) => (m.display === 'aux' ? auxBlocks(st, m, byKey) : matrix(st, m, byKey)))}${g.rows.map((r) => row(st, r))}</tbody>`;
     })}</table>`;
 }
 

@@ -102,6 +102,16 @@ describe.each(SHEETS)('appearance tokens of %s', (file) => {
     });
   }
 
+  // aux-led-editor 3.2 (appearance "Black lamp stays visible"): only the page draws the aux editor
+  if (file === 'src/ui/styles.css') {
+    for (const theme of ['light', 'dark'] as Theme[]) {
+      it.each([['--housing'], ['--panel']])(`${theme}: aux lamp bezel on %s ≥ 3 (a black lamp stays visible)`, (bg) => {
+        expect(tokens['--led-bezel'], '--led-bezel').toBeDefined();
+        expect(contrast(tokens['--led-bezel'][theme], tokens[bg][theme])).toBeGreaterThanOrEqual(MARK);
+      });
+    }
+  }
+
   it('display stays the darkest surface in both themes', () => {
     for (const theme of ['light', 'dark'] as Theme[]) {
       const d = luminance(tokens['--display-bg'][theme]);

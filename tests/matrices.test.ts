@@ -94,6 +94,8 @@ describe('matrices (add-settings-views 1.1)', () => {
       rows: ['while off', 'in lockout'],
       columns: { pattern: ['auxrgb_off_mode.hi', 'auxrgb_lockout_mode.hi'], colour: ['auxrgb_off_mode.lo', 'auxrgb_lockout_mode.lo'] },
     });
+    // drawn as aux blocks, the others as tables (aux-led-editor 2.1)
+    expect(ms.map((m) => m.display)).toEqual([undefined, 'aux', undefined, undefined]);
   });
 
   it('leaves out the tint columns of a build without them', () => {
@@ -109,6 +111,7 @@ describe('matrices (add-settings-views 1.1)', () => {
     const entry = ingestedLayouts().find((e) => e.entry.startsWith('r2026-10-26/') && e.layout.fields.some((f) => f.name === 'aux1_mode'))!;
     const m = resolveMatrices(entry.layout).find((x) => x.id === 'aux1')!;
     expect(shape(entry.layout, m)).toEqual({ rows: ['while off', 'in lockout'], columns: { pattern: ['aux1_mode.lo', 'aux1_mode.hi'] } });
+    expect(m.display).toBe('aux');
     expect(resolveMatrices(entry.layout).some((x) => x.id === 'aux-rgb')).toBe(false);
   });
 

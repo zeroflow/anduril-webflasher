@@ -12,6 +12,7 @@ import type { CatalogSource } from '../src/lib/build-match';
 import { defaultsOf } from '../src/lib/settings';
 import { levelX } from '../src/ui/ramp-axis';
 import { unmatchedFlash, vendorFlash } from './helpers';
+import { JSDOM } from 'jsdom';
 
 const ROOT = join(__dirname, '..', 'public');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
@@ -483,6 +484,23 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     return out.slice(at, out.indexOf('</table>', at) + 8);
   };
 
+  /** The aux blocks of matrix `id`. */
+  const auxOf = (out: string, id: string) => {
+    const at = out.indexOf(`<div class="aux" id="aux-${id}">`);
+    expect(at, id).toBeGreaterThan(0);
+    return out.slice(at, out.indexOf('</td></tr>', at));
+  };
+  /** One part (pattern or colour) of a block: its fieldset and the "was" note after it. */
+  const partOf = (out: string, id: string, row: string, what: 'pattern' | 'colour') => {
+    const block = auxOf(out, id);
+    const at = block.indexOf(`<legend class="visually-hidden">${id === 'aux-rgb' ? 'RGB aux LEDs' : 'Single-colour aux LED'}, ${row}, ${what}</legend>`);
+    expect(at, `${row} ${what}`).toBeGreaterThan(0);
+    const from = block.lastIndexOf('<fieldset', at);
+    const end = block.indexOf('</fieldset>', at) + 11;
+    const was = /^<span class="hint was">[^<]*<\/span>/.exec(block.slice(end));
+    return block.slice(from, end) + (was ? was[0] : '');
+  };
+
   it('shows groups in table order, each a tbody with a heading row', async () => {
     const t = await light({ flash: hexOf(LUME), eeprom: saved() });
     const out = t.out();
@@ -530,9 +548,9 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(strobes).toContain('<th scope="row">police colour strobe</th>');
     expect(strobes).toContain('<th scope="row">lightning storm</th>');
     expect(strobes).toMatch(new RegExp(`<input type="radio" name="${id('strobe_type')}" id="${id('strobe_type')}-opt-2"[^>]*data-control="set" value="2"`));
-    // packed aux: one select per cell
-    expect(cellOf(out, `${id('auxrgb_off_mode')}-hi`)).toMatch(/data-control="hi"[^>]*>.*low<\/option>/s);
-    expect(cellOf(out, `${id('auxrgb_off_mode')}-lo`)).toMatch(/data-control="lo"[^>]*>.*voltage<\/option>/s);
+    // packed aux: a radio per pattern and colour (aux-led-editor 2.2)
+    expect(out).toMatch(new RegExp(`<input type="radio"[^>]*id="${id('auxrgb_off_mode')}-hi-1" data-field="${fieldIx('auxrgb_off_mode')}" data-element="0" data-control="hi" value="1" checked`));
+    expect(out).toMatch(new RegExp(`<input type="radio"[^>]*id="${id('auxrgb_off_mode')}-lo-8" data-field="${fieldIx('auxrgb_off_mode')}" data-element="0" data-control="lo" value="8" checked`));
     // channel modes: a checkbox per row of the build's channel modes
     const ch = matrixOf(out, 'channels');
     expect(ch).toContain('<th scope="row">HSV</th>');
@@ -550,17 +568,130 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(rowOf(out, 'voltage_correction')).toContain('<span class="hint">= +0.00 V</span>');
   });
 
-  it('shows an unnamed value as a selected extra option and keeps it', async () => {
+  it('shows an unnamed value as a chosen extra text choice and keeps it', async () => {
     const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('auxrgb_off_mode')] = 15; }) });
     const lo = `setting-${fieldIx('auxrgb_off_mode')}-0-lo`;
-    expect(cellOf(t.out(), lo)).toMatch(/data-control="lo"[^>]*><option value="15" selected>15 \(not named by this build\)<\/option>/);
+    const colours = (out: string) => partOf(out, 'aux-rgb', 'while off', 'colour');
+    expect(colours(t.out())).toMatch(new RegExp(`^<fieldset class="aux-choices aux-colours aux-dim"><legend[^>]*>[^<]*</legend><label class="aux-text"><input type="radio"[^>]*id="${lo}-15"[^>]*value="15" checked><span class="aux-name">15 \\(not named by this build\\)</span></label>`));
     t.wf.editSettingControl(fieldIx('auxrgb_off_mode'), 0, { hi: 1 });
-    expect(cellOf(t.out(), `setting-${fieldIx('auxrgb_off_mode')}-0-hi`)).toMatch(/^<td title="[^"]*" class="changed">.*<span class="hint was">was off<\/span><\/td>$/s);
-    const after = cellOf(t.out(), lo);
-    expect(after).toMatch(/^<td title="[^"]*">/);
-    expect(after).toMatch(/data-control="lo"[^>]*><option value="15" selected>/);
+    const out = t.out();
+    expect(partOf(out, 'aux-rgb', 'while off', 'pattern')).toMatch(/^<fieldset class="aux-choices aux-patterns changed">.*<\/fieldset><span class="hint was">was off<\/span>$/s);
+    // the colour is unchanged and no longer dimmed
+    expect(colours(out)).toMatch(/^<fieldset class="aux-choices aux-colours">/);
+    expect(colours(out)).toMatch(new RegExp(`id="${lo}-15"[^>]*value="15" checked>`));
     t.wf.reviewSettings();
     expect(t.out()).toContain('<li>RGB aux LEDs while off <code>auxrgb_off_mode</code>: off → low, 15 (not named by this build)</li>');
+  });
+
+  // ---- aux LEDs (aux-led-editor 2.2-2.5) ----
+  const radios = (out: string, name: string) => {
+    const d = new JSDOM(out).window.document;
+    return [...d.querySelectorAll<HTMLInputElement>(`input[type="radio"][name="${name}"]`)];
+  };
+  const auxName = (n: string, part: 'hi' | 'lo', l = layout) => `light-aux-${l.fields.findIndex((f) => f.name === n)}-0-${part}`;
+  const labelOf = (i: HTMLInputElement) => i.closest('label')!.textContent!.trim();
+
+  it('edits the RGB aux LEDs with pattern segments and colour lamps instead of selects', async () => {
+    // low (1) + voltage (9)
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('auxrgb_off_mode')] = 0x19; }) });
+    const out = t.out();
+    const block = auxOf(out, 'aux-rgb');
+    expect(block).not.toContain('<select');
+    expect(block).toContain('<span class="setting-label" title="auxrgb_off_mode">while off</span>');
+    expect(block).toContain('<span class="setting-label" title="auxrgb_lockout_mode">in lockout</span>');
+    const hi = radios(out, auxName('auxrgb_off_mode', 'hi'));
+    const lo = radios(out, auxName('auxrgb_off_mode', 'lo'));
+    expect(hi.map(labelOf)).toEqual(['off', 'low', 'high', 'blinking', 'blinking 2', 'blinking 3']);
+    expect(hi.filter((x) => x.checked).map(labelOf)).toEqual(['low']);
+    expect(lo.filter((x) => x.checked).map(labelOf)).toEqual(['voltage']);
+    // a sketch per known pattern: blinking has 19 bars
+    expect(hi[3].closest('label')!.querySelectorAll('svg rect')).toHaveLength(19);
+    expect(hi[1].closest('label')!.querySelectorAll('svg rect')).toHaveLength(1);
+    // a lamp per colour, filled with the LED colour
+    expect(lo[0].closest('label')!.querySelector('.lamp')!.getAttribute('style')).toBe('background: var(--led-red)');
+    // a radio sends the edit the select did
+    const blinking = hi[3];
+    expect(settingEdit(blinking)).toEqual({ hi: 3 });
+    expect(settingEdit(lo.find((x) => labelOf(x) === 'blue')!)).toEqual({ lo: 4 });
+    t.wf.editSettingControl(Number(blinking.dataset.field), Number(blinking.dataset.element), settingEdit(blinking)!);
+    t.wf.reviewSettings();
+    expect(t.out()).toContain('<li>RGB aux LEDs while off <code>auxrgb_off_mode</code>: low, voltage → blinking, voltage</li>');
+  });
+
+  it('keeps one radio group per part and editor', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const d = new JSDOM(t.out()).window.document;
+    const names = new Set([...d.querySelectorAll<HTMLInputElement>('.aux input[type="radio"]')].map((x) => x.name));
+    expect([...names].sort()).toEqual([auxName('auxrgb_lockout_mode', 'hi'), auxName('auxrgb_lockout_mode', 'lo'), auxName('auxrgb_off_mode', 'hi'), auxName('auxrgb_off_mode', 'lo')].sort());
+  });
+
+  it('shows a stored voltage again as voltage, offers no voltage again and leaves the byte', async () => {
+    // blinking (3) + voltage again (10)
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('auxrgb_lockout_mode')] = 0x3a; }) });
+    const lo = radios(t.out(), auxName('auxrgb_lockout_mode', 'lo'));
+    expect(lo.map(labelOf)).not.toContain('voltage (again)');
+    expect(lo.map(labelOf)).not.toContain('10 (not named by this build)');
+    expect(lo.filter((x) => x.checked).map(labelOf)).toEqual(['voltage']);
+    // an unrelated edit: the confirmation lists only it
+    t.wf.editSetting(ceil, 0, '120');
+    t.wf.reviewSettings();
+    expect(t.out()).not.toContain('auxrgb_lockout_mode</code>');
+    expect(t.out()).toContain('Write 1 change to the light?');
+  });
+
+  it('lists a changed aux colour in the confirmation', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    t.wf.editSettingControl(fieldIx('auxrgb_lockout_mode'), 0, { lo: 4 });
+    expect(partOf(t.out(), 'aux-rgb', 'in lockout', 'colour')).toMatch(/^<fieldset class="aux-choices aux-colours changed">.*<span class="hint was">was blinking, voltage<\/span>$/s);
+    t.wf.reviewSettings();
+    expect(t.out()).toContain('<li>RGB aux LEDs in lockout <code>auxrgb_lockout_mode</code>: blinking, voltage → blinking, blue</li>');
+  });
+
+  const otherLight = (l: EepromLayout) => {
+    const e = new Uint8Array(512).fill(0xff);
+    e[0] = 0xa5;
+    e.set(defaultsOf(l), 1);
+    return light({ flash: hexOf(LUME), eeprom: e }, { catalog: { ...catalog, layout: async () => l } });
+  };
+
+  it('follows the build: AW2016 order, black first, breathing without a sketch', async () => {
+    const l = json<EepromLayout>('releases/r2026-12-11/layouts/fireflies-lume10.json');
+    const t = await otherLight(l);
+    const out = t.out();
+    const hi = radios(out, auxName('auxrgb_off_mode', 'hi', l));
+    // the build's order and numbers
+    expect(hi.map((x) => Number(x.value))).toEqual(l.facts!.auxPatterns!.map((p) => p.value));
+    for (const p of l.facts!.auxPatterns!) {
+      const r = hi.find((x) => Number(x.value) === p.value)!;
+      expect(r.closest('label')!.querySelector('svg') !== null, p.name).toBe(!p.name.includes('breathing'));
+    }
+    const lo = radios(out, auxName('auxrgb_off_mode', 'lo', l));
+    expect(labelOf(lo[0])).toBe('black');
+    expect(lo[0].closest('label')!.querySelector('.lamp')!.getAttribute('style')).toBe('background: var(--led-black)');
+    const red = lo.find((x) => labelOf(x) === 'red')!;
+    expect(settingEdit(red)).toEqual({ lo: l.facts!.auxColours!.find((c) => c.name === 'aux_rgb_red_e')!.value });
+  });
+
+  it('edits the single-colour aux LED with segments only, each block its own nibble', async () => {
+    const l = json<EepromLayout>(`releases/${manifest.tag}/layouts/fireflies-pl47-219.json`);
+    const t = await otherLight(l);
+    const fi = l.fields.findIndex((f) => f.name === 'aux1_mode');
+    const out = t.out();
+    const block = auxOf(out, 'aux1');
+    expect(block).not.toContain('class="lamp');
+    expect(block).not.toContain('<select');
+    const offR = radios(out, `light-aux-${fi}-0-lo`);
+    const lockR = radios(out, `light-aux-${fi}-0-hi`);
+    // the single-colour LED's own 16-frame blink, not the RGB animations
+    const bars = (i: HTMLInputElement) => i.closest('label')!.querySelectorAll('svg rect').length;
+    const blink = lockR.find((x) => labelOf(x) === 'blinking')!;
+    expect(bars(blink)).toBe(16);
+    const before = (t.wf.state.settings as { current: number[][] }).current[fi][0];
+    t.wf.editSettingControl(fi, 0, settingEdit(lockR.find((x) => labelOf(x) === 'high')!)!);
+    const after = Number((t.wf.state.settings as { inputs: string[][] }).inputs[fi][0]);
+    expect(after & 0x0f).toBe(before & 0x0f);
+    expect(after >> 4).toBe(2);
+    expect(offR.filter((x) => x.checked).map((x) => Number(x.value))).toEqual([before & 0x0f]);
   });
 
   // ---- matrices (add-settings-views 3.1, 3.2) ----

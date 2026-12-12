@@ -40,3 +40,24 @@ describe('[?] keys (quiet-explanations, appearance "Explanation keys are quiet")
     expect(body).toMatch(/width:\s*1\.15rem/);
   });
 });
+
+describe('aux LED editor styles (aux-led-editor 3.1, appearance "LED colours are content")', () => {
+  const raw = readFileSync(join(__dirname, '..', 'src/ui/styles.css'), 'utf8');
+  const START = raw.indexOf('/* tokens:start */');
+  const END = raw.indexOf('/* tokens:end */');
+  const css = (raw.slice(0, START) + raw.slice(END)).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  const aux = rules.filter((r) => /\.aux\b|\.aux-/.test(r.sel));
+
+  it('has rules for segments, sketches and lamps', () => {
+    for (const s of ['.aux-seg', '.aux-sketch', '.aux-lamp .lamp', '.aux-choices.aux-dim']) expect(aux.some((r) => r.sel.includes(s)), s).toBe(true);
+  });
+
+  it('uses no colour role', () => {
+    for (const r of aux) expect(r.body, r.sel).not.toMatch(/--accent|--lamp-ok|--lamp-active|--lamp-fault/);
+  });
+
+  it('uses the LED colours only in aux rules', () => {
+    for (const r of rules.filter((x) => /--led-/.test(x.body))) expect(r.sel).toMatch(/\.aux\b|\.aux-/);
+  });
+});
