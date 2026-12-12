@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Workflow, type SettingsState } from '../src/workflow/machine';
@@ -14,6 +14,7 @@ import type { Mcu } from '../src/lib/mcu';
 import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { settingsBlock } from '../src/ui/settings-view';
 import { unmatchedFlash, vendorFlash } from './helpers';
+import { fakeProgrammerFromUrl } from '../src/dev-fake';
 
 const ROOT = join(__dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
@@ -457,5 +458,26 @@ describe('settings of a light matched by defaults (add-defaults-match 4.3, 5.2)'
   it('an identical match has evidence identical', async () => {
     const { wf } = await connected({ mcu: 'avr32dd20', flash: image(LUME), eeprom: savedEeprom() });
     expect(editable(wf.state.settings).evidence).toBe('identical');
+  });
+});
+
+describe('dev fake: vendor firmware matched by defaults (add-defaults-match 7.1)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('?fake=attiny1634&vendor=hank-emisar-d4v2&settings=saved is editable with the experimental notice', async () => {
+    // the page's catalog below the base, served from public/
+    vi.stubGlobal('fetch', async (url: string) => {
+      const p = join(ROOT, decodeURIComponent(url.replace('https://page.example/', '')));
+      return existsSync(p) ? new Response(readFileSync(p)) : new Response('', { status: 404 });
+    });
+    const programmer = fakeProgrammerFromUrl('?fake=attiny1634&vendor=hank-emisar-d4v2&settings=saved', 'https://page.example/')!;
+    const wf = new Workflow({ programmer, loadHex: async (e) => image(e), autoBackup: true, catalog });
+    wf.setManifest(manifest);
+    await wf.connect();
+    expect(wf.state.backup?.versionString).toBe('0113.2025-11-02');
+    const st = editable(wf.state.settings);
+    expect(st).toMatchObject({ evidence: 'defaults', entry: { name: 'hank-emisar-d4v2' }, release: 'r2025-07-07', saved: true });
+    const html = settingsBlock(wf.state, wf, true).html;
+    expect(html).toContain('matched by default values, not by an identical build: <strong>0113 hank-emisar-d4v2</strong> from release r2025-07-07');
   });
 });

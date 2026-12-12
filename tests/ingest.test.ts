@@ -6,6 +6,9 @@ import { zipSync, strToU8 } from 'fflate';
 import { IngestError, ingestForMatching, ingestZip } from '../scripts/ingest-lib';
 import { addCombinedLayout, addLayouts, layoutReport, type BuildResult, type ExtractOutput } from '../scripts/layout-build';
 import type { EepromLayout, LayoutOnlyManifest, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
+import type { FingerprintIndex } from '../src/lib/fingerprints';
+import { parseIntelHex } from '../src/lib/ihex';
+import { createHash } from 'node:crypto';
 import { fixture } from './helpers';
 
 const TAG = 'r2026-10-26';
@@ -104,6 +107,25 @@ describe('ingestZip', () => {
     const hexDir = join(out, 'releases', TAG, 'hex');
     expect(readdirSync(hexDir).sort()).toEqual(HEX.map(name).sort());
     expect(readFileSync(join(hexDir, name('fireflies-lume10')), 'utf8')).toBe(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`));
+  });
+
+  it('adds the release fingerprints to fingerprints.json, keeping other releases (add-defaults-match 6.2)', async () => {
+    const older = { tag: 'r2018-05-01', releaseDate: '2018-05-01', hex: [{ name: 'fw3a', modelNumber: null, mcu: null, version: null, length: 1, sha256: 'ab' }] };
+    writeFileSync(join(out, 'fingerprints.json'), JSON.stringify({ schema: 1, releases: [older] }));
+    await ingestZip(releaseZip(), { tag: TAG, zipName: 'x.zip', outDir: out });
+    const idx = read<FingerprintIndex>('fingerprints.json');
+    expect(idx.releases.map((r) => r.tag)).toEqual([TAG, 'r2018-05-01']);
+    expect(idx.releases[1]).toEqual(older);
+    const image = parseIntelHex(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`)).data;
+    expect(idx.releases[0].hex.map((h) => h.name).sort()).toEqual([...HEX].sort());
+    expect(idx.releases[0].hex.find((h) => h.name === 'fireflies-lume10')).toEqual({
+      name: 'fireflies-lume10', modelNumber: '0453', mcu: 'avr32dd20', version: '0453.2026-10-26',
+      length: image.length, sha256: createHash('sha256').update(image).digest('hex'),
+    });
+
+    // re-ingest replaces the release, it does not add it twice
+    await ingestZip(releaseZip(), { tag: TAG, zipName: 'x.zip', outDir: out });
+    expect(read<FingerprintIndex>('fingerprints.json').releases.map((r) => r.tag)).toEqual([TAG, 'r2018-05-01']);
   });
 
   it('keeps several releases newest first', async () => {

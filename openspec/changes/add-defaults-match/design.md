@@ -108,6 +108,17 @@ analysing vendor firmware needs the flash.
 *Alternative:* store old hex files and match them exactly. Rejected: those releases are not flash
 targets, and the fingerprint is enough to name them.
 
+*Result (2026-12-12, task 6.1):* all 43 upstream releases parse; 1646 fingerprints, no release or
+hex left out; `fingerprints.json` is 313 KB (one fingerprint per line). The zips use four hex name
+forms (`anduril.<name>.<date>`, `anduril.<date>.<name>`, `anduril.r<date>.<name>`,
+`anduril.m<model>.r<date>.<name>`) and three MODELS column orders, and have no MODELS before
+r2020-09-27, so the generator has its own tolerant parser instead of `buildManifest`. Version
+strings: dotted from r2023-05-30 (partly), legacy `<YYYYMMDD><model>` from r2020-09-27, none before;
+the 305 hex of r2018-05-01 to r2020-04-27 (and 4 of r2020-09-27) have no version string and so can
+never be a candidate on the page. Model number and MCU of older releases are filled from other
+releases' MODELS by entry name and model number where all releases agree; left without them: 88
+hex, mostly the 2018 build-config names such as `FF_ROT66_219`.
+
 ### D9. Extractor: channel modes by enumerators, not only by tag
 `extract.py` finds the channel mode enum by tag `channel_modes_e` or `CHANNEL_MODES`, and as a last
 resort as the enumeration whose enumerators start with `CM_`. Names and values are stored as

@@ -7,6 +7,7 @@ import { parseIntelHex } from './ihex';
 import { sha256Hex } from './hash';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from './manifest';
 import type { CatalogSource } from './build-match';
+import type { FingerprintIndex } from './fingerprints';
 
 /** The page's own catalog: relative to the page. */
 export const PAGE_BASE = './';
@@ -41,6 +42,14 @@ export async function loadLayoutIndex(base = PAGE_BASE): Promise<ReleaseIndex> {
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return (await res.json()) as ReleaseIndex;
 }
+/** `fingerprints.json` (add-defaults-match D8); null for a catalog without one (HTTP 404). */
+export async function loadFingerprints(base = PAGE_BASE): Promise<FingerprintIndex | null> {
+  const url = catalogUrl(base, 'fingerprints.json');
+  const res = await fetch(url, { cache: 'no-cache' });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return (await res.json()) as FingerprintIndex;
+}
 /** `path` as the index gives it: relative to the site root. */
 export const loadManifest = (path: string, base = PAGE_BASE) => getJson<ReleaseManifest>(catalogUrl(base, path));
 
@@ -73,5 +82,6 @@ export function catalogSource(base: string): CatalogSource {
     },
     hexImage: (entry, manifest) => loadHexImage(entry, manifest, base),
     layout: (manifest, path) => loadLayout(manifest, path, base),
+    fingerprints: () => loadFingerprints(base),
   };
 }

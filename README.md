@@ -94,6 +94,7 @@ npm test             # Vitest
 npm run build        # type-check + production build into dist/
 npm run ingest -- --tag r2026-10-26   # ingest an Anduril release into public/
 npm run ingest -- --tag r2025-07-07 --for-matching   # older release, for its settings layouts only
+npm run fingerprints # regenerate public/fingerprints.json from all upstream releases
 ```
 
 A release ingested `--for-matching` keeps only its manifest, settings layouts and LICENSE (no hex
@@ -101,6 +102,10 @@ files) and is listed in `public/layout-releases.json`, not in `releases.json`: i
 for flashing, but the page uses its layouts to recognise lights by their default settings. A later
 plain ingest of the same tag turns it into a full release and keeps its layouts. Options and
 details are in the header of `scripts/ingest.ts`.
+
+`public/fingerprints.json` holds the length and SHA-256 of every hex of every upstream release
+(no build). The page uses it to name the release an unknown light runs. A full ingest adds its
+release; `npm run fingerprints` rebuilds the whole file (zips cached in `.cache/fingerprints`).
 
 During `npm run dev`, `?fake=attiny1616&model=0631&date=2025-01-01` replaces the serial port
 with an in-memory light (flags: `locked`, `absent`, `slow` to watch the progress bars,

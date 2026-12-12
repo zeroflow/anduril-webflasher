@@ -7,6 +7,7 @@
  *    model number and MCU, from full and layout-only releases, occur exactly once in the flash.
  */
 import { searchDefaults } from './defaults-match';
+import type { FingerprintIndex } from './fingerprints';
 import {
   layoutEvidence,
   type AnyReleaseManifest,
@@ -28,6 +29,8 @@ export interface CatalogSource {
   /** The hex as a flash image from address 0 (gaps 0xFF), checksum-checked. */
   hexImage(entry: ManifestEntry, manifest: ReleaseManifest): Promise<Uint8Array>;
   layout(manifest: Pick<ReleaseManifest, 'tag'>, path: string): Promise<EepromLayout>;
+  /** `fingerprints.json` (add-defaults-match D8); null when the catalog has none. Read only for unknown builds. */
+  fingerprints?(): Promise<FingerprintIndex | null>;
 }
 
 export type BuildMatch =

@@ -3,6 +3,8 @@
  * design D9). It only opens GitHub's new-issue form with the fields filled in; nothing is sent
  * until the user submits the form on GitHub.
  */
+import { fingerprintText, type FingerprintMatch } from './fingerprints';
+
 export const ISSUE_REPO = 'zeroflow/anduril-webflasher';
 
 export interface UnknownBuildReport {
@@ -12,6 +14,8 @@ export interface UnknownBuildReport {
   flashSha256: string;
   eeprom: Uint8Array;
   pageVersion: string;
+  /** Upstream release hex files the flash equals (add-defaults-match D8); empty for none. */
+  fingerprint: FingerprintMatch[];
 }
 
 /** 16 bytes per line, offset prefix: `0000: A5 00 01 …`. */
@@ -33,10 +37,13 @@ export function unknownBuildIssueUrl(r: UnknownBuildReport): string {
     `- Model number: ${r.modelNumber ?? 'none'}`,
     `- Version string: ${r.versionString ?? 'none'}`,
     `- Flash SHA-256: ${r.flashSha256}`,
+    `- Upstream release hex: ${fingerprintText(r.fingerprint)}`,
     `- Page version: ${r.pageVersion}`,
     '',
     'Where did this firmware come from (factory, vendor download, own build)?',
     '',
+    '',
+    'Please attach the backup ZIP of this light (the "save ZIP" key on the page): working out the settings of a build needs its flash.',
     '',
     `EEPROM (${r.eeprom.length} bytes):`,
     '```',

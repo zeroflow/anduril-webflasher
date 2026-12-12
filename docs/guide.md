@@ -171,9 +171,11 @@ default values are found in it (vendor firmware with its own settings, your own 
 the default values of several builds with different layouts are found, the page cannot know
 where each setting sits in EEPROM, and a value could land on the wrong byte. It then shows the
 raw EEPROM read-only, says why, and offers **Report
-this build on GitHub**. The link opens GitHub's issue form with the MCU, model number,
-version string, the flash checksum and the EEPROM bytes filled in; nothing is sent until you
-submit it there. Locked and empty lights show no settings.
+this build on GitHub**. If the flash is byte for byte the hex of an older upstream Anduril
+release whose settings layout the page does not have, the page names that release and build.
+The link opens GitHub's issue form with the MCU, model number, version string, the flash
+checksum, that release (or "none") and the EEPROM bytes filled in, and asks you to attach the
+backup ZIP; nothing is sent until you submit it there. Locked and empty lights show no settings.
 
 ISP lights (attiny85, attiny1634, through a USBasp) can be edited like UPDI lights. Writing
 their settings is marked **experimental**: it has been checked on few lights so far, so keep

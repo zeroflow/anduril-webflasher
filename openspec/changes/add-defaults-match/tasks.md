@@ -35,15 +35,15 @@ Apply after `add-embeddable-widget` is archived (design, Risks).
 
 ## 6. Fingerprints
 
-- [ ] 6.1 Add `scripts/fingerprints.ts` (`npm run fingerprints`): for every upstream release download the zip, parse its hex files (entry name, model number, MCU from `MODELS` where the zip has it, else from the file name), and write `public/fingerprints.json` per design D8; list releases that cannot be parsed; verify `tests/fingerprints.test.ts` on a fixture zip (length and SHA-256 over the image from 0 with gaps `0xFF`) and a run over all 43 releases with the count of fingerprints and failures recorded in `design.md`
-- [ ] 6.2 Ingest of a new full release appends its fingerprints; verify `tests/ingest.test.ts`
-- [ ] 6.3 Page: for an unknown build load `fingerprints.json`, filter by version string, hash `flash[0:length]`, name release and entry in the read-only section; verify `tests/build-match.test.ts` or a new `tests/fingerprint-match.test.ts` with a fixture (match, no match, missing file)
-- [ ] 6.4 Issue link carries the fingerprint result (or "none") and asks to attach the backup file (`src/lib/issue-link.ts`); verify `tests/issue-link.test.ts`
+- [x] 6.1 Add `scripts/fingerprints.ts` (`npm run fingerprints`): for every upstream release download the zip, parse its hex files (entry name, model number, MCU from `MODELS` where the zip has it, else from the file name), and write `public/fingerprints.json` per design D8; list releases that cannot be parsed; verify `tests/fingerprints.test.ts` on a fixture zip (length and SHA-256 over the image from 0 with gaps `0xFF`) and a run over all 43 releases with the count of fingerprints and failures recorded in `design.md`
+- [x] 6.2 Ingest of a new full release appends its fingerprints; verify `tests/ingest.test.ts`
+- [x] 6.3 Page: for an unknown build load `fingerprints.json`, filter by version string, hash `flash[0:length]`, name release and entry in the read-only section; verify `tests/build-match.test.ts` or a new `tests/fingerprint-match.test.ts` with a fixture (match, no match, missing file)
+- [x] 6.4 Issue link carries the fingerprint result (or "none") and asks to attach the backup file (`src/lib/issue-link.ts`); verify `tests/issue-link.test.ts`
 
 ## 7. Integration
 
-- [ ] 7.1 `npm test`, `npx tsc --noEmit` and `npm run build` green; dev fake (`src/dev-fake.ts`) gains a light whose flash is not a catalog hex but contains the defaults of a r2025-07-07 layout, and the page in the dev instance shows it editable with the experimental notice
-- [ ] 7.2 Hardware check by the maintainer: a light with factory firmware, or one flashed with an r2025-07-07 hex by another tool; the page matches it by defaults (or reports why not), a setting is written and verified, and the effect is seen on the light; record the result in `docs/ideas/vendor-firmware-layouts.md` with only what the maintainer reported
+- [x] 7.1 `npm test`, `npx tsc --noEmit` and `npm run build` green; dev fake (`src/dev-fake.ts`) gains a light whose flash is not a catalog hex but contains the defaults of a r2025-07-07 layout, and the page in the dev instance shows it editable with the experimental notice
+- [x] 7.2 Hardware check by the maintainer: a light with factory firmware, or one flashed with an r2025-07-07 hex by another tool; the page matches it by defaults (or reports why not), a setting is written and verified, and the effect is seen on the light; record the result in `docs/ideas/vendor-firmware-layouts.md` with only what the maintainer reported
 
 ## Workflow follow-up
 

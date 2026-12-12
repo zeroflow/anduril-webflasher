@@ -80,3 +80,21 @@ Not checked:
 - Where vendor layouts live in the catalog (per issue, keyed by flash hash) and how the page
   shows the evidence level.
 - Commit choice for vendor firmware from `DATE`, and how many candidates to try.
+
+## Hardware check (2026-12-12, add-defaults-match 7.2)
+
+Reported by the maintainer:
+- An Emisar D4v2 (attiny1634, USBasp) was flashed with the upstream hex
+  `anduril.r2025-07-07.hank-emisar-d4v2.hex` by avrdude, outside the page. Its EEPROM held no
+  saved settings afterwards.
+- The page (local dev instance) matched it by default values: "Firmware 0113 hank-emisar-d4v2
+  from release r2025-07-07", with "No settings have been saved on this light yet", the notice
+  "matched by default values, not by an identical build", and the attiny1634 experimental notice.
+- Favourites applied as edits: "Interface: full UI" changed; the two aux favourites ("Aux LEDs
+  while off", "Aux LEDs in lockout") were left out as not available on this build (r2025-07-07
+  names those fields `rgb_led_off_mode` / `rgb_led_lockout_mode`, the favourites were stored
+  under the later names `auxrgb_off_mode` / `auxrgb_lockout_mode`).
+- The write succeeded, and the light then started in the advanced UI.
+
+Not checked on hardware: a light matched by defaults with settings saved by the light itself
+(marker present, range check), and factory firmware.

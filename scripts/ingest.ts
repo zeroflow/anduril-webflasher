@@ -21,6 +21,9 @@
  * clone and DFPs are cached in --layout-cache (default .cache/layout). A failing layout step
  * leaves entries without layouts and does not fail the ingest.
  *
+ * A full ingest also adds the release's hex fingerprints to fingerprints.json (add-defaults-match
+ * D8; `npm run fingerprints` rebuilds that file from all upstream releases).
+ *
  * Writes `changed=true|false` and `tag=<tag>` to $GITHUB_OUTPUT when set.
  */
 import { appendFileSync, readFileSync } from 'node:fs';

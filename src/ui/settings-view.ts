@@ -68,8 +68,11 @@ function body(s: State, st: SettingsState, wf: Workflow): Raw {
     case 'unknown':
       return html`<p><strong>The settings of this light cannot be edited here: the page does not know its firmware build.</strong> ${UNKNOWN_REASON[st.reason]}
         Without the exact build, a value could land on the wrong byte.</p>
+        ${st.fingerprint.length ? html`<p>Its firmware is the upstream release hex
+          ${st.fingerprint.map((f, i) => html`${i ? ', ' : ''}<span class="num">${f.name}</span> of <span class="num">${f.tag}</span>`)}
+          byte for byte, but the settings layout of that build is not in this page's catalog.</p>` : ''}
         <p><a href="${st.issueUrl}" target="_blank" rel="noopener">Report this build on GitHub</a>
-        <span class="hint">(opens GitHub's issue form with the model, version, flash checksum and the EEPROM below filled in; nothing is sent until you submit it there)</span></p>
+        <span class="hint">(opens GitHub's issue form with the model, version, flash checksum, the matching upstream release if any and the EEPROM below filled in; nothing is sent until you submit it there; please attach the backup ZIP to the issue)</span></p>
         <p class="hint">EEPROM, read-only (${st.eeprom.length} bytes):</p>
         <pre class="eeprom-dump num">${hexDump(st.eeprom)}</pre>`;
     case 'blocked':

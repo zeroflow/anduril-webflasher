@@ -6,6 +6,7 @@
  *   public/releases/<tag>/readme/readme.<name>.md
  *   public/releases/<tag>/LICENSE           (upstream GPL-3.0 license)
  *   public/releases.json                    (index, newest first)
+ *   public/fingerprints.json                (the release's hex fingerprints added; add-defaults-match D8)
  *
  * A layout-only release (add-defaults-match D3, `ingestForMatching`) keeps manifest.json
  * (`layoutOnly: true`, entries without file/sha256/readme), layouts/ and LICENSE, and is listed
@@ -23,6 +24,7 @@ import { extractVersion, releaseDate } from '../src/lib/version';
 import { parseIntelHex } from '../src/lib/ihex';
 import { sha256Hex } from '../src/lib/hash';
 import { flashableFor } from '../src/lib/mcu';
+import { releaseFingerprints, writeFingerprints } from './fingerprints-lib';
 import {
   sortReleasesNewestFirst,
   type LayoutOnlyEntry,
@@ -263,6 +265,7 @@ export async function ingestZip(zip: Uint8Array, opts: IngestOptions): Promise<I
   }
   updateIndex(opts.outDir, INDEX_FILE, opts.tag, { releaseDate: manifest.releaseDate, hexCount: manifest.entries.length + manifest.hexWithoutModel.length });
   updateIndex(opts.outDir, LAYOUT_INDEX_FILE, opts.tag, null);
+  writeFingerprints(opts.outDir, [(await releaseFingerprints(zip, opts.tag)).release]);
   return { manifest, releaseDir, promoted };
 }
 

@@ -22,6 +22,7 @@ import {
 } from '../lib/settings-model';
 import { withFavourite, withoutFavourite, type FavouritesHub } from '../lib/favourites';
 import { unknownBuildIssueUrl } from '../lib/issue-link';
+import { matchFingerprints, type FingerprintMatch } from '../lib/fingerprints';
 import { isBrowserFlashable } from '../lib/manifest';
 import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
@@ -175,7 +176,8 @@ export type SettingsState =
     kind: 'blocked'; entry: ManifestEntry | LayoutOnlyEntry; release: string; layout: EepromLayout; eeprom: Uint8Array;
     saved: boolean; current: Values; why: string; issueUrl: string;
   }
-  | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout' | 'ambiguous'; eeprom: Uint8Array; issueUrl: string }
+  /** `fingerprint`: upstream release hex files the flash equals (add-defaults-match D8), empty for none. */
+  | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout' | 'ambiguous'; eeprom: Uint8Array; issueUrl: string; fingerprint: FingerprintMatch[] }
   | { kind: 'error'; message: string };
 
 export interface State {
@@ -585,16 +587,28 @@ export class Workflow {
     let settings: SettingsState | null;
     try {
       const m = await matchBuild({ flash: src.flash, versionString: src.versionString, mcu: device.mcu }, this.deps.catalog);
-      const issueUrl = () => unknownBuildIssueUrl({
+      const catalog = this.deps.catalog;
+      // Which upstream release hex the flash is (D8): only for the issue and the read-only view; a
+      // missing or unreadable index means none.
+      const fingerprint = async (): Promise<FingerprintMatch[]> => {
+        try {
+          const index = await catalog.fingerprints?.();
+          return index ? await matchFingerprints(src.flash, src.versionString, index) : [];
+        } catch {
+          return [];
+        }
+      };
+      const issueUrl = (fp: FingerprintMatch[]) => unknownBuildIssueUrl({
         mcu: device.mcu, modelNumber: backup.modelNumber, versionString: backup.versionString,
         flashSha256: backup.sections.flash.sha256, eeprom, pageVersion: typeof __PAGE_VERSION__ === 'string' ? __PAGE_VERSION__ : 'dev',
+        fingerprint: fp,
       });
       const fits = m.kind === 'matched' ? writeCheck(m.layout, eeprom, m.evidence) : null;
       if (m.kind === 'matched' && fits && !fits.writable) {
         const { saved, values } = decode(m.layout, eeprom);
         settings = {
           kind: 'blocked', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
-          why: writeCheckText(fits), issueUrl: issueUrl(),
+          why: writeCheckText(fits), issueUrl: issueUrl(await fingerprint()),
         };
       } else if (m.kind === 'matched') {
         const { saved, values } = decode(m.layout, eeprom);
@@ -606,7 +620,8 @@ export class Workflow {
         // The read-only view with the issue link is for the build the light came with.
         settings = null;
       } else {
-        settings = { kind: 'unknown', reason: m.reason, eeprom, issueUrl: issueUrl() };
+        const fp = await fingerprint();
+        settings = { kind: 'unknown', reason: m.reason, eeprom, issueUrl: issueUrl(fp), fingerprint: fp };
       }
     } catch (e) {
       settings = { kind: 'error', message: `The firmware catalog could not be checked (${(e as Error).message}).` };
