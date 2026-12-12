@@ -20,7 +20,7 @@
 
 - [x] 3.1 Add `--led-*` colour properties and the segment, sketch and colour lamp styles to `src/ui/styles.css`: chosen segment in reverse, sketch in `currentColor`, colour lamp in the `.lamp` bezel with an ink ring and bold name when chosen, dimmed colour row when the pattern is off, label above the rows under 40rem, focus ring through `:has(:focus-visible)` (design D3); verify `tests/build-css.test.ts` checks that the aux styles use none of `--accent`, `--lamp-ok`, `--lamp-active` or `--lamp-fault`, and that `--led-*` is used only by aux selectors
 - [x] 3.2 Add the bezel against housing to `tests/contrast.test.ts` for both themes (at least 3:1, so a black lamp stays visible) (spec appearance "Black lamp stays visible"); verify `npm test -- contrast`
-- [ ] 3.3 Check both themes, a 9-pattern AW2016 build, a build with `black` and keyboard-only operation by eye in the dev server (`src/dev-fake.ts`), including the favourites editor; verify by screenshots attached to the change's PR
+- [x] 3.3 Check both themes, a 9-pattern AW2016 build, a build with `black` and keyboard-only operation by eye in the dev server (`src/dev-fake.ts`), including the favourites editor; verify by screenshots attached to the change's PR
 
 ## 4. Documentation
 
