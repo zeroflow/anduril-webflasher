@@ -5,7 +5,8 @@
 ### Requirement: Settings are shown by name
 For a matched build the system SHALL show every field of the build's layout with a readable label,
 in groups, and with its value by meaning (for example "smooth", "off", "level 130 of 150", "45 °C").
-The field's Anduril name SHALL be given in the setting's `[?]` explanation, not next to its value.
+The field's Anduril name SHALL be the tooltip of its label (shown when the pointer rests on it) and
+shall be listed in the write confirmation; it SHALL NOT be shown next to the value or in the `[?]`.
 Array fields SHALL show one value per element. Values SHALL be
 decoded as the field's type (`uint8_t`, `int8_t` or `uint16_t` little-endian) before their meaning
 is applied.
@@ -23,14 +24,15 @@ is applied.
 - **THEN** that field is shown with its Anduril name as its visible label and its raw number, editable within its type range as in phase 1
 
 #### Scenario: Anduril name on request
-- **WHEN** the user opens the `[?]` of "Ramp style"
-- **THEN** the explanation states what the setting does and gives its Anduril name `ramp_style`, and with the `[?]` closed the row shows only the label, the `[?]`, the favourite mark and the values
+- **WHEN** the pointer rests on the label "Ramp style"
+- **THEN** its tooltip gives the Anduril name `ramp_style`, the `[?]` explains only what the setting does, and with the `[?]` closed the row shows only the label, the `[?]`, the favourite mark and the values
 
 ### Requirement: Matrix cells edit like rows
 Each matrix cell SHALL offer the same control, range check, unnamed-value handling and change
-marking as the setting element it replaces. The setting's Anduril name SHALL be given in the `[?]`
-of its column header (with the row as the index of an array field, e.g. `ramp_ceils[…]`) or, where
-the field differs per row, in the `[?]` of its row header, and in full on the cell (as its tooltip).
+marking as the setting element it replaces. The setting's Anduril name SHALL be the tooltip of its
+column header's label (with the row as the index of an array field, e.g. `ramp_ceils[…]`) or, where
+the field differs per row, of its row header, and in full the tooltip of the cell. A matrix heading
+SHALL NOT repeat the name of its group (e.g. "Per ramp" in "Ramps").
 Settings not covered by a matrix SHALL stay rows in their group.
 
 #### Scenario: Invalid level in a cell
@@ -43,7 +45,15 @@ Settings not covered by a matrix SHALL stay rows in their group.
 
 #### Scenario: Column explanation
 - **WHEN** the user opens the `[?]` of the ramp matrix's "steps" column
-- **THEN** it explains that steps is the speed of the smooth ramp and the number of steps of the stepped ramps, and names `ramp_stepss[…]`
+- **THEN** it explains that steps is the speed of the smooth ramp and the number of steps of the stepped ramps, and the pointer resting on "steps" shows `ramp_stepss[…]`
+
+#### Scenario: Two kinds of aux LEDs
+- **WHEN** a build has both RGB aux LEDs and a single-colour aux LED
+- **THEN** the aux group shows the tables "RGB aux LEDs" and "Single-colour aux LED", and their `[?]` explains that some lights have a single-colour aux LED (for example in the button) besides the RGB ones and that it has patterns only
+
+#### Scenario: Channel modes explained
+- **WHEN** the user opens the `[?]` of the channel modes table
+- **THEN** it explains what a channel mode is, that 3C while on goes to the next mode in rotation and 9H while on chooses the rotation, and what its columns mean
 
 ### Requirement: Ramps are drawn on a level axis
 The ramp group SHALL draw an axis from level 1 to the build's ramp size with a span per ramp from
@@ -68,7 +78,7 @@ the light uses now marked. It SHALL follow the edited values and mark invalid va
 
 #### Scenario: Levels, not brightness
 - **WHEN** the axis is shown
-- **THEN** it is labelled in levels, and its `[?]` states that it does not show brightness and that floor and ceiling can be dragged
+- **THEN** it is labelled in levels, and its `[?]` states that levels are steps of the firmware's ramp, not brightness, and that the output rises steeply toward the top
 
 #### Scenario: Ramps as text for assistive technology
 - **WHEN** the axis is shown
@@ -77,7 +87,7 @@ the light uses now marked. It SHALL follow the edited values and mark invalid va
 ## ADDED Requirements
 
 ### Requirement: Setting help is behind its `[?]`
-Each setting row, matrix and matrix column that has a description SHALL show it only in its `[?]` explanation. The editor's own introduction (how settings are shown and checked) SHALL be in a `[?]` next to "Settings of this light". Status lines of the editor ("Change a value to write it.", the previous value of a changed cell, kept bits) SHALL stay visible.
+Each setting row, matrix and matrix column that has a description SHALL show it only in its `[?]` explanation. A description that only repeats its label SHALL be left out, and an item without a description SHALL have no `[?]`. The editor's own introduction (how settings are shown and checked) SHALL be in a `[?]` next to "Settings of this light". Status lines of the editor ("Change a value to write it.", the previous value of a changed cell, kept bits) SHALL stay visible.
 
 #### Scenario: Compact settings table
 - **WHEN** the settings editor is open, the explanations switch is off and no `[?]` has been opened
@@ -85,4 +95,8 @@ Each setting row, matrix and matrix column that has a description SHALL show it 
 
 #### Scenario: Explanations switch on
 - **WHEN** the explanations switch is on and the settings editor is open
-- **THEN** every setting's description and Anduril name is shown below its label
+- **THEN** every setting's description is shown below its label, and the Anduril names stay in the tooltips
+
+#### Scenario: No key for the obvious
+- **WHEN** the ramp matrix is shown
+- **THEN** its "floor" and "ceiling" columns and the "Per ramp" heading have no `[?]`

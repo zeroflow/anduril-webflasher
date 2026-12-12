@@ -25,7 +25,7 @@ export class CatalogView {
           <select id="cat-mcu"><option value="">all</option></select>
         </label>
       </div>
-      <p class="catalog-count" id="cat-count" aria-live="polite"></p>
+      <p class="visually-hidden" id="cat-count" aria-live="polite"></p>
       <div class="table-wrap"><table class="catalog">
         <thead><tr><th scope="col">model</th><th scope="col">mcu</th><th scope="col">name</th><th scope="col">vendor</th><th scope="col">flashing</th><th scope="col">files</th></tr></thead>
         <tbody id="cat-body"></tbody>

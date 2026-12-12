@@ -9,7 +9,7 @@ remembered switch opens every explanation.
 ## ADDED Requirements
 
 ### Requirement: Text is sorted into four tiers
-Every piece of the page's prose SHALL belong to one tier: instruction (what to do now), caution (a consequence or risk to know before acting), explanation (why something happens or how it works) or status (what the page is doing or holds). Instructions, cautions and status SHALL always be visible. Explanations SHALL be shown in a `[?]` disclosure.
+Every piece of the page's prose SHALL belong to one tier: instruction (what to do now), caution (a consequence or risk to know before acting), explanation (why something happens or how it works) or status (what the page is doing or holds). Instructions, cautions and status SHALL always be visible. Explanations SHALL be shown in a `[?]` disclosure. Text that only repeats what its label or the visible page already says SHALL be left out rather than folded away.
 
 #### Scenario: Flash step
 - **WHEN** the flash step is shown for an identified light
@@ -50,11 +50,19 @@ A caution SHALL be shown in a caution frame with an amber lamp and the status wo
 - **THEN** the page does not scroll to it
 
 ### Requirement: Explanations open in place
-A `[?]` SHALL be a keyboard-operable key placed after the label, heading or line it explains. Activating it SHALL show or hide its explanation directly below that line, without covering other content, and SHALL state to assistive technology what it is about and whether it is open. Nothing SHALL open on hover alone.
+A `[?]` SHALL be a keyboard-operable key placed after the label, heading or line it explains. Activating it SHALL show or hide its explanation directly below that line, without covering other content, and SHALL state to assistive technology what it is about and whether it is open. Nothing SHALL open in place on hover. A short explanation (at most 160 characters as plain text) SHALL also be the key's native tooltip; a longer one SHALL have none.
 
 #### Scenario: Opening one explanation
 - **WHEN** the user activates the `[?]` next to "Ramp style"
 - **THEN** its explanation appears below the label and the key is announced as "about Ramp style", expanded
+
+#### Scenario: Short explanation on hover
+- **WHEN** the pointer rests on the `[?]` of "Ramp style"
+- **THEN** the browser's tooltip shows what the setting does, and the explanation below the label stays as it was
+
+#### Scenario: Long explanation
+- **WHEN** the pointer rests on the `[?]` of a section intro
+- **THEN** no tooltip appears; activating the key opens the intro below the heading
 
 #### Scenario: Keyboard
 - **WHEN** focus is on a `[?]` and the user presses Enter or Space

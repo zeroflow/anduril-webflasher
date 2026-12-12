@@ -48,6 +48,12 @@ heading or a sentence. Splitting the two needs a button.
 rejected because it covers what's next to it, it is awkward on touch, and it makes copying the
 udev rule harder.
 
+*Addition:* a short explanation (at most 160 characters as plain text, `TIP_MAX`) is also the
+key's native `title` tooltip, for a quick look on hover without a click. The button stays the
+only way to open it in place, so keyboard, touch and the switch work unchanged. Longer texts
+(section intros, the Connect and Flash reasons) get no tooltip: a long tooltip covers the
+page and cannot be copied from.
+
 ### D2 Visibility from CSS, state from one set
 
 Whether a region is visible is decided in CSS:
@@ -111,8 +117,11 @@ conditions of the current step, not events. Only faults keep that behaviour.
 
 ### D5 Settings rows
 
-A settings row's header becomes `label [?] ☆` on one line. Its region holds the help sentence and
-then `firmware name: <code>ramp_style</code>` (for a matrix column, `<code>ramp_floors[…]</code>`).
+A settings row's header becomes `label [?] ☆` on one line. Its region holds the help sentence only.
+The firmware name (`ramp_style`, for a matrix column `ramp_floors[…]`) is the label's `title`
+tooltip: it is reference for people who read the source, not an explanation, and the write
+confirmation still lists it. An item whose help only repeats its label (the ramp caption, floor,
+ceiling) gets no `[?]`; matrix headings do not repeat their group ("Per ramp" under "Ramps").
 A field without semantics has no readable label. Its Anduril name stays the visible label, and it
 gets no `[?]` unless there is help text. Matrix column definitions (today's `.matrix-notes`
 list) move into a `[?]` on each column header, and the caption's help moves into a `[?]` on the

@@ -66,9 +66,11 @@ that firmware and release and lists its settings in groups (ramp, Simple UI, the
 voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row is one
 line: a readable label (for example "Ceiling, smooth ramp") with a small **?** key, the value
 on the light by what it means ("level 130 of 150", "50 °C", "low, red") and a control for the
-new value. The **?** opens, below the label, what the setting does and the firmware's own name
-for it (`ramp_ceils[0]`). In the tables of related settings (the ramps, the channel modes, …)
-each column header has its own **?**. A setting the page has no meaning for is labelled with
+new value. The **?** opens, below the label, what the setting does and, where it helps, how to
+set it on the light; pointing at the label shows the firmware's own name for it
+(`ramp_ceils[0]`). A setting whose label says it all has no **?**. In the tables of related
+settings (the ramps, the channel modes, …) a column header has its own **?** when there is
+something to explain. A setting the page has no meaning for is labelled with
 the firmware's name. If the light never saved its settings, it runs on its firmware's
 defaults: the page says so in a caution and shows those.
 
@@ -92,18 +94,22 @@ data, but not the marker at the layout's start, as in firmware that moves its se
 the out-of-range settings are named (shown by name, with the EEPROM bytes and the issue link).
 
 **Related settings as tables.** Settings that belong to the same things are shown as one
-table instead of many rows. The firmware's names are in the column headers, with the row as
-the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); hovering a cell shows
-its full name, and the help for each column is listed under the table:
+table instead of many rows. Pointing at a column header shows the firmware's name, with the row
+as the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); pointing at a cell
+shows its full name:
 
 - **Ramps**: the smooth, stepped and Simple UI ramp by floor, ceiling and steps (for the
   smooth ramp, "steps" is its ramp speed: 1 is full speed).
-- **Aux LEDs**: while off and in lockout, by pattern and colour (a single-colour aux LED by
-  pattern only).
-- **Channel modes**: one row per channel mode of the build, with the mode the light uses now
+- **RGB aux LEDs** and **Single-colour aux LED**: while off and in lockout, by pattern and
+  colour. Some lights have, besides the RGB aux LEDs, a single-colour aux LED (for example in
+  the button); it has a table of its own with patterns only.
+- **Channel modes**: on lights with more than one set of LEDs (two tints, or the aux LEDs as a
+  light source), each channel mode is one way to drive them: one set, both, or a blend. While
+  the light is on, 3C goes to the next mode in rotation and 9H chooses the rotation. The table
+  has one row per channel mode of the build, with the mode the light uses now
   and the manual memory mode as one choice per column, "in rotation" as a checkbox, and the
   tint and manual memory tint per mode (on builds that have them).
-- **Strobe modes**: one row per strobe mode, with the one the strobe group starts in, its
+- **Strobe modes**: one row per strobe mode, with the one 3H from off goes to, its
   channel mode and, for the party and tactical strobe, its speed.
 
 A cell checks its value like a row and is marked when changed, with "was …" naming the
@@ -111,7 +117,9 @@ value on the light. Everything else stays a row in its group.
 
 **The ramp axis.** Above the ramp table, a drawing shows the levels 1 to the ramp size
 (150 on most lights) with a lane per ramp from its floor to its ceiling. It shows levels,
-not brightness: how bright a level is depends on the light's LEDs and driver. The ramp the
+not brightness: the output rises slowly at the bottom of the ramp and steeply at the top, so
+level 75 of 150 gives far less than half the light, and how bright a level is depends on the
+light's LEDs and driver. The ramp the
 light uses now is drawn darker and marked "(in use)": the Simple UI ramp when Simple UI is
 on, else the smooth or stepped ramp by the ramp style. A stepped ramp shows the levels it
 stops at, computed as Anduril does (floor 20, ceiling 120 and 5 steps stop at 20, 45, 70, 95
@@ -199,7 +207,7 @@ set fits lights with different builds.
 **Edit without a light.** **edit** opens all settings of the builds of the newest release, with
 the same tables and ramp axis as the settings of a light. Mark a setting to include it; an
 unmarked setting shows the most common default and cannot be changed. Options that only some
-builds have say so, e.g. "police colour strobe (on 53 of 89 builds)". **save** stores the
+builds have, such as some strobe or channel modes, are offered too. **save** stores the
 marked settings, **cancel** leaves the stored set as it was, **remove all** asks first. This
 works without a connected light and in browsers without Web Serial.
 
@@ -319,7 +327,8 @@ Text that must be read before acting is a **caution**: an amber frame with a lam
 "caution" (for example "Settings are reset to the firmware's defaults" above the flash key, or
 an experimental MCU). Errors and refusals have a red frame. Explanations of why something
 happens or how it works sit behind a small **?** key next to what they explain; activating it
-opens the text below, without covering anything.
+opens the text below, without covering anything. A short one also shows as a tooltip when the
+pointer rests on the key.
 
 At the top right, the **explanations** switch (**off** / **on**) opens or closes every **?** on
 the page at once; it starts off. The theme switch next to it offers **system**, **light** and

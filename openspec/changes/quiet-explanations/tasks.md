@@ -50,3 +50,18 @@
 
 - Archive the change after review; the `page-text` spec is created and the `appearance` and
   `eeprom-editing` deltas are synced.
+
+## 8. Tooltips and redundant counts
+
+- [x] 8.1 `helpKey(key, label, tip?)` sets `title` when the plain-text tip is at most `TIP_MAX` (160) characters; settings rows, matrix captions, columns and row names, the ramp axis, the read-only table and the overview's restore reason pass their text; verify `tests/explain.test.ts` (short vs long) and a page-text test that "Ramp style" has its tooltip and no section intro has one
+- [x] 8.2 Catalog: drop the visible "N entries in <release>" / "N of M entries" line; keep it as a visually hidden live region for search results; verify a page-text test
+- [x] 8.3 Favourites editor: drop "(on N of M builds)" from settings, options and matrix rows, and the build count from its intro; update the `favourite-settings` spec delta and `docs/guide.md`; verify `tests/favourites-view.test.ts`
+
+## 9. Only what is not obvious
+
+- [x] 9.1 Drop help that repeats its label: the ramp caption, floor and ceiling columns, the per-group matrix captions; matrix headings no longer repeat their group ("Per ramp", "Per channel mode", "Per strobe mode"); rewrite the ramp axis help to say why levels are not brightness; verify `tests/page-text.test.ts` "obvious explanations get no [?]" and the ramp axis tests
+- [x] 9.2 Firmware names as the label's tooltip, not in a `[?]`; settings without help get no `[?]`; verify "Anduril name on hover" and "no firmware name is shown inside an explanation"
+- [x] 9.3 Aux headings "RGB aux LEDs" and "Single-colour aux LED" with the reason both exist; a channel modes explanation with 3C and 9H while on; verify the "two kinds of aux LEDs" and "channel modes explained" tests
+- [x] 9.4 Check every help text against the Anduril manual and source (r2026-10-26): tactical slots 1H/2H/3H, "Turbo style", Simple UI switch, aux brightness, manual memory timer (overflow above 36 min, `ramp-mode.c` FIXME), how to set values on the light; verify "tactical slots are holds" and `npm test`
+- [x] 9.5 Update the spec deltas (`eeprom-editing`, `page-text`), proposal, design D5 and the editor section of `docs/guide.md`; `openspec validate quiet-explanations` passes
+- [x] 9.6 Browser check with `?fake=avr32dd20&hex=hank-lume-x1&settings=unnamed`: tooltips on labels, no `[?]` on floor and ceiling, the channel modes `[?]`

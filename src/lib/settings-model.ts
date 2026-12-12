@@ -346,7 +346,7 @@ export interface ResolvedMatrix {
   id: string;
   group: GroupId;
   label: string;
-  help: string;
+  help?: string;
   rows: MatrixRow[];
   columns: ResolvedColumn[];
 }
@@ -378,7 +378,7 @@ function matrixColumn(layout: EepromLayout, col: MatrixColumn, rows: MatrixRow[]
     });
   } else {
     const field = layout.fields.find((f) => f.name === col.field);
-    help = meaningOf(col.field)?.help;
+    help = col.help === null ? undefined : meaningOf(col.field)?.help;
     if (col.cell === 'element') {
       name = `${col.field}[…]`;
       cells = rows.map((r) => {

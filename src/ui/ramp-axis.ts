@@ -82,7 +82,7 @@ function stopsText(stops: number[] | null): string {
 }
 
 /** What the axis's [?] says (quiet-explanations 5.3); the "levels" labelling stays visible. */
-export const RAMP_AXIS_HELP = 'The axis shows levels, not brightness. Drag a floor or ceiling, or type it in the table below.';
+export const RAMP_AXIS_HELP = 'Levels are steps of the firmware\'s ramp, not brightness: the output rises slowly at the bottom and steeply at the top, so level 75 of 150 gives far less than half the light.';
 
 /** The axis labelled in levels, with a text alternative that is not shown visually. */
 export function rampAxisView(axis: RampAxis, fields: AxisFields, rampCount: number, notDrawn: string[]): Raw {

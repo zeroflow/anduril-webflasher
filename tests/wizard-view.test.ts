@@ -355,7 +355,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(out).toContain(`Firmware <strong>${LUME.modelNumber} hank-lume-x1</strong> from release r2026-10-26`);
     expect(out).toMatch(new RegExp(`<input type="text" inputmode="numeric" id="setting-${ceil}-0"[^>]*value="130"[^>]*aria-label="Ceiling, smooth ramp"`));
     expect(out).toContain('<td title="ramp_ceils[0]">');
-    expect(out).toContain('<code>ramp_<wbr>ceils[…]</code>');
+    expect(out).toContain('<span class="setting-label" title="ramp_ceils[…]">ceiling</span>');
     expect(out).toContain(`id="setting-${ceil}-2"`);
     expect(out).not.toContain('No settings have been saved');
     expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
@@ -467,7 +467,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     return e;
   };
   const rowOf = (out: string, name: string) => {
-    const at = Math.max(out.indexOf(`<code>${name}</code>`), out.indexOf(`<code class="setting-label">${name}</code>`));
+    const at = Math.max(out.indexOf(`<span class="setting-label" title="${name}">`), out.indexOf(`<code class="setting-label">${name}</code>`));
     expect(at, name).toBeGreaterThan(0);
     return out.slice(out.lastIndexOf('<tr', at), out.indexOf('</tr>', at));
   };
@@ -488,7 +488,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     const heads = [...out.matchAll(/<tbody><tr class="group"><th scope="colgroup" colspan="3">([^<]+)<(?:\/th|button)/g)].map((m) => m[1]);
     expect(heads).toEqual(['Ramp', 'Simple UI', 'Thermal', 'Voltage', 'Aux LEDs', 'Channels', 'Strobes and blinkies', 'Lockout', 'Tactical mode']);
-    const at = (n: string) => Math.max(out.indexOf(`<code>${n}</code>`), out.indexOf(`<td title="${n}"`));
+    const at = (n: string) => Math.max(out.indexOf(`title="${n}">`), out.indexOf(`<td title="${n}"`));
     // matrices first in their group, then the rows
     expect(at('ramp_floors[0]')).toBeLessThan(at('ramp_style'));
     expect(at('ramp_ceils[0]')).toBeLessThan(at('ramp_floors[1]'));
@@ -536,7 +536,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     // channel modes: a checkbox per row of the build's channel modes
     const ch = matrixOf(out, 'channels');
     expect(ch).toContain('<th scope="row">HSV</th>');
-    expect(ch).toMatch(new RegExp(`<input type="checkbox" id="${id('channel_modes_enabled')}-bit-1"[^>]*data-control="bit" data-bit="1" aria-label="Channel modes, HSV, in rotation"`));
+    expect(ch).toMatch(new RegExp(`<input type="checkbox" id="${id('channel_modes_enabled')}-bit-1"[^>]*data-control="bit" data-bit="1" aria-label="HSV, in rotation"`));
     // tactical: kind select plus level input for a level, no input for a strobe
     const tac = (i: number) => rowOf(out, `tactical_levels[${i}]`);
     expect(tac(0)).toMatch(/data-control="tactical"[^>]*>\s*<option value="level" selected>level<\/option>/);
@@ -560,7 +560,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(after).toMatch(/^<td title="[^"]*">/);
     expect(after).toMatch(/data-control="lo"[^>]*><option value="15" selected>/);
     t.wf.reviewSettings();
-    expect(t.out()).toContain('<li>Aux LEDs while off <code>auxrgb_off_mode</code>: off → low, 15 (not named by this build)</li>');
+    expect(t.out()).toContain('<li>RGB aux LEDs while off <code>auxrgb_off_mode</code>: off → low, 15 (not named by this build)</li>');
   });
 
   // ---- matrices (add-settings-views 3.1, 3.2) ----
@@ -578,12 +578,12 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     const m = matrixOf(out, 'ramps');
     expect([...m.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map((x) => x[1])).toEqual(['smooth ramp', 'stepped ramp', 'Simple UI ramp']);
-    expect([...m.matchAll(/<th scope="col"><span class="setting-label">([^<]+)<\/span>/g)].map((x) => x[1])).toEqual(['floor', 'ceiling', 'steps']);
+    expect([...m.matchAll(/<th scope="col"><span class="setting-label"[^>]*>([^<]+)<\/span>/g)].map((x) => x[1])).toEqual(['floor', 'ceiling', 'steps']);
     for (const n of ['ramp_floors', 'ramp_ceils', 'ramp_stepss']) for (const i of [0, 1, 2]) expect(cellOf(m, `${n}[${i}]`)).toContain(`id="setting-${fieldIx(n)}-${i}"`);
     expect(out).not.toMatch(/<span class="setting-label">Floor, /);
     expect(out).not.toMatch(/<span class="setting-label">Steps, /);
     // the smooth ramp's steps are its speed: its own help under the table
-    expect(out).toContain('<p>Steps, smooth ramp speed: 1 is full speed, 2 half speed, and so on.</p>');
+    expect(out).toContain('<p>Steps, smooth ramp speed: 1 is full speed (about 2.5 s from floor to ceiling), 2 half speed (about 5 s), and so on.</p>');
   });
 
   it('shows a row per channel mode of a two-channel build, with choices, rotation and tint', async () => {
@@ -592,9 +592,9 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const ix = (n: string) => TWO_CH.fields.findIndex((f) => f.name === n);
     expect([...m.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map((x) => x[1])).toEqual(
       ['channel 1', 'channel 2', 'both channels', 'blend', 'auto', 'aux red', 'aux yellow', 'aux green', 'aux cyan', 'aux blue', 'aux purple', 'aux white']);
-    expect(m).toContain('<code>channel_<wbr>mode</code>');
-    expect(m).toContain('<code>manual_<wbr>memory_<wbr>channel_<wbr>mode</code>');
-    expect(m).toContain('<code>channel_<wbr>mode_<wbr>args[…]</code>');
+    expect(m).toContain('title="channel_mode">now<');
+    expect(m).toContain('title="manual_memory_channel_mode">manual memory<');
+    expect(m).toContain('title="channel_mode_args[…]">tint<');
     expect(m.match(new RegExp(`type="radio" name="setting-${ix('channel_mode')}-0"`, 'g'))).toHaveLength(12);
     expect(m.match(/type="checkbox"/g)).toHaveLength(12);
     expect(m).toContain('<td title="channel_mode_args[3]">');
@@ -817,7 +817,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
       expect(out).toContain('The settings of this light cannot be written here.');
       expect(out).toContain('ramp_style');
       expect(out).toContain('Report this build on GitHub');
-      expect(out).toContain('<code>ramp_style</code>');
+      expect(out).toContain('title="ramp_style">');
       expect(out).not.toContain('data-action="review-settings"');
       const section = out.slice(out.indexOf('id="settings-details"'), out.indexOf('</details>', out.indexOf('id="settings-details"')));
       expect(section).not.toMatch(/<input|<select|<textarea/);

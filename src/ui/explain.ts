@@ -89,9 +89,23 @@ function regionClass(key: string): string {
   return o === 'open' ? 'explain is-open' : o === 'closed' ? 'explain is-closed' : 'explain';
 }
 
-/** The `[?]` key, placed after the label or line it explains. */
-export function helpKey(key: string, label: string): Raw {
-  return html`<button type="button" class="help-key" data-help="${key}" aria-expanded="${String(isOpen(key))}" aria-controls="${helpId(key)}" aria-label="about ${label}">?</button>`;
+/** Longest explanation that is also shown as the key's tooltip; longer ones only open in place. */
+export const TIP_MAX = 160;
+
+/** The tooltip of a key: the explanation as plain text when it is short, else null. */
+export function tipOf(text: string | undefined): string | null {
+  const t = text?.replace(/\s+/g, ' ').trim();
+  return t && t.length <= TIP_MAX ? t : null;
+}
+
+/**
+ * The `[?]` key, placed after the label or line it explains. `tip`, the explanation as plain
+ * text, becomes the key's tooltip when it is short: a quick look on hover, while a click still
+ * opens it in place (keyboard, touch and the switch work as before).
+ */
+export function helpKey(key: string, label: string, tip?: string): Raw {
+  const t = tipOf(tip);
+  return html`<button type="button" class="help-key" data-help="${key}" aria-expanded="${String(isOpen(key))}" aria-controls="${helpId(key)}" aria-label="about ${label}"${t ? html` title="${t}"` : ''}>?</button>`;
 }
 
 /** The explanation region, placed below the line its key sits in. */

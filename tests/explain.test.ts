@@ -187,3 +187,14 @@ describe('explanations control', () => {
     expect(document.documentElement.dataset.explain).toBe('on');
   });
 });
+
+describe('tooltips of short explanations', () => {
+  it('a short explanation is the key\'s tooltip, a long one is not', async () => {
+    const { TIP_MAX } = await import('../src/ui/explain');
+    const short = keyOf(helpKey('s', 'Ramp style', 'Whether holding the button ramps smoothly or in steps. firmware name: ramp_style').html);
+    expect(short.getAttribute('title')).toBe('Whether holding the button ramps smoothly or in steps. firmware name: ramp_style');
+    expect(short.getAttribute('aria-label')).toBe('about Ramp style');
+    expect(keyOf(helpKey('l', 'x', 'a'.repeat(TIP_MAX + 1)).html).hasAttribute('title')).toBe(false);
+    expect(keyOf(helpKey('n', 'x').html).hasAttribute('title')).toBe(false);
+  });
+});

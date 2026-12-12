@@ -149,7 +149,7 @@ group('describeChange', () => {
   it('lists a change by meaning', () => {
     const f = d4v2.fields.find((x) => x.name === 'auxrgb_off_mode')!;
     expect(describeChange(d4v2, { field: f, index: 0, label: 'auxrgb_off_mode', old: 16, new: 15 }))
-      .toEqual({ label: 'Aux LEDs while off', name: 'auxrgb_off_mode', from: 'low, red', to: 'off' });
+      .toEqual({ label: 'RGB aux LEDs while off', name: 'auxrgb_off_mode', from: 'low, red', to: 'off' });
     const c = d4v2.fields.find((x) => x.name === 'ramp_ceils')!;
     expect(describeChange(d4v2, { field: c, index: 0, label: 'ramp_ceils[0]', old: 130, new: 120 }))
       .toMatchObject({ name: 'ramp_ceils[0]', from: 'level 130', to: 'level 120' });
@@ -236,7 +236,7 @@ group('toFavourite / fromFavourite (2.2)', () => {
     expect(show(fav(fet, 'ramp_ceils', 0, 120) as Favourite)).toBe('Ceiling, smooth ramp: level 120 of 150');
     expect(show(fav(fet, 'strobe_type', 0, 3) as Favourite)).toBe('Strobe mode: lightning storm');
     expect(show(fav(fet, 'channel_mode_args', 3, 77) as Favourite)).toBe('Tint, blend: 77');
-    expect(show(fav(fet, 'auxrgb_off_mode', 0, 0x10) as Favourite)).toBe('Aux LEDs while off: low, red');
+    expect(show(fav(fet, 'auxrgb_off_mode', 0, 0x10) as Favourite)).toBe('RGB aux LEDs while off: low, red');
     expect(show(fav(fet, 'ramp_style', 0, 1) as Favourite)).toBe('Ramp style: stepped');
     expect(show(fav(fet, 'aux_high_ramp_level', 0, 24) as Favourite)).toBe('Aux high while on: above level 24 of 150');
   });

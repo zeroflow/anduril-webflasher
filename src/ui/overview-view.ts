@@ -26,6 +26,8 @@ function persistenceLine(p: PersistenceStatus | null): Raw {
   }
 }
 
+const ASKS = 'The page asks before restoring, because it cannot tell which light of this model a backup was taken from.';
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Catalog name of a model group, as in the device readout: `hank noctigon-dm11-boost`. */
@@ -69,8 +71,8 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
         })
         : html`<p class="muted">No backups of this light are stored.</p>`}
     ${conn
-      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}${group ? helpKey(`overview:asks:${c.chipId}`, 'restoring a model group') : ''}</p>
-        ${group ? helpText(`overview:asks:${c.chipId}`, html`<p>The page asks before restoring, because it cannot tell which light of this model a backup was taken from.</p>`) : ''}`
+      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}${group ? helpKey(`overview:asks:${c.chipId}`, 'restoring a model group', ASKS) : ''}</p>
+        ${group ? helpText(`overview:asks:${c.chipId}`, html`<p>${ASKS}</p>`) : ''}`
       : group ? '' : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
     <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">${group ? 'delete these backups' : 'delete this light'}</button></p>
     ${p?.kind === 'chip' ? html`<div class="confirm" role="alert">

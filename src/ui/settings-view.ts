@@ -7,7 +7,7 @@ import { hexDump } from '../lib/issue-link';
 import type { EepromLayout } from '../lib/manifest';
 import { isExperimentalMcu } from '../lib/mcu';
 import { AXIS_FIELDS, rampAxis } from '../lib/ramp-view';
-import type { ChoiceOption, FactList, GroupId } from '../lib/semantics';
+import type { ChoiceOption, GroupId } from '../lib/semantics';
 import { GROUPS, SEMANTICS, isPortable } from '../lib/semantics';
 import { defaultsOf, valuesOf, type Values } from '../lib/settings';
 import {
@@ -159,32 +159,6 @@ function options(opts: ChoiceOption[], selected: number | null, value: (o: Choic
     html`<option value="${value(o)}" ${value(o) === selected ? 'selected' : ''}>${o.label}</option>`)}`;
 }
 
-/** " (on N of M builds)" for something only some builds of a combined layout have, else "". */
-export function buildsNote(layout: EepromLayout, builds: number | undefined): string {
-  return layout.combined && layout.builds && builds !== undefined && builds < layout.builds ? ` (on ${builds} of ${layout.builds} builds)` : '';
-}
-
-/** Options of a fact list with their build notes in a combined layout. */
-function noted(layout: EepromLayout, fact: FactList, opts: ChoiceOption[]): ChoiceOption[] {
-  if (!layout.combined) return opts;
-  const list = layout.facts?.[fact] ?? [];
-  return opts.map((o) => ({ ...o, label: o.label + buildsNote(layout, list.find((i) => i.value === o.value)?.builds) }));
-}
-
-/** `rangeOf` with the options of fact lists noted by build count (combined layout only). */
-function rangeFor(layout: EepromLayout, r: Row): Range {
-  const range = rangeOf(layout, r.setting.field, r.setting.index);
-  const k = r.setting.info.kind;
-  if (!layout.combined) return range;
-  switch (range.kind) {
-    case 'choices': return k.kind === 'buildChoice' ? { ...range, options: noted(layout, k.fact, range.options) } : range;
-    case 'packed': return k.kind === 'auxPacked' ? { ...range, hi: noted(layout, k.hi.fact, range.hi), lo: noted(layout, k.lo.fact, range.lo) } : range;
-    case 'mask': return { ...range, options: noted(layout, 'channelModes', range.options) };
-    case 'tactical': return { ...range, strobes: noted(layout, 'strobeModes', range.strobes) };
-    default: return range;
-  }
-}
-
 const off = (r: Row) => (r.disabled ? ' disabled' : '');
 
 function invalidAttrs(id: string, error: string | null): Raw | string {
@@ -215,7 +189,7 @@ function suffix(st: EditorData, r: Row, range: Range): Raw | string {
 
 /** One nibble of a packed element as a select; `label` when it stands alone (a matrix cell). */
 function packedSelect(st: EditorData, r: Row, part: 'hi' | 'lo', label?: string): Raw {
-  const range = rangeFor(st.layout, r);
+  const range = rangeOf(st.layout, r.setting.field, r.setting.index);
   const raw = r.edited ?? r.setting.raw;
   const opts = range.kind === 'packed' ? range[part] : [];
   return html`<select id="${inputId(r.fi, r.setting.index)}-${part}" data-field="${r.fi}" data-element="${r.setting.index}" data-control="${part}"${label ? html` aria-label="${label}"` : ''}${off(r)}>${options(opts, part === 'hi' ? raw >> 4 : raw & 0x0f)}</select>`;
@@ -225,7 +199,7 @@ function packedSelect(st: EditorData, r: Row, part: 'hi' | 'lo', label?: string)
 function control(st: EditorData, r: Row): Raw {
   const { setting, fi } = r;
   const id = inputId(fi, setting.index);
-  const range = rangeFor(st.layout, r);
+  const range = rangeOf(st.layout, r.setting.field, r.setting.index);
   const data = html`data-field="${fi}" data-element="${setting.index}"${off(r)}`;
   const label = setting.info.label;
   switch (range.kind) {
@@ -293,8 +267,8 @@ export function favouriteMark(st: EditorData, r: Row, label: string): Raw | stri
 /** Keys of `[?]` explanations, apart per editor: both can be on the page at once. */
 const helpPrefix = (st: EditorData) => (favMode(st) ? 'fav' : 'light');
 
-/** "firmware name: `ramp_style`", the last line of a setting's explanation. */
-const firmwareName = (name: Raw | string) => html`<p>firmware name: <code>${name}</code></p>`;
+/** The firmware's own name of a setting, as the tooltip of its label (quiet-explanations 9.3). */
+const named = (label: string, name: string) => html`<span class="setting-label" title="${name}">${label}</span>`;
 
 function row(st: EditorData, r: Row): Raw {
   const { setting } = r;
@@ -302,11 +276,11 @@ function row(st: EditorData, r: Row): Raw {
   const changed = !fav && r.edited !== null && r.edited !== setting.raw;
   const help = setting.info.help && (setting.index === 0 || setting.info.help !== SEMANTICS[setting.field.name]?.help) ? setting.info.help : null;
   const mark = favouriteMark(st, r, setting.info.label);
-  // A field without meaning has its Anduril name as its label, and a [?] only with help (D5).
-  const label = setting.info.known ? html`<span class="setting-label">${setting.info.label}</span>` : html`<code class="setting-label">${setting.info.name}</code>`;
+  // A field without meaning has its Anduril name as its label (D5); the name of the others is the
+  // tooltip of their label. A [?] only where there is help.
+  const label = setting.info.known ? named(setting.info.label, setting.info.name) : html`<code class="setting-label">${setting.info.name}</code>`;
   const k = `${helpPrefix(st)}:setting:${setting.info.name}`;
-  const explained = setting.info.known || help;
-  return html`<tr${changed ? html` class="changed"` : ''}${r.disabled ? html` class="unmarked"` : ''}><th scope="row">${label}${buildsNote(st.layout, setting.field.builds)}${explained ? helpKey(k, setting.info.label) : ''}${!fav && mark ? html` ${mark}` : ''}${explained ? helpText(k, html`${help ? html`<p>${help}</p>` : ''}${setting.info.known ? firmwareName(setting.info.name) : ''}`) : ''}</th>
+  return html`<tr${changed ? html` class="changed"` : ''}${r.disabled ? html` class="unmarked"` : ''}><th scope="row">${label}${help ? helpKey(k, setting.info.label, help) : ''}${!fav && mark ? html` ${mark}` : ''}${help ? helpText(k, html`<p>${help}</p>`) : ''}</th>
     <td>${fav ? mark : valueText(setting.value)}</td>
     <td>${control(st, r)}</td></tr>`;
 }
@@ -349,7 +323,7 @@ function elementNotes(m: ResolvedMatrix, ci: number, byKey: Map<string, Row>): s
   const notes: string[] = [];
   for (const c of col.cells) {
     const r = c && byKey.get(elementKey(c.fi, c.index));
-    if (r?.setting.info.help && r.setting.info.help !== col.help) notes.push(`${r.setting.info.label}: ${r.setting.info.help}`);
+    if (r?.setting.info.help && r.setting.info.help !== col.help && r.setting.info.help !== SEMANTICS[r.setting.field.name]?.help) notes.push(`${r.setting.info.label}: ${r.setting.info.help}`);
   }
   return notes;
 }
@@ -372,11 +346,6 @@ function matrixStatus(m: ResolvedMatrix, byKey: Map<string, Row>): string[] {
     }
   }
   return notes;
-}
-
-/** A long Anduril name that may wrap after its underscores (`manual_memory_channel_args[…]`). */
-function breakable(name: string): Raw {
-  return html`${name.split('_').map((part, i) => html`${i ? html`_<wbr>` : ''}${part}`)}`;
 }
 
 /** The Anduril name of a row whose cells are parts of one field (aux: `auxrgb_off_mode`), else null. */
@@ -402,17 +371,12 @@ function columnMark(st: EditorData, m: ResolvedMatrix, ci: number, byKey: Map<st
   const col = m.columns[ci];
   const x = col.cells.find((c) => c);
   if (!x || (x.cell !== 'choice' && x.cell !== 'bit')) return '';
-  return html` ${favouriteMark(st, byKey.get(elementKey(x.fi, x.index))!, `${m.label}, ${col.label}`)}`;
+  return html` ${favouriteMark(st, byKey.get(elementKey(x.fi, x.index))!, `${who(m)}${col.label}`)}`;
 }
 
-/** A matrix row's label, with its build note in a combined layout. */
-function matrixRowLabel(st: EditorData, m: ResolvedMatrix, ri: number): string {
-  const rows = MATRIX_FACT[m.id];
-  if (!rows || !st.layout.combined) return m.rows[ri].label;
-  return m.rows[ri].label + buildsNote(st.layout, st.layout.facts?.[rows]?.find((i) => i.value === m.rows[ri].index)?.builds);
-}
 
-const MATRIX_FACT: Record<string, FactList | undefined> = { channels: 'channelModes', strobes: 'strobeModes' };
+/** Start of a cell's accessible name: the matrix, unless its rows name it ("Per channel mode": "HSV, in rotation"). */
+const who = (m: ResolvedMatrix) => (m.label.startsWith('Per ') ? '' : `${m.label}, `);
 
 /** A matrix as a table inside its group (design D1, D2). */
 function matrix(st: EditorData, m: ResolvedMatrix, byKey: Map<string, Row>): Raw {
@@ -420,15 +384,17 @@ function matrix(st: EditorData, m: ResolvedMatrix, byKey: Map<string, Row>): Raw
   const k = `${helpPrefix(st)}:matrix:${m.id}`;
   const column = (c: ResolvedMatrix['columns'][number], ci: number) => {
     const notes = favMode(st) ? [] : elementNotes(m, ci, byKey);
-    const explained = c.help || c.name || notes.length;
-    return html`<th scope="col"><span class="setting-label">${c.label}</span>${explained ? helpKey(`${k}:col:${ci}`, c.label) : ''}${columnMark(st, m, ci, byKey)}${explained ? helpText(`${k}:col:${ci}`, html`${c.help ? html`<p>${c.help}</p>` : ''}${notes.map((n) => html`<p>${n}</p>`)}${c.name ? firmwareName(breakable(c.name)) : ''}`) : ''}</th>`;
+    const explained = c.help || notes.length;
+    const tip = [c.help, ...notes].filter(Boolean).join(' ');
+    const label = c.name ? named(c.label, c.name) : html`<span class="setting-label">${c.label}</span>`;
+    return html`<th scope="col">${label}${explained ? helpKey(`${k}:col:${ci}`, c.label, tip) : ''}${columnMark(st, m, ci, byKey)}${explained ? helpText(`${k}:col:${ci}`, html`${c.help ? html`<p>${c.help}</p>` : ''}${notes.map((n) => html`<p>${n}</p>`)}`) : ''}</th>`;
   };
   const rowHead = (row: ResolvedMatrix['rows'][number], ri: number) => {
     const name = rowName(st, m, ri);
-    return html`<th scope="row">${matrixRowLabel(st, m, ri)}${name ? helpKey(`${k}:row:${ri}`, row.label) : ''}${rowMark(st, m, ri, byKey, `${m.label}, ${row.label}`)}${name ? helpText(`${k}:row:${ri}`, firmwareName(name)) : ''}</th>`;
+    return html`<th scope="row"${name ? html` title="${name}"` : ''}>${row.label}${rowMark(st, m, ri, byKey, `${who(m)}${row.label}`)}</th>`;
   };
   return html`<tr class="matrix-row"><td colspan="3"><div class="matrix-scroll"><table class="matrix" id="matrix-${m.id}">
-    <caption><span class="setting-label">${m.label}</span>${helpKey(k, m.label)}${helpText(k, html`<p>${m.help}</p>`)}</caption>
+    <caption><span class="setting-label">${m.label}</span>${m.help ? html`${helpKey(k, m.label, m.help)}${helpText(k, html`<p>${m.help}</p>`)}` : ''}</caption>
     <thead><tr><td></td>${m.columns.map(column)}</tr></thead>
     <tbody>${m.rows.map((row, ri) => html`<tr>${rowHead(row, ri)}${m.columns.map((col) => {
       const c = col.cells[ri];
@@ -437,7 +403,7 @@ function matrix(st: EditorData, m: ResolvedMatrix, byKey: Map<string, Row>): Raw
       const changed = !favMode(st) && cellChanged(r, c);
       // a changed element or part says what the light has; choices and bits show it by the other row
       const was = changed && (c.cell === 'element' || c.cell === 'packed') ? html` <span class="hint was">was ${valueText(r.setting.value, false)}</span>` : '';
-      const label = `${m.label}, ${row.label}, ${col.label}`;
+      const label = `${who(m)}${row.label}, ${col.label}`;
       const mark = c.cell === 'element' ? favouriteMark(st, r, label) : '';
       // the full name of the element, e.g. `channel_mode_args[3]`, on hover; the header has its pattern
       return html`<td title="${r.setting.info.name}"${changed ? html` class="changed"` : r.disabled && c.cell === 'element' ? html` class="unmarked"` : ''}>${cellControl(st, r, c, label)}${mark ? html` ${mark}` : ''}${was}</td>`;
@@ -499,7 +465,7 @@ export function settingsTable(st: EditorData): Raw {
     ${groups.map((g) => {
       const ax = g.id === 'ramp' ? axis(st, byKey) : '';
       const k = `${helpPrefix(st)}:ramp-axis`;
-      const head = ax ? html`${g.label}${helpKey(k, 'the ramp axis')}${helpText(k, html`<p>${RAMP_AXIS_HELP}</p>`)}` : g.label;
+      const head = ax ? html`${g.label}${helpKey(k, 'the ramp axis', RAMP_AXIS_HELP)}${helpText(k, html`<p>${RAMP_AXIS_HELP}</p>`)}` : g.label;
       return html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${head}</th></tr>${ax}${g.matrices.map((m) => matrix(st, m, byKey))}${g.rows.map((r) => row(st, r))}</tbody>`;
     })}</table>`;
 }
@@ -528,8 +494,9 @@ function byDefaults(st: { entry: { modelNumber: string; name: string }; release:
 function blocked(st: Extract<SettingsState, { kind: 'blocked' }>): Raw {
   const rows = describe(st.layout, st.current).map((x) => {
     const k = `blocked:setting:${x.info.name}`;
-    const label = x.info.known ? html`<span class="setting-label">${x.info.label}</span>${helpKey(k, x.info.label)}` : html`<code class="setting-label">${x.info.name}</code>`;
-    return html`<tr><th scope="row">${label}${x.info.known ? helpText(k, html`${x.info.help ? html`<p>${x.info.help}</p>` : ''}${firmwareName(x.info.name)}`) : ''}</th><td>${valueText(x.value)}</td></tr>`;
+    const help = x.info.known ? x.info.help : undefined;
+    const label = x.info.known ? named(x.info.label, x.info.name) : html`<code class="setting-label">${x.info.name}</code>`;
+    return html`<tr><th scope="row">${label}${help ? helpKey(k, x.info.label, help) : ''}${help ? helpText(k, html`<p>${help}</p>`) : ''}</th><td>${valueText(x.value)}</td></tr>`;
   });
   return html`<p><strong>The settings of this light cannot be written here.</strong> Its firmware was ${byDefaults(st)}. ${st.why}</p>
     <p><a href="${st.issueUrl}" target="_blank" rel="noopener">Report this build on GitHub</a>${helpKey('settings:report', 'the report')}</p>
@@ -551,7 +518,7 @@ function editable(s: State, st: Editable, wf: Workflow): Raw {
         <p class="actions">${key('write settings', 'write-settings', 'primary')} ${key('cancel', 'cancel-settings')}</p></div>`
     : html`${settingsActions(s, st, wf, 'top')}${applyReport(st)}`;
   const meaning = st.layout.facts
-    ? html`Each setting is shown by what it means in this build; its [?] says what it does and gives the firmware's own name. Values are checked against each setting's range; a value this build does not name is kept as it is.`
+    ? html`Each setting is shown by what it means in this build; its [?] says what it does, and pointing at its name shows the firmware's own name. Values are checked against each setting's range; a value this build does not name is kept as it is.`
     : html`This build's layout carries no build facts, so its settings are shown as raw numbers with the firmware's own names, checked only against their type.`;
   return html`<p>Firmware <strong>${st.entry.modelNumber} ${st.entry.name}</strong> from release ${st.release}.${helpKey('settings:intro', 'Settings of this light')}</p>
     ${helpText('settings:intro', html`<p>${meaning}</p>`)}

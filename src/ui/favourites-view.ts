@@ -22,9 +22,8 @@ function editor(s: FavouritesState, m: FavouritesModel): Raw {
   const ed = m.editor()!;
   const e = s.editing!;
   const release = s.combined.kind === 'ready' ? s.combined.release : '';
-  const total = ed.layout.builds ?? 0;
   return html`<div class="favourites-editor" id="favourites-editor">
-    <p>All settings of the ${total} builds of release ${release} with a known settings layout. Mark a setting to include it; unmarked settings show the most common default and are not part of your favourites.
+    <p>All settings of the builds of release ${release} with a known settings layout. Mark a setting to include it; unmarked settings show the most common default and are not part of your favourites.
       Calibration of one light (temperature, voltage, jump start, aux driver current) is never a favourite.</p>
     ${e.hidden.length ? html`<p class="hint">Also kept, not shown here: ${e.hidden.length === 1 ? 'one favourite' : `${e.hidden.length} favourites`} marked on a light that the settings of all builds cannot show, such as the channel modes in rotation.</p>` : ''}
     ${settingsTable(ed)}

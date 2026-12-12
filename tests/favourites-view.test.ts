@@ -152,7 +152,7 @@ describe('favourites editor (4.2)', () => {
     expect(ed.inputs[fi][0]).toBe(String(lightning));
   });
 
-  it('hides calibration, notes options of some builds, and offers no write', async () => {
+  it('hides calibration, offers options of some builds without a build count, and offers no write', async () => {
     const { m, html } = await setup();
     m.edit();
     const h = html();
@@ -161,10 +161,10 @@ describe('favourites editor (4.2)', () => {
     expect(h).not.toContain('jump_start_level');
     expect(h).not.toContain('aw2016_level');
     expect(h).not.toContain('channel_modes_enabled');
-    const total = m.editor()!.layout.builds!;
-    expect(h).toMatch(new RegExp(`police colour strobe \\(on \\d+ of ${total} builds\\)`));
-    expect(h).toMatch(new RegExp(`Tint ramp</span> \\(on \\d+ of ${total} builds\\)`));
-    expect(h).not.toMatch(/lightning storm \(on/);
+    // options of only some builds are offered, without "(on N of M builds)" (quiet-explanations 8.3)
+    expect(h).toContain('>police colour strobe</');
+    expect(h).toMatch(/<span class="setting-label"[^>]*>Tint ramp<\/span>/);
+    expect(h).not.toMatch(/ of \d+ builds/);
     expect(h).toContain('data-action="fav-save"');
     expect(h).not.toMatch(/write-settings|review-settings/);
   });

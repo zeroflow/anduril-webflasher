@@ -38,6 +38,15 @@ can miss them.
   different model confirmed) into caution frames.
 - Rewrite the wizard and section prose to follow the rule: short visible sentences, reasons in
   `[?]`.
+- Show a short explanation (one setting's help and name, a column, the ramp axis) also as the
+  `[?]` key's native tooltip, so a quick look needs no click. Longer ones only open in place.
+- Drop counts that repeat what the page already says: the catalog's "N entries in <release>"
+  line (kept for assistive technology only, as it announces search results) and the favourites
+  editor's "(on N of M builds)" notes.
+- Keep explanations to what is not obvious: drop help that repeats its label, move firmware names
+  into the label's tooltip, give the aux LED tables distinct headings with the reason both exist,
+  explain channel modes, and check every help text against the Anduril manual and source
+  (tactical slots are 1H/2H/3H, "Turbo style", how to set values on the light).
 
 ## Capabilities
 
@@ -48,6 +57,7 @@ can miss them.
 ### Modified Capabilities
 - `appearance`: amber may also mean caution; the caution frame joins the fault frame as a signal
   that has its own look.
+- `favourite-settings`: options that only some builds have are offered without a build count.
 - `eeprom-editing`: a setting's Anduril name and help text move behind its `[?]` instead of being
   shown next to its value; the ramp axis keeps its "levels" label and explains "not brightness"
   in its `[?]`.

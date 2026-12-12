@@ -16,6 +16,7 @@ import { defaultsOf } from '../src/lib/settings';
 import { caution, notice } from '../src/ui/panel';
 import { applyExplain, resetExplainForTests } from '../src/ui/explain';
 import { vendorFlash } from './helpers';
+import { MATRICES, SEMANTICS } from '../src/lib/semantics';
 
 const ROOT = join(__dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
@@ -213,7 +214,7 @@ describe('settings editor (eeprom-editing "Setting help is behind its [?]")', ()
     return backedUp({ mcu: 'avr32dd20', flash: hexOf(LUME), eeprom: savedEeprom(layout) }, { catalog });
   }
   const visible = (el: Element) => !el.closest('.explain');
-  const row = (d: Document, name: string) => [...d.querySelectorAll('.settings-table > tbody > tr')].find((r) => r.querySelector('th code')?.textContent === name)!;
+  const row = (d: Document, name: string) => [...d.querySelectorAll('.settings-table > tbody > tr')].find((r) => r.querySelector(`th [title="${name}"]`))!;
 
   it('compact: with the switch off no description, Anduril name or column list is shown', async () => {
     const t = await editor();
@@ -231,12 +232,14 @@ describe('settings editor (eeprom-editing "Setting help is behind its [?]")', ()
     expect(th.querySelector('.help-key')!.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('Anduril name on request: the [?] of "Ramp style" says what it does and names ramp_style', async () => {
+  it('Anduril name on hover: the label\'s tooltip is ramp_style; the [?] of "Ramp style" says what it does', async () => {
     const t = await editor();
     const th = row(t.doc(), 'ramp_style').querySelector('th')!;
+    expect(th.querySelector('.setting-label')!.getAttribute('title')).toBe('ramp_style');
     const region = th.querySelector('.explain')!;
-    expect(region.textContent).toContain('Whether holding the button ramps smoothly or in steps.');
-    expect(region.textContent).toContain('firmware name: ramp_style');
+    expect(region.textContent).toBe('Whether holding the button ramps smoothly or in steps.');
+    // short: also the key's tooltip
+    expect(th.querySelector('.help-key')!.getAttribute('title')).toBe('Whether holding the button ramps smoothly or in steps.');
   });
 
   it('explanations switch on: every key is expanded', async () => {
@@ -257,18 +260,34 @@ describe('settings editor (eeprom-editing "Setting help is behind its [?]")', ()
     expect(visible(status)).toBe(true);
   });
 
-  it('column explanation: the [?] of the steps column explains steps and names ramp_stepss[…]', async () => {
+  it('obvious explanations get no [?]: the ramp caption, floor and ceiling', async () => {
+    const t = await editor();
+    const d = t.doc();
+    expect(d.querySelector('#matrix-ramps caption .help-key')).toBeNull();
+    expect(d.querySelector('#matrix-ramps caption')!.textContent!.trim()).toBe('Per ramp');
+    const heads = [...d.querySelectorAll('#matrix-ramps thead th')];
+    for (const l of ['floor', 'ceiling']) expect(heads.find((x) => x.querySelector('.setting-label')?.textContent === l)!.querySelector('.help-key')).toBeNull();
+  });
+
+  it('no firmware name is shown inside an explanation', async () => {
+    applyExplain('on');
+    const d = (await editor()).doc();
+    for (const r of d.querySelectorAll('#settings-details .explain')) expect(r.textContent).not.toMatch(/firmware name|[a-z]+_[a-z_]+/);
+  });
+
+  it('column explanation: the [?] of the steps column explains steps; the name ramp_stepss[…] is the header\'s tooltip', async () => {
     const t = await editor();
     const d = t.doc();
     const th = [...d.querySelectorAll('#matrix-ramps thead th')].find((x) => x.querySelector('.setting-label')?.textContent === 'steps')!;
     const region = th.querySelector('.explain')!;
     expect(region.textContent).toMatch(/smooth ramp/i);
     expect(region.textContent).toMatch(/stepped/i);
-    expect(region.textContent).toContain('firmware name: ramp_stepss[…]');
+    expect(region.textContent).not.toContain('ramp_stepss');
+    expect(th.querySelector('.setting-label')!.getAttribute('title')).toBe('ramp_stepss[…]');
     expect(th.querySelector('.help-key')!.getAttribute('aria-label')).toBe('about steps');
   });
 
-  it('ramp axis: labelled in levels; "not brightness" and dragging in its [?]; ramps as hidden text', async () => {
+  it('ramp axis: labelled in levels; "not brightness" in its [?]; ramps as hidden text', async () => {
     const t = await editor();
     const d = t.doc();
     const axis = d.querySelector('.ramp-axis')!;
@@ -276,10 +295,36 @@ describe('settings editor (eeprom-editing "Setting help is behind its [?]")', ()
     const head = [...d.querySelectorAll('tr.group th')].find((x) => x.textContent!.startsWith('Ramp'))!;
     const region = head.querySelector('.explain')!;
     expect(region.textContent).toContain('not brightness');
-    expect(region.textContent).toMatch(/Drag a floor or ceiling/);
+    expect(region.textContent).toContain('far less than half');
     const desc = d.getElementById('ramp-axis-desc')!;
     expect(desc.classList.contains('visually-hidden')).toBe(true);
     expect(desc.textContent).toMatch(/smooth ramp.*level \d+ to \d+/);
+  });
+
+  it('ramp axis: its [?] no longer says how to drag', async () => {
+    const d = (await editor()).doc();
+    const head = [...d.querySelectorAll('tr.group th')].find((x) => x.textContent!.startsWith('Ramp'))!;
+    expect(head.querySelector('.explain')!.textContent).not.toMatch(/drag/i);
+  });
+
+  it('channel modes explained: the table\'s [?] names 3C and 9H while on (eeprom-editing "Channel modes explained")', async () => {
+    const d = (await editor()).doc();
+    const region = d.querySelector('#matrix-channels caption .explain')!;
+    expect(region.textContent).toMatch(/While the light is on, 3C/);
+    expect(region.textContent).toContain('9H opens a menu');
+  });
+
+  it('two kinds of aux LEDs: distinct headings, and each [?] says why both exist', () => {
+    const rgb = MATRICES.find((m) => m.id === 'aux-rgb')!;
+    const one = MATRICES.find((m) => m.id === 'aux1')!;
+    expect([rgb.label, one.label]).toEqual(['RGB aux LEDs', 'Single-colour aux LED']);
+    expect(rgb.help).toMatch(/single-colour aux LED/);
+    expect(one.help).toMatch(/patterns only/);
+  });
+
+  it('tactical slots are holds, not clicks', () => {
+    expect(SEMANTICS.tactical_levels.elements!.map((e) => e.label)).toEqual(['1H', '2H', '3H']);
+    expect(SEMANTICS.tactical_levels.help).toContain('only while held');
   });
 
   it('an opened explanation stays open after another value is edited (page-text "Editing a setting")', async () => {
@@ -328,6 +373,10 @@ describe('section intros (page-text "Section intro", quiet-explanations 6.1, 6.4
     for (const p of page.querySelectorAll('main section > p')) expect(p.className).not.toBe('muted');
   });
 
+  it('section intros are too long for a tooltip', () => {
+    for (const k of page.querySelectorAll('h2 .help-key')) expect(k.hasAttribute('title')).toBe(false);
+  });
+
   it('catalog: the USBasp sentence is in the intro\'s [?], each ISP row still says it needs a USBasp', async () => {
     expect(page.getElementById('help-section-catalog')!.textContent).toContain('flashed through a USBasp (experimental)');
     const { CatalogView } = await import('../src/ui/catalog-view');
@@ -336,6 +385,10 @@ describe('section intros (page-text "Section intro", quiet-explanations 6.1, 6.4
     const needs = [...root.querySelectorAll('.status-detail')].filter((x) => x.textContent === 'Needs a USBasp.');
     expect(needs.length).toBeGreaterThan(0);
     for (const n of needs) expect(n.closest('.explain')).toBeNull();
+    // no visible "N entries in <release>" line: the count is only announced to assistive technology
+    const count = root.querySelector('#cat-count')!;
+    expect(count.className).toBe('visually-hidden');
+    expect(count.getAttribute('aria-live')).toBe('polite');
   });
 
   it('the inline head script shows the intros from the first paint when the switch is on', () => {
