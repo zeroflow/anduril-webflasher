@@ -185,3 +185,13 @@ export function notice(n: NoticeInput): Raw {
   return html`<div class="notice fault" role="alert"><span class="lamp fault" aria-hidden="true"></span>
     <p><strong class="notice-word">${word}</strong> ${text}</p></div>`;
 }
+
+/**
+ * A caution (quiet-explanations D4): a consequence or risk to know before acting, in an amber
+ * frame with the active lamp and the word "caution". A standing condition of the step, not an
+ * event: no alert role, and the views do not scroll to it.
+ */
+export function caution(content: Raw | string): Raw {
+  return html`<div class="notice caution"><span class="lamp active" aria-hidden="true"></span>
+    <p><strong class="notice-word">caution</strong> ${content}</p></div>`;
+}

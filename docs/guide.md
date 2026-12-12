@@ -63,11 +63,16 @@ settings are written: the firmware stays as it is.
 **What is shown.** The page compares the flash from the backup byte for byte with every
 release hex it knows. If one matches and its settings layout is known, the section names
 that firmware and release and lists its settings in groups (ramp, Simple UI, thermal,
-voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row shows a
-readable label with the firmware's own name below it (for example "Ceiling, smooth ramp" and
-`ramp_ceils[0]`), a short help line, the value on the light by what it means ("level 130 of
-150", "50 °C", "low, red") and a control for the new value. If the light never saved its
-settings, it runs on its firmware's defaults: the page shows those and says so.
+voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row is one
+line: a readable label (for example "Ceiling, smooth ramp") with a small **?** key, the value
+on the light by what it means ("level 130 of 150", "50 °C", "low, red") and a control for the
+new value. The **?** opens, below the label, what the setting does and, where it helps, how to
+set it on the light; pointing at the label shows the firmware's own name for it
+(`ramp_ceils[0]`). A setting whose label says it all has no **?**. In the tables of related
+settings (the ramps, the channel modes, …) a column header has its own **?** when there is
+something to explain. A setting the page has no meaning for is labelled with
+the firmware's name. If the light never saved its settings, it runs on its firmware's
+defaults: the page says so in a caution and shows those.
 
 **Which lights can be edited.** The page ties a light's firmware to a settings layout in one of
 two ways:
@@ -89,26 +94,44 @@ data, but not the marker at the layout's start, as in firmware that moves its se
 the out-of-range settings are named (shown by name, with the EEPROM bytes and the issue link).
 
 **Related settings as tables.** Settings that belong to the same things are shown as one
-table instead of many rows. The firmware's names are in the column headers, with the row as
-the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); hovering a cell shows
-its full name, and the help for each column is listed under the table:
+table instead of many rows. Pointing at a column header shows the firmware's name, with the row
+as the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); pointing at a cell
+shows its full name:
 
 - **Ramps**: the smooth, stepped and Simple UI ramp by floor, ceiling and steps (for the
   smooth ramp, "steps" is its ramp speed: 1 is full speed).
-- **Aux LEDs**: while off and in lockout, by pattern and colour (a single-colour aux LED by
-  pattern only).
-- **Channel modes**: one row per channel mode of the build, with the mode the light uses now
+- **Channel modes**: on lights with more than one set of LEDs (two tints, or the aux LEDs as a
+  light source), each channel mode is one way to drive them: one set, both, or a blend. While
+  the light is on, 3C goes to the next mode in rotation and 9H chooses the rotation. The table
+  has one row per channel mode of the build, with the mode the light uses now
   and the manual memory mode as one choice per column, "in rotation" as a checkbox, and the
   tint and manual memory tint per mode (on builds that have them).
-- **Strobe modes**: one row per strobe mode, with the one the strobe group starts in, its
+- **Strobe modes**: one row per strobe mode, with the one 3H from off goes to, its
   channel mode and, for the party and tactical strobe, its speed.
 
 A cell checks its value like a row and is marked when changed, with "was …" naming the
 value on the light. Everything else stays a row in its group.
 
+**Aux LEDs.** **RGB aux LEDs** and **Single-colour aux LED** each have a heading, with a
+block for "while off" and one for "in lockout"; pointing at a block's name shows the
+firmware's name (`auxrgb_off_mode`). Some lights have, besides the RGB aux LEDs, a
+single-colour aux LED (for example in the button); it has patterns only. The pattern is a row
+of segments, one per pattern of the build, the chosen one set in reverse. Each segment shows a
+small sketch of its timing: a flat line at no, low or high brightness for off, low and high,
+and the firmware's animation, one bar per frame, for the blinking patterns (the single-colour
+LED has its own blink). AW2016 breathing patterns and patterns the page does not know show
+their name only. The RGB colour is a row of lamps filled with the LED's colour, disco, rainbow
+and voltage as gradients, the chosen one with a ring and its name in bold; a colour the page
+does not know is a text choice. While the pattern is "off", the lamps are dimmed but can still
+be chosen. "Voltage (again)", the firmware's second copy of "voltage", is not offered: a light
+that has it stored shows the voltage lamp as chosen and keeps its byte until you choose a
+colour. Segments and lamps are radio buttons, so the arrow keys move between them.
+
 **The ramp axis.** Above the ramp table, a drawing shows the levels 1 to the ramp size
 (150 on most lights) with a lane per ramp from its floor to its ceiling. It shows levels,
-not brightness: how bright a level is depends on the light's LEDs and driver. The ramp the
+not brightness: the output rises slowly at the bottom of the ramp and steeply at the top, so
+level 75 of 150 gives far less than half the light, and how bright a level is depends on the
+light's LEDs and driver. The ramp the
 light uses now is drawn darker and marked "(in use)": the Simple UI ramp when Simple UI is
 on, else the smooth or stepped ramp by the ramp style. A stepped ramp shows the levels it
 stops at, computed as Anduril does (floor 20, ceiling 120 and 5 steps stop at 20, 45, 70, 95
@@ -128,7 +151,7 @@ change; the table stays the way to enter an exact value and to edit by keyboard.
 named and numbered as the matched firmware build has them, because they differ between
 builds: `strobe_type` 2 is lightning storm on one light and police colour strobe on another.
 They are offered as dropdowns or as the rows of their table; the aux LED settings, which pack
-pattern and colour into one byte, as two dropdowns; the channel modes in rotation as one
+pattern and colour into one byte, as pattern segments and colour lamps; the channel modes in rotation as one
 checkbox per mode; a tactical slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
 temperatures with their unit.
 
@@ -196,7 +219,7 @@ set fits lights with different builds.
 **Edit without a light.** **edit** opens all settings of the builds of the newest release, with
 the same tables and ramp axis as the settings of a light. Mark a setting to include it; an
 unmarked setting shows the most common default and cannot be changed. Options that only some
-builds have say so, e.g. "police colour strobe (on 53 of 89 builds)". **save** stores the
+builds have, such as some strobe or channel modes, are offered too. **save** stores the
 marked settings, **cancel** leaves the stored set as it was, **remove all** asks first. This
 works without a connected light and in browsers without Web Serial.
 
@@ -309,11 +332,22 @@ Each colour has one meaning:
 |--------|---------|
 | blue   | the primary key and keyboard focus |
 | green  | verified |
-| amber  | working, or an update waiting to be flashed |
+| amber  | working, an update waiting to be flashed, or caution |
 | red    | fault |
 
-The theme switch at the top right offers **system**, **light** and **dark**. The choice is
-stored in the browser and applied before the page first renders.
+The colours of the light's own LEDs appear only in the aux LED editor, each as a lamp in its
+bezel with its name: they are content, not a meaning. A red aux lamp is not a fault.
+
+Text that must be read before acting is a **caution**: an amber frame with a lamp and the word
+"caution" (for example "Settings are reset to the firmware's defaults" above the flash key, or
+an experimental MCU). Errors and refusals have a red frame. Explanations of why something
+happens or how it works sit behind a small **?** key next to what they explain; activating it
+opens the text below, without covering anything. A short one also shows as a tooltip when the
+pointer rests on the key.
+
+At the top right, the **explanations** switch (**off** / **on**) opens or closes every **?** on
+the page at once; it starts off. The theme switch next to it offers **system**, **light** and
+**dark**. Both choices are stored in the browser and applied before the page first renders.
 
 | Light | Dark |
 |-------|------|

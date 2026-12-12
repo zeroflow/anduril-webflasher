@@ -244,7 +244,7 @@ describe('settings by meaning in the workflow (add-settings-semantics 4.1)', () 
     expect(editable(wf.state.settings).inputs[idx('auxrgb_off_mode')][0]).toBe('0');
     wf.reviewSettings();
     expect(editable(wf.state.settings).confirming!.map((c) => c.text)).toEqual([
-      { label: 'Aux LEDs while off', name: 'auxrgb_off_mode', from: 'low, red', to: 'off' },
+      { label: 'RGB aux LEDs while off', name: 'auxrgb_off_mode', from: 'low, red', to: 'off' },
     ]);
     await wf.writeSettings();
     expect(fake.eepromWrites).toEqual([`${1 + offsetOf('auxrgb_off_mode')}:1`]);

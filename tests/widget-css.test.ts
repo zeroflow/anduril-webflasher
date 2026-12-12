@@ -45,7 +45,9 @@ describe('widget stylesheet (add-embeddable-widget 3.4)', () => {
   });
 
   it('uses the page\'s colour tokens unchanged', () => {
-    expect(tokens(WIDGET)).toEqual(tokens(PAGE));
+    // LED colours and the aux lamp bezel are content of the aux editor, which the widget does not draw (aux-led-editor)
+    const roles = Object.fromEntries(Object.entries(tokens(PAGE)).filter(([k]) => !k.startsWith('--led-')));
+    expect(tokens(WIDGET)).toEqual(roles);
   });
 
   it('offers accent, background and font custom properties with a system font fallback', () => {

@@ -6,6 +6,9 @@ import { FavouritesHub, MemoryFavouritesStore } from '../src/lib/favourites';
 import type { EepromLayout, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
 import { FavouritesModel, newestCombined } from '../src/ui/favourites-model';
 import { favouritesSection } from '../src/ui/favourites-view';
+import { settingsTable } from '../src/ui/settings-view';
+import { defaultsOf, valuesOf } from '../src/lib/settings';
+import { JSDOM } from 'jsdom';
 
 const PUBLIC = join(import.meta.dirname, '..', 'public');
 const json = <T>(p: string) => JSON.parse(readFileSync(join(PUBLIC, p), 'utf8')) as T;
@@ -53,6 +56,8 @@ async function setup(opts: { withoutCombined?: boolean } = {}) {
 describe('favourites section (4.1)', () => {
   it('shows an empty state with "edit" and no "remove all"', async () => {
     const { html } = await setup();
+    expect(html()).not.toContain('Settings you want on every light');
+    expect(html()).toMatch(/<p class="muted" id="favourites-empty">No favourite settings yet/);
     expect(html()).toContain('id="favourites-empty"');
     expect(html()).toMatch(/data-action="fav-edit"(?![^>]*disabled)/);
     expect(html()).not.toContain('fav-remove-all');
@@ -150,7 +155,7 @@ describe('favourites editor (4.2)', () => {
     expect(ed.inputs[fi][0]).toBe(String(lightning));
   });
 
-  it('hides calibration, notes options of some builds, and offers no write', async () => {
+  it('hides calibration, offers options of some builds without a build count, and offers no write', async () => {
     const { m, html } = await setup();
     m.edit();
     const h = html();
@@ -159,10 +164,10 @@ describe('favourites editor (4.2)', () => {
     expect(h).not.toContain('jump_start_level');
     expect(h).not.toContain('aw2016_level');
     expect(h).not.toContain('channel_modes_enabled');
-    const total = m.editor()!.layout.builds!;
-    expect(h).toMatch(new RegExp(`police colour strobe \\(on \\d+ of ${total} builds\\)`));
-    expect(h).toMatch(new RegExp(`Tint ramp</span> \\(on \\d+ of ${total} builds\\)`));
-    expect(h).not.toMatch(/lightning storm \(on/);
+    // options of only some builds are offered, without "(on N of M builds)" (quiet-explanations 8.3)
+    expect(h).toContain('>police colour strobe</');
+    expect(h).toMatch(/<span class="setting-label"[^>]*>Tint ramp<\/span>/);
+    expect(h).not.toMatch(/ of \d+ builds/);
     expect(h).toContain('data-action="fav-save"');
     expect(h).not.toMatch(/write-settings|review-settings/);
   });
@@ -179,10 +184,47 @@ describe('favourites editor (4.2)', () => {
   });
 });
 
+describe('favourite marks of the aux LEDs (aux-led-editor 2.6)', () => {
+  const AUX = ['auxrgb_off_mode', 'auxrgb_lockout_mode', 'aux1_mode'];
+  /** Elements of the aux blocks that carry a mark, by Anduril name, as often as they do. */
+  const marksIn = (html: string, layout: EepromLayout, attr: 'data-mark' | 'data-fav') => {
+    const d = new JSDOM(html).window.document;
+    return [...d.querySelectorAll(`.aux [${attr}]`)].map((x) => layout.fields[Number(x.getAttribute(attr)!.split(':')[0])].name).sort();
+  };
+
+  it('has one mark per aux element in the favourites editor, and unmarked radios are off', async () => {
+    const { m, html, at } = await setup();
+    m.edit();
+    const layout = m.editor()!.layout;
+    expect(marksIn(html(), layout, 'data-mark')).toEqual([...AUX].sort());
+    const d = new JSDOM(html()).window.document;
+    // aux1_mode is one byte for both blocks: its mark sits at the heading
+    expect(d.querySelector('#aux-aux1 .aux-head [data-mark]')).not.toBeNull();
+    expect(d.querySelector('#aux-aux-rgb .aux-label [data-mark]')).not.toBeNull();
+    const radios = [...d.querySelectorAll<HTMLInputElement>('.aux input[type="radio"]')];
+    expect(radios.length).toBeGreaterThan(0);
+    expect(radios.every((x) => x.disabled)).toBe(true);
+    m.mark(at('auxrgb_off_mode'), 0, true);
+    const after = [...new JSDOM(html()).window.document.querySelectorAll<HTMLInputElement>('.aux input[type="radio"]')];
+    const fi = at('auxrgb_off_mode');
+    expect(after.filter((x) => !x.disabled).every((x) => x.dataset.field === String(fi))).toBe(true);
+    expect(after.some((x) => !x.disabled)).toBe(true);
+  });
+
+  it('has one mark per aux element in the light editor', () => {
+    const layout = json<EepromLayout>(`releases/${COMBINED_TAG}/settings-combined.json`);
+    const current = valuesOf(layout, defaultsOf(layout));
+    const out = settingsTable({ layout, current, inputs: current.map((f) => f.map(String)), mode: { kind: 'light', favourites: [] } }).html;
+    expect(marksIn(out, layout, 'data-fav')).toEqual([...AUX].sort());
+  });
+});
+
 describe('without a combined layout (4.3)', () => {
   it('says favourites cannot be edited yet', async () => {
     const { m, html } = await setup({ withoutCombined: true });
     expect(m.state.combined).toEqual({ kind: 'none' });
+    // quiet-explanations 6.2: the intro is the heading's [?] in index.html; this line stays visible
+    expect(html()).not.toContain('Settings you want on every light');
     expect(html()).toContain('id="favourites-cannot-edit"');
     expect(html()).toMatch(/data-action="fav-edit"[^>]*disabled/);
     expect(() => m.edit()).toThrow(/cannot be edited yet/);

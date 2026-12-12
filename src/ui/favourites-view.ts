@@ -12,8 +12,6 @@ import { dragLevel, type DragHandle } from './ramp-axis';
 import { dragHandleOf, settingsTable } from './settings-view';
 import { settingEdit } from './wizard-view';
 
-const INTRO = 'Settings you want on every light, chosen once and kept in this browser. They are stored by meaning: a strobe mode by its name, a level of the ramp, a tint by its channel mode. In “Settings of this light” of a connected light, “apply favourites” fills in those that fit its build, for you to review and write.';
-
 function list(m: FavouritesModel): Raw {
   const items = m.list();
   if (!items.length) return html`<p class="muted" id="favourites-empty">No favourite settings yet. Choose them with “edit”, or mark settings with ☆ in the settings of a connected light.</p>`;
@@ -24,9 +22,8 @@ function editor(s: FavouritesState, m: FavouritesModel): Raw {
   const ed = m.editor()!;
   const e = s.editing!;
   const release = s.combined.kind === 'ready' ? s.combined.release : '';
-  const total = ed.layout.builds ?? 0;
   return html`<div class="favourites-editor" id="favourites-editor">
-    <p>All settings of the ${total} builds of release ${release} with a known settings layout. Mark a setting to include it; unmarked settings show the most common default and are not part of your favourites.
+    <p>All settings of the builds of release ${release} with a known settings layout. Mark a setting to include it; unmarked settings show the most common default and are not part of your favourites.
       Calibration of one light (temperature, voltage, jump start, aux driver current) is never a favourite.</p>
     ${e.hidden.length ? html`<p class="hint">Also kept, not shown here: ${e.hidden.length === 1 ? 'one favourite' : `${e.hidden.length} favourites`} marked on a light that the settings of all builds cannot show, such as the channel modes in rotation.</p>` : ''}
     ${settingsTable(ed)}
@@ -44,8 +41,8 @@ export function favouritesSection(s: FavouritesState, m: FavouritesModel): Raw {
   const cannot = s.combined.kind === 'none'
     ? html`<p class="muted" id="favourites-cannot-edit">Favourites cannot be edited yet: no release on this page has the settings of all its builds${s.combined.error ? ` (${s.combined.error})` : ''}.</p>`
     : s.combined.kind === 'loading' ? html`<p class="muted">Loading the settings of all builds…</p>` : '';
-  return html`<p class="hint">${INTRO}</p>
-    ${list(m)}
+  // The section's intro is the [?] of its heading in index.html (quiet-explanations 6.2).
+  return html`${list(m)}
     ${cannot}
     <p class="actions">${key('edit', 'fav-edit', 'plain', !editable)} ${hasItems ? key('remove all', 'fav-remove-all') : ''}</p>
     ${s.confirmRemove && hasItems ? html`<div class="confirm" role="alert"><p>Remove all favourite settings from this browser? Lights are not changed.</p>

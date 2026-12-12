@@ -19,10 +19,12 @@ import { FavouritesView } from './ui/favourites-view';
 import { PAGE_BASE, catalogSource, loadIndex, loadManifest, releaseDir } from './lib/catalog-source';
 import { html } from './ui/dom';
 import { mountThemeControl } from './ui/theme';
+import { mountExplainControl } from './ui/explain';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 mountThemeControl($('theme'));
+mountExplainControl($('explain'));
 
 const fake = import.meta.env.DEV ? (await import('./dev-fake')).fakeProgrammerFromUrl(location.search) : null;
 const serialSupported = webSerialSupported() || fake !== null;

@@ -43,12 +43,13 @@ the user downloads.
 ### Requirement: Favourites are edited from all settings without a light
 The system SHALL offer a section for favourite settings below the update frame that lists the
 stored favourites by meaning and opens an editor over the settings of all builds of the newest
-release with layouts. The editor SHALL show each setting with a mark to include it, SHALL note
-options that only some builds have, and SHALL offer no write to a light.
+release with layouts. The editor SHALL show each setting with a mark to include it, SHALL offer
+options that only some builds have without counting those builds, and SHALL offer no write to a
+light.
 
 #### Scenario: Edit without a light
 - **WHEN** no light is connected and the user opens the favourites editor
-- **THEN** every setting with a meaning is shown, including channel modes and strobe modes that only some builds have, each with how many builds have it
+- **THEN** every setting with a meaning is shown, including channel modes and strobe modes that only some builds have, and no label states on how many builds it exists
 
 #### Scenario: Channel mode rotation without a light
 - **WHEN** the user opens the favourites editor

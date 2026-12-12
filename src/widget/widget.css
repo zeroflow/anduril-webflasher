@@ -33,6 +33,7 @@
   --lamp-fault:    light-dark(#e0442f, #f05a4b);
   --ok-ink:        light-dark(#22693a, #6fd18a);
   --fault-ink:     light-dark(#a8261a, #ff8577);
+  --caution-line:  light-dark(#8a5a00, #f2b230);
 }
 
 /* Browsers without light-dark() get the light values. */
@@ -57,6 +58,7 @@
     --lamp-fault: #e0442f;
     --ok-ink: #22693a;
     --fault-ink: #a8261a;
+    --caution-line: #8a5a00;
   }
 }
 /* tokens:end */

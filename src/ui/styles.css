@@ -7,7 +7,8 @@
  * Roles, one meaning each:
  *   accent       primary key and keyboard focus only (set C, instrument blue)
  *   lamp-ok      verified / done
- *   lamp-active  working, the up arrow of an update waiting to be flashed, and the Version Check blink dots
+ *   lamp-active  working, the up arrow of an update waiting to be flashed, the Version Check blink dots,
+ *                and cautions (caution-line is the same role, darker where the lamp value misses 3:1 as a line)
  *   lamp-fault   error, destructive action
  */
 
@@ -37,6 +38,19 @@
   --lamp-fault:    light-dark(#e0442f, #f05a4b);
   --ok-ink:        light-dark(#22693a, #6fd18a);
   --fault-ink:     light-dark(#a8261a, #ff8577);
+  --caution-line:  light-dark(#8a5a00, #f2b230);
+  /* Bezel of the aux editor's colour lamps: lighter in the dark theme, so a black lamp stays visible (aux-led-editor). */
+  --led-bezel:     light-dark(#16191b, #80878b);
+
+  /* LED colours of the aux editor: content, not roles, the same in both themes (appearance "LED colours are content"). */
+  --led-black:  #000000;
+  --led-red:    #ff3b2f;
+  --led-yellow: #ffd21f;
+  --led-green:  #2fd34a;
+  --led-cyan:   #2fe0e6;
+  --led-blue:   #2f5cff;
+  --led-purple: #c03bff;
+  --led-white:  #ffffff;
 }
 
 /* Browsers without light-dark() (pre-2024) get the light housing. */
@@ -62,6 +76,8 @@
     --lamp-fault: #e0442f;
     --ok-ink: #22693a;
     --fault-ink: #a8261a;
+    --caution-line: #8a5a00;
+    --led-bezel: #16191b;
   }
 }
 /* tokens:end */
@@ -69,6 +85,8 @@
 :root {
   --font: 'Archivo Variable', 'Helvetica Neue', Arial, sans-serif;
   --key-radius: 4px;
+  /* The page's focus ring, for controls that draw it on a wrapper (the aux editor's labels). */
+  --focus-ring: 3px solid var(--accent);
 }
 
 * { box-sizing: border-box; }
@@ -90,7 +108,7 @@ body {
 a { color: var(--housing-ink); text-decoration-thickness: 1px; text-underline-offset: 2px; }
 a:hover { text-decoration-thickness: 2px; }
 
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
 h1, h2, h3 { line-height: 1.2; font-weight: 640; margin: 0 0 0.5em; letter-spacing: -0.005em; }
 h1 { font-size: 1.5rem; font-stretch: 90%; margin: 0; }
@@ -126,6 +144,31 @@ code { font-size: 0.92em; background: var(--panel); padding: 0 0.25em; border: 1
 .theme-switch label + label span { border-left: 1px solid var(--frame); }
 .theme-switch input:checked + span { background: var(--housing-ink); color: var(--housing); }
 .theme-switch input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; position: relative; }
+.masthead-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; }
+/* "explanations: off / on" (quiet-explanations D3): its word sits before the positions. */
+.explain-switch { display: flex; align-items: center; }
+.explain-switch legend { float: left; margin: 0 0.5rem 0 0; font-size: 0.9375rem; }
+.explain-switch span { min-width: 3rem; }
+
+/* [?] keys and the explanations they open (quiet-explanations D1, D2). Ink and housing only. */
+.help-key {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: 0.1em;
+  width: 1.15rem; height: 1.15rem; min-height: 0; padding: 0; margin-left: 0.35rem;
+  font-size: 0.75rem; font-weight: 640; line-height: 1;
+  color: var(--housing-ink); background: var(--housing); border: 1px solid var(--housing-ink); border-radius: 2px;
+}
+.help-key[aria-expanded='true'] { background: var(--housing-ink); color: var(--housing); }
+.help-key[aria-expanded='true']:hover:not(:disabled) { background: var(--housing-ink); }
+.explain { display: none; }
+:root[data-explain='on'] .explain, .explain.is-open { display: block; }
+:root[data-explain='on'] .explain.is-closed { display: none; }
+.explain {
+  font-size: 0.875rem; font-weight: 400; letter-spacing: normal; color: var(--housing-ink);
+  border-left: 2px solid var(--frame); padding: 0.1rem 0 0.1rem 0.6rem; margin: 0.3rem 0 0.5rem; max-width: 40rem;
+}
+.explain > :last-child { margin-bottom: 0; }
+.explain p, .explain ul { margin: 0 0 0.4em; }
+h2 + .explain, h3 + .explain { margin-top: -0.25rem; }
 
 /* ---------------------------------------------------------------- form controls */
 
@@ -211,8 +254,13 @@ details.block[open] summary { margin-bottom: 0.5rem; }
 .notice.fault .lamp { margin-top: 0.3rem; }
 .notice.fault p { margin: 0; }
 .notice-word { color: var(--fault-ink); margin-right: 0.3rem; }
+/* Cautions (quiet-explanations D4): amber frame and lamp, the word and text in housing ink. */
+.notice.caution { display: flex; align-items: flex-start; gap: 0.7rem; border: 2px solid var(--caution-line); }
+.notice.caution .lamp { margin-top: 0.3rem; }
+.notice.caution p { margin: 0; }
+.notice.caution p + p { margin-top: 0.35rem; }
+.notice.caution .notice-word { color: var(--housing-ink); font-weight: 640; }
 .confirm { border: 2px solid var(--lamp-fault); padding: 0.75rem 0.9rem; margin-top: 0.75rem; }
-.caution { font-weight: 640; }
 .hint { color: var(--housing-muted); font-size: 0.9375rem; }
 
 /* Backup library: name field, stored states, file picker styled as a key. */
@@ -257,15 +305,53 @@ table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 
 .settings-table thead th { font-weight: 600; font-size: 0.875rem; color: var(--housing-muted); border-bottom: 1.5px solid var(--housing-ink); }
 .settings-table tbody th { font-weight: 400; }
 .settings-table input[type='text'] { min-height: 2.25rem; padding: 0.2rem 0.45rem; width: 6.5rem; }
-.settings-table tr.changed th code, .settings-table tr.changed input { border-color: var(--housing-ink); border-width: 2px; }
+.settings-table tr.changed input { border-color: var(--housing-ink); border-width: 2px; }
 .settings-table input[aria-invalid='true'] { border: 2px solid var(--lamp-fault); }
 .settings-table tr.group th { font-weight: 640; padding-top: 1rem; border-bottom: 1.5px solid var(--housing-ink); }
-.settings-table tbody th .setting-label { display: block; }
 .settings-table tbody th code { font-size: 0.8125rem; }
-.settings-table .setting-help { display: block; max-width: 22rem; font-size: 0.8125rem; }
+.settings-table th .explain { max-width: 24rem; }
 .settings-table select { min-height: 2.25rem; }
 .settings-table tr.changed select { border-color: var(--housing-ink); border-width: 2px; }
 .settings-table .packed { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+/*
+ * Aux LED editor (aux-led-editor D3): a block per state, pattern segments in the step style (the
+ * chosen one in reverse), colour lamps in their bezel (the chosen one ringed in ink, its name bold).
+ * The radios are visually hidden; their labels show the choice and the page's focus ring.
+ */
+.aux { container-type: inline-size; display: grid; gap: 0.75rem; }
+.aux-head { margin: 0; }
+.aux-head > .setting-label { font-weight: 600; }
+.aux-block { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.25rem 0.75rem; align-items: start; }
+.aux-label { margin: 0.4rem 0 0; }
+.aux-rows { display: grid; gap: 0.5rem; min-width: 0; }
+.aux-choices { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.aux-choices.changed { box-shadow: -0.6rem 0 0 -0.4rem var(--housing-ink); }
+/* Dimmed as a whole, so a chosen segment keeps its reverse: an off pattern's colours, or an unmarked favourite. */
+.aux-choices.aux-dim { opacity: 0.45; }
+.aux-choices.unmarked { opacity: 0.55; }
+.aux-choices label:has(input:disabled) { cursor: default; }
+.aux-choices label { position: relative; cursor: pointer; }
+.aux-choices label:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; }
+.aux-rows .was { display: block; font-size: 0.8125rem; margin-top: -0.25rem; }
+.aux-seg {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem;
+  min-width: 4.75rem; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.2;
+  border: 1px solid var(--housing-ink); border-radius: var(--key-radius); background: var(--housing); color: var(--housing-ink);
+}
+.aux-seg:has(input:checked) { background: var(--housing-ink); color: var(--housing); }
+.aux-sketch { display: block; width: 3.25rem; height: 0.75rem; fill: currentColor; }
+.aux-lamp, .aux-text {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.25rem;
+  min-width: 3.5rem; padding: 0.3rem 0.15rem 0.15rem; font-size: 0.8125rem; line-height: 1.2;
+}
+.aux-lamp .lamp { width: 1.6rem; height: 1.6rem; border-color: var(--led-bezel); }
+.aux-lamp:has(input:checked) .lamp { box-shadow: 0 0 0 2px var(--housing), 0 0 0 4px var(--housing-ink); }
+.aux-text { justify-content: center; border: 1px dashed var(--frame); border-radius: var(--key-radius); }
+.aux-text:has(input:checked) { border: 2px solid var(--housing-ink); }
+.aux-lamp:has(input:checked) .aux-name, .aux-text:has(input:checked) .aux-name { font-weight: 700; }
+@container (max-width: 40rem) {
+  .aux-block { grid-template-columns: minmax(0, 1fr); }
+}
 .settings-table fieldset.modes { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; }
 /* Matrices (add-settings-views D1): a table per set of related settings, inside the group's row;
    wide ones (up to 15 channel modes × 5 columns) scroll sideways within the settings block. */
@@ -274,14 +360,16 @@ table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 
 table.matrix { border-collapse: collapse; font-size: 0.9375rem; }
 table.matrix caption { text-align: left; padding-bottom: 0.35rem; }
 table.matrix caption .setting-label { font-weight: 600; }
-table.matrix th, table.matrix td { text-align: left; vertical-align: top; padding: 0.25rem 0.9rem 0.25rem 0; border-bottom: 1px solid var(--frame); }
+table.matrix th, table.matrix td { text-align: left; vertical-align: top; padding: 0.25rem 0.55rem 0.25rem 0; border-bottom: 1px solid var(--frame); }
 table.matrix thead th { font-weight: 600; font-size: 0.875rem; color: var(--housing-muted); border-bottom: 1.5px solid var(--housing-ink); max-width: 12rem; }
-table.matrix thead th code { display: block; font-weight: 400; font-size: 0.75rem; white-space: nowrap; }
+table.matrix thead th .explain { font-weight: 400; color: var(--housing-ink); min-width: 12rem; }
 table.matrix code { border: 0; background: none; padding: 0; }
 table.matrix tbody th { font-weight: 400; white-space: nowrap; vertical-align: middle; }
-table.matrix tbody th code { display: block; font-size: 0.75rem; color: var(--housing-muted); }
+/* a cell's control and its favourite star, a header's label, [?] and star stay on one line */
+table.matrix td, table.matrix thead th { white-space: nowrap; }
+table.matrix .explain, table.matrix .fav-reason { white-space: normal; }
 table.matrix td .was { display: block; font-size: 0.8125rem; }
-table.matrix input[type='text'] { width: 4.5rem; }
+table.matrix input[type='text'] { width: 3.75rem; }
 table.matrix input[type='radio'], table.matrix input[type='checkbox'] { width: 1.15rem; height: 1.15rem; margin: 0.5rem 0; accent-color: var(--accent); }
 table.matrix td.changed input[type='text'], table.matrix td.changed select { border-color: var(--housing-ink); border-width: 2px; }
 table.matrix td.changed input[type='radio'], table.matrix td.changed input[type='checkbox'] { outline: 2px solid var(--housing-ink); outline-offset: 2px; }
@@ -303,7 +391,7 @@ table.matrix td.empty { background: none; }
 .ramp-axis-svg .not-drawn { fill: var(--fault-ink); }
 .ramp-axis-svg .marker line { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 2; }
 .ramp-axis-svg .marker text { fill: var(--accent); text-anchor: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
-.matrix-notes { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.8125rem; max-width: 40rem; }
+.matrix-status { margin: 0.35rem 0 0; font-size: 0.8125rem; }
 .field-error { margin-left: 0.5rem; color: var(--fault-ink); font-size: 0.875rem; white-space: nowrap; }
 .eeprom-dump { background: var(--display-bg); color: var(--display-ink); border: 1px solid var(--frame); padding: 0.75rem 1rem; overflow-x: auto; line-height: 1.35; font-size: 0.8125rem; }
 /* Overview of all stored lights: one expandable row per light. The name is the row's
@@ -430,7 +518,6 @@ details.sums summary { font-size: 0.9375rem; }
 /* ---------------------------------------------------------------- catalog */
 
 .catalog-tools { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-end; margin: 1rem 0 0.5rem; }
-.catalog-count { color: var(--housing-muted); font-size: 0.9375rem; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--frame); background: var(--panel); }
 table.catalog { border-collapse: collapse; width: 100%; font-size: 0.96875rem; }
 .catalog th, .catalog td { text-align: left; vertical-align: top; padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--frame); }

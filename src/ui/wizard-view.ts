@@ -8,7 +8,8 @@ import { protocolOf, STEPS, type Phase, type SettingEdit, type State, type StepI
 import type { AdapterChoice } from '../workflow/adapter';
 import { usbaspDriverNote } from '../workflow/usbasp-programmer';
 import { download, html, revealIfHidden, type Raw } from './dom';
-import { checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
+import { caution, checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
+import { helpKey, helpText } from './explain';
 import { dragHandleOf, lightEditorOf, settingsBlock } from './settings-view';
 import { dragLevel, type DragHandle } from './ramp-axis';
 import { ISP_NO_DEVICE_CAUSES, NO_DEVICE_CAUSES } from './advice';
@@ -362,8 +363,9 @@ export class WizardView {
       case 'erasing':
         return html`<h3 data-focus>Erasing…</h3><p>Do not remove the adapter.</p>`;
       case 'connected':
-        return html`<h3 data-focus>Back up the light</h3>
-          <p class="hint">The page reads ${s.device && protocolOf(s.device) === 'isp' ? 'flash, EEPROM, fuses and lock bits' : 'flash, EEPROM, fuses and user row'} and offers them as a ZIP. Flashing is enabled once the backup is complete.</p>
+        return html`<h3 data-focus aria-labelledby="backup-step-h"><span id="backup-step-h">Back up the light</span>${helpKey('backup:what', 'the backup')}</h3>
+          ${helpText('backup:what', html`<p>The page reads ${s.device && protocolOf(s.device) === 'isp' ? 'flash, EEPROM, fuses and lock bits' : 'flash, EEPROM, fuses and user row'} and offers them as a ZIP.</p>`)}
+          <p class="hint">Flashing is enabled once the backup is complete.</p>
           <p class="actions">${key('read backup', 'backup', 'primary')}</p>`;
       case 'backing-up':
         return html`<h3>Reading backup…</h3>${progressBar(`reading ${p.section}`, p.progress.done, p.progress.total)}`;
@@ -396,12 +398,13 @@ export class WizardView {
     const keys = html`${serial ? key('UPDI adapter (serial)', 'connect-updi', one ? 'plain' : 'primary') : ''}
       ${usb ? key('USBasp (ISP)', 'connect-usbasp', one || serial ? 'plain' : 'primary') : ''}`;
     return html`<h3 data-focus>Connect the light</h3>
-      <p>Remove the battery: the programming pads are usually on the driver in the head, and the adapter powers the driver through its VCC pin. Place the adapter on the pads. ${HELP_LINK}</p>
-      <p class="hint">UPDI lights (attiny1616, avr32dd20) use a serial UPDI adapter; ISP lights (attiny85, attiny1634) use a USBasp such as the Hank kit.</p>
+      <p>Place the adapter on the programming pads of the driver in the head. ${HELP_LINK}${helpKey('connect:adapters', 'the adapters')}</p>
+      ${helpText('connect:adapters', html`<p>The adapter powers the driver through its VCC pin. UPDI lights (attiny1616, avr32dd20) use a serial UPDI adapter; ISP lights (attiny85, attiny1634) use a USBasp such as the Hank kit.</p>
+        ${usb ? html`<p>USBasp: backs up, flashes and verifies ISP lights. ${usbaspDriverNote(this.opts.platform)}</p>` : ''}`)}
       ${one ? html`<p class="actions">${key(one === 'usbasp' ? 'connect the USBasp' : 'connect the UPDI adapter', 'connect-auto', 'primary')}</p><p class="hint">Another adapter:</p>` : ''}
       <p class="actions">${keys}</p>
       ${usb
-        ? html`<p class="hint"><span class="tag">experimental</span> USBasp: backs up, flashes and verifies ISP lights. ${usbaspDriverNote(this.opts.platform)}</p>`
+        ? html`<p class="hint"><span class="tag">experimental</span> USBasp (ISP lights)</p>`
         : html`<p class="hint">ISP lights need a browser with WebUSB (for example Chrome or Edge) to use a USBasp.</p>`}`;
   }
 
@@ -476,14 +479,14 @@ export class WizardView {
       case 'not-in-release':
         return html`<div class="ident">
           <p>Installed: model <span class="num">${id.version.modelNumber}</span>, build ${id.version.buildDate}${dev(id.version)}.</p>
-          <p class="caution">Release ${rel} has no hex for model ${id.version.modelNumber}. No update is offered. Try another release, or choose a model by hand.</p></div>`;
+          ${caution(html`Release ${rel} has no hex for model ${id.version.modelNumber}. No update is offered. Try another release, or choose a model by hand.`)}</div>`;
       case 'not-flashable':
         return html`<div class="ident">
-          <p class="caution">${entryLabel(id.entry)} in ${rel} is not offered for browser flashing (its embedded model number did not match MODELS).</p></div>`;
+          ${caution(html`${entryLabel(id.entry)} in ${rel} is not offered for browser flashing (its embedded model number did not match MODELS).`)}</div>`;
       case 'manual': {
         let why: Raw | string;
         if (id.reason === 'empty') {
-          return html`<div class="ident"><p class="caution"><strong>The flash is empty:</strong> no firmware is installed (every byte reads 0xFF, for example after an interrupted update). Choose the light's model below.</p></div>`;
+          return html`<div class="ident">${caution(html`<strong>The flash is empty:</strong> no firmware is installed (every byte reads 0xFF, for example after an interrupted update). Choose the light's model below.`)}</div>`;
         }
         if (id.reason === 'mcu-mismatch') {
           why = html`The flash says model <span class="num">${id.version.modelNumber}</span>, but the catalog lists it for ${id.catalogMcu}, not ${s.device?.mcu}. The identification was rejected.`;
@@ -492,7 +495,7 @@ export class WizardView {
         } else {
           why = 'No Anduril version string was found in the flash (older Anduril or other firmware).';
         }
-        return html`<div class="ident"><p class="caution">The firmware could not be identified. ${why}</p></div>`;
+        return html`<div class="ident">${caution(html`The firmware could not be identified. ${why}`)}</div>`;
       }
     }
   }
@@ -513,7 +516,7 @@ export class WizardView {
       ${other && !s.otherModelConfirmed ? html`<div class="confirm" role="alert">
         <p>The light identified itself as model <span class="num">${other.identified}</span>, but you chose <span class="num">${other.selected}</span>. Flashing firmware for another light can make it misbehave or not turn on.</p>
         <p class="actions">${key(`flash ${other.selected} instead of ${other.identified}`, 'confirm-other', 'danger')}</p></div>` : ''}
-      ${other && s.otherModelConfirmed ? html`<p class="caution">Confirmed: flashing ${other.selected} instead of ${other.identified}.</p>` : ''}
+      ${other && s.otherModelConfirmed ? caution(`Confirmed: flashing ${other.selected} instead of ${other.identified}.`) : ''}
     </section>`;
   }
 
@@ -544,9 +547,10 @@ export class WizardView {
   private flashBlock(s: State): Raw {
     const blocker = this.wf.flashBlocker();
     const sel = s.selected;
-    return html`<section class="block"><h3>Flash</h3>
-      <p class="hint">Flashing starts with a chip erase. The light's settings (EEPROM) are reset to the firmware defaults and are not restored from the backup, because the settings layout can change between versions. Fuses are not changed.</p>
-      ${sel && isExperimentalMcu(sel.mcu) ? html`<p class="caution"><span class="tag">experimental</span> Flashing ${sel.mcu} with this page has not yet been confirmed on real hardware. Keep your backup.</p>` : ''}
+    return html`<section class="block"><h3 aria-labelledby="flash-step-h"><span id="flash-step-h">Flash</span>${helpKey('flash:why', 'flashing')}</h3>
+      ${helpText('flash:why', html`<p>Flashing starts with a chip erase, which also clears the settings (EEPROM). They are not restored from the backup, because the settings layout can change between versions. Fuses are not changed.</p>`)}
+      ${caution('Settings are reset to the firmware\'s defaults.')}
+      ${sel && isExperimentalMcu(sel.mcu) ? caution(html`<span class="tag">experimental</span> Flashing ${sel.mcu} with this page has not yet been confirmed on real hardware. Keep your backup.`) : ''}
       <p class="actions">${key(this.flashLabel(s), 'flash', s.phase.name === 'failed' ? 'plain' : 'primary', !!blocker)}</p>
       ${blocker ? html`<p class="muted">${blocker}</p>` : ''}</section>`;
   }

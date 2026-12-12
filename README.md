@@ -66,7 +66,8 @@ model number, MCU and name.
   ([the wizard](docs/guide.md#the-update-wizard)).
 - **Private:** serial numbers and backups never leave the browser except in files you
   download ([privacy](docs/guide.md#privacy)).
-- **Instrument-style interface** with system, light and dark themes
+- **Instrument-style interface** with system, light and dark themes, and explanations behind
+  **?** keys that one switch opens all at once
   ([the look](docs/guide.md#the-look)).
 
 Built on the UPDI core of [WebUPDI](https://github.com/manuelkasper/webupdi).
@@ -123,7 +124,7 @@ Layout:
   settings write shared with the page
 - `src/widget/` – the `<anduril-light>` element, built to `dist/widget/v1/anduril-light.js`
   (`vite.widget.config.ts`); example host page in `examples/`
-- `src/ui/` – catalog, wizard and backup overview views (`overview-model.ts`, `overview-view.ts`; shared state table in `library-view.ts`), front-panel parts (`panel.ts`), theme switch (`theme.ts`),
+- `src/ui/` – catalog, wizard and backup overview views (`overview-model.ts`, `overview-view.ts`; shared state table in `library-view.ts`), front-panel parts (`panel.ts`), theme switch (`theme.ts`), explanations switch and **?** keys (`explain.ts`),
   styles with all colours as tokens (`styles.css`; `tests/contrast.test.ts` checks contrast)
 - `scripts/` – release ingest (also used by CI)
 - `public/releases/<tag>/` – ingested release data (manifest, hex, readmes, upstream LICENSE);

@@ -65,6 +65,9 @@ const PAIRS: [string, string, number, string][] = [
   ['--lamp-ok', '--panel', MARK, 'verified result frame'],
   ['--lamp-fault', '--panel', MARK, 'fault frame / destructive key border'],
   ['--housing-ink', '--panel', MARK, 'key border'],
+  // quiet-explanations D4: the caution frame's line; its word and text stay in housing ink
+  ['--caution-line', '--housing', MARK, 'caution frame on housing'],
+  ['--caution-line', '--panel', MARK, 'caution frame on panel'],
 ];
 
 describe.each(SHEETS)('appearance tokens of %s', (file) => {
@@ -97,6 +100,16 @@ describe.each(SHEETS)('appearance tokens of %s', (file) => {
       expect(tokens[bg], bg).toBeDefined();
       expect(contrast(tokens[fg][theme], tokens[bg][theme])).toBeGreaterThanOrEqual(floor);
     });
+  }
+
+  // aux-led-editor 3.2 (appearance "Black lamp stays visible"): only the page draws the aux editor
+  if (file === 'src/ui/styles.css') {
+    for (const theme of ['light', 'dark'] as Theme[]) {
+      it.each([['--housing'], ['--panel']])(`${theme}: aux lamp bezel on %s ≥ 3 (a black lamp stays visible)`, (bg) => {
+        expect(tokens['--led-bezel'], '--led-bezel').toBeDefined();
+        expect(contrast(tokens['--led-bezel'][theme], tokens[bg][theme])).toBeGreaterThanOrEqual(MARK);
+      });
+    }
   }
 
   it('display stays the darkest surface in both themes', () => {

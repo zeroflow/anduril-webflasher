@@ -10,7 +10,8 @@ import type { PersistenceStatus } from '../lib/persistence';
 import { download, html, revealIfHidden, type Raw } from './dom';
 import { cancelKey, confirmKey, stateTable } from './library-view';
 import type { OverviewModel, OverviewState } from './overview-model';
-import { formatSerialGroups, key, lampWord, notice } from './panel';
+import { caution, formatSerialGroups, key, lampWord, notice } from './panel';
+import { helpKey, helpText } from './explain';
 
 /** Persistence as a status-lamp line (spec backup-library "Persistent storage is requested"). */
 function persistenceLine(p: PersistenceStatus | null): Raw {
@@ -19,12 +20,13 @@ function persistenceLine(p: PersistenceStatus | null): Raw {
       return html`<p class="persist">${lampWord('ok', 'The browser keeps these backups until you delete them.')}</p>`;
     case 'may-be-cleared':
     case 'unsupported':
-      return html`<p class="persist">${lampWord('off', 'This browser may clear these backups when it runs short of space or when site data is cleared.')}
-        <span class="hint">Use “export all” to keep a copy.</span></p>`;
+      return caution('This browser may clear these backups when it runs short of space or when site data is cleared. Use “export all” to keep a copy.');
     default:
       return html``;
   }
 }
+
+const ASKS = 'The page asks before restoring, because it cannot tell which light of this model a backup was taken from.';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -51,7 +53,8 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
   const suggested = conn?.suggestedName ?? '';
   return html`<div class="chip-body">
     ${group
-      ? html`<p class="hint">This MCU has no serial number, so its backups are grouped by the model number of the firmware read. Backups of several lights of this model can be listed here, and they cannot be named.</p>`
+      ? html`<p class="hint">Backups of this model.${helpKey(`overview:group:${c.chipId}`, 'grouping by model')}</p>
+        ${helpText(`overview:group:${c.chipId}`, html`<p>This MCU has no serial number, so its backups are grouped by the model number of the firmware read. Backups of several lights of this model can be listed here, and they cannot be named.</p>`)}`
       : html`<form class="name-form overview-name" data-chip="${c.chipId}">
       <label class="field">name of this light
         <input type="text" name="chip-name" maxlength="60" autocomplete="off" value="${c.name ?? ''}" placeholder="${suggested || 'e.g. DA1K living room'}" data-suggested="${suggested}"></label>
@@ -68,7 +71,8 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
         })
         : html`<p class="muted">No backups of this light are stored.</p>`}
     ${conn
-      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${group ? ' The page asks first, because it cannot tell which light of this model a backup was taken from.' : ''}${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}</p>`
+      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}${group ? helpKey(`overview:asks:${c.chipId}`, 'restoring a model group', ASKS) : ''}</p>
+        ${group ? helpText(`overview:asks:${c.chipId}`, html`<p>${ASKS}</p>`) : ''}`
       : group ? '' : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
     <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">${group ? 'delete these backups' : 'delete this light'}</button></p>
     ${p?.kind === 'chip' ? html`<div class="confirm" role="alert">
