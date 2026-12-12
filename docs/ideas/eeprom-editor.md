@@ -3,7 +3,8 @@
 Status: explored 2026-12-11 (`/gsd-explore`), spike done the same day (see below). Phase 1 was
 the OpenSpec change [`add-eeprom-editor`](../../openspec/changes/archive/2026-12-11-add-eeprom-editor/)
 (archived 2026-12-11). Phases 2 and 3 explored and DWARF spike done the same day (see
-"Phases 2 and 3" at the end).
+"Phases 2 and 3" at the end). Layouts for vendor firmware and older releases (a second evidence
+level, "defaults match"): see [vendor-firmware-layouts](vendor-firmware-layouts.md) (2026-12-12).
 
 ## Question
 Can the page read a light's EEPROM, show its Anduril settings by name, let the user
