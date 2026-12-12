@@ -2,12 +2,6 @@
   "schema": 1,
   "releases": [
     {
-      "tag": "r2026-12-11",
-      "releaseDate": "2026-12-11",
-      "hexCount": 97,
-      "manifest": "releases/r2026-12-11/manifest.json"
-    },
-    {
       "tag": "r2026-10-26",
       "releaseDate": "2026-10-26",
       "hexCount": 89,
