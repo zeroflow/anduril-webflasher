@@ -30,7 +30,7 @@
 ## 6. Look and checks
 
 - [x] 6.1 Style `.segs`, text-only segments (min height 2.25rem), sketch segments and `.inert-setting` in both themes, wrapping under the label on narrow screens (design D6); verify `tests/build-css.test.ts` that the segment styles use no `--accent`, `--lamp-*` or `--led-*` property
-- [ ] 6.2 Check both themes, a phone-width viewport, keyboard-only operation (arrow keys inside a group, Tab to the number field) and the favourites editor with unmarked rows by eye in the dev server (`src/dev-fake.ts`); verify by screenshots attached to the change's PR
+- [x] 6.2 Check both themes, a phone-width viewport, keyboard-only operation (arrow keys inside a group, Tab to the number field) and the favourites editor with unmarked rows by eye in the dev server (`src/dev-fake.ts`); verify by screenshots attached to the change's PR
 - [x] 6.3 Update `docs/guide.md` where it describes ramp style, auto lock, manual memory and the other covered settings as dropdowns or typed specials; verify it matches the delta spec, and run `npm test` and `npm run build` green
 
 ## Workflow follow-up
