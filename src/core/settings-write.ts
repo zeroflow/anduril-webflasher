@@ -34,8 +34,9 @@ export async function writeSettingsBlock(
     await prog.writeEeprom(mcu, step.offset, step.bytes);
     done += step.bytes.length;
   }
-  onProgress?.('verify', 0, plan.image.length);
+  onProgress?.('verify', 0, map.regions.eeprom.size);
   const readBack = await prog.readSection('eeprom', mcu, 0, map.regions.eeprom.size);
+  onProgress?.('verify', readBack.length, readBack.length);
   const field = verify(layout, plan.image, readBack);
   return field ? { ok: false, plan, readBack, field } : { ok: true, plan, readBack };
 }

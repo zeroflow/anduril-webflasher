@@ -32,7 +32,18 @@
 
 ## 5. Integration check on hardware
 
-- [ ] 5.1 From the published site's example page, read and write settings on a UPDI light (0461 or similar) and an ISP light over a USBasp, including a refused write for a layout mismatch and a cancelled confirmation; record the result in `docs/hardware-log.md`
+- [ ] 5.1 From the published site's example page, read and write settings on a UPDI light (0461 or similar) and an ISP light over a USBasp, including a refused write for a layout mismatch and a cancelled confirmation (and, with two ISP lights at hand, `light-changed` after moving the clip between `read()` and `write()`); record the result in `docs/hardware-log.md`
+
+## 6. Review follow-up
+
+- [x] 6.1 Optional `adapter: 'updi' | 'usbasp'` on `read()`/`write()`; with both Web Serial and WebUSB, nothing granted and no adapter given, show the connect keys and wait (design D4); verify element tests with stubbed `navigator.serial` and `navigator.usb`: hint opens that chooser, no hint with both shows the keys, only one API opens it
+- [x] 6.2 Read the EEPROM again after "write" is pressed and compare with the planned-from copy; on a difference write nothing, drop the backup, reject with `light-changed` (design D5); verify session tests for an ISP chip swapped on the same connection, a swap during the confirmation, and an unchanged light
+- [x] 6.3 `catalog` error code and `catalogError` on `read()` (design D11); verify session tests with a catalog that fails on read and on write, and that `unknown-build` stays for a reachable catalog without the build
+- [x] 6.4 Session robustness: `startOver()` holds the busy lock from cancel through reset; a throwing state listener cannot abort an operation; a rejected `busy` call leaves the running operation's notice alone; a non-string `madeFor` rejects with `invalid-image`; verify a test for each
+- [x] 6.5 `layoutsAgree()` refuses a layout without build facts on either side (design D6); verify a unit test
+- [x] 6.6 Element: `disconnectedCallback` that starts over unless the element is reconnected in the same task and settles a waiting connect key; container query on a wrapper inside the shadow root instead of `:host`; adapter lamp after `no-light` and `locked`; verifying progress reaching done after the read-back; verify element and view tests for each
+- [x] 6.7 `docs/widget.md`: `adapter` option, `light-changed`, `catalog`, `catalogError`; change entry fields as the code returns them; the `state` property's shape; layout `mismatch` detail as display text; `keepBackup` awaited without a timeout; "save ZIP" adding a temporary link; all layout fields. Tests: fix the `widget-build` assertion that cannot fail, add the "ZIP saved" lamp, the keep-lamp fault text and `state` events for writing, verifying and failed
+- [x] 6.8 Repeat the cross-origin check of 4.4 with the new build
 
 ## Workflow follow-up
 

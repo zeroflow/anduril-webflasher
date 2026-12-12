@@ -65,7 +65,7 @@ describe('core session: states and busy (add-embeddable-widget 2.1)', () => {
   });
 
   it('has only the listed error codes', () => {
-    expect([...ERROR_CODES].sort()).toEqual(['busy', 'cancelled', 'connection', 'invalid-image', 'locked', 'mismatch', 'no-adapter', 'no-light', 'unknown-build', 'unsupported-browser', 'verify'].sort());
+    expect([...ERROR_CODES].sort()).toEqual(['busy', 'cancelled', 'connection', 'invalid-image', 'locked', 'mismatch', 'no-adapter', 'no-light', 'unknown-build', 'unsupported-browser', 'verify', 'light-changed', 'catalog'].sort());
   });
 
   it('src/core imports nothing from src/ui or the browser stores', () => {
@@ -471,4 +471,195 @@ describe('core session: write (2.5)', () => {
 // the 0461 r2026-09-12 entry has no layout: its build differs from the published hex
 it('has no 0461 layout in r2026-09-12 (why the tests use 0113 across releases)', () => {
   expect(() => layoutOf(OLD, 'fireflies-lume-x1-attiny1616')).toThrow();
+});
+
+const madeFor = { model: '0281', build: '2026-10-26' };
+
+/** Change the settings in a fake light's EEPROM as another chip would have them (not logged as a write). */
+function otherSettings(fake: FakeProgrammer, at: number, value: number) {
+  void fake.writeEeprom(fake.mcu, at, Uint8Array.of(value));
+  fake.eepromWrites = [];
+}
+
+/** The catalog with `fail` reachable parts broken. */
+function brokenCatalog(fail: (what: 'index' | 'manifest' | 'hex' | 'layout') => boolean): CatalogSource {
+  const down = () => Promise.reject(new Error('HTTP 503'));
+  return {
+    index: () => (fail('index') ? down() : catalog.index()),
+    manifest: (p) => (fail('manifest') ? down() : catalog.manifest(p)),
+    hexImage: (e, m) => (fail('hex') ? down() : catalog.hexImage(e, m)),
+    layout: (m, p) => (fail('layout') ? down() : catalog.layout(m, p)),
+  };
+}
+
+describe('review follow-up: the light is checked again before writing (6.2)', () => {
+  const D4V2 = layoutOf(NEW, 'hank-emisar-d4v2'); // attiny1634, ISP: no serial number
+  const isp = { model: '0113', build: '2026-10-26' };
+  const ispCeil = off(D4V2);
+
+  it('refuses another ISP chip on the same connection with light-changed, writes nothing and reads a new backup next', async () => {
+    const fake = lightOf(NEW, 'hank-emisar-d4v2');
+    const { s, handed, open } = session([fake]);
+    await s.read();
+    otherSettings(fake, D4V2.eepStart + ispCeil, 100); // the clip is now on another attiny1634
+    const image = imageOf(fake, (x) => { x[D4V2.eepStart + ispCeil] = 90; });
+    const w = s.write({ eeprom: image, madeFor: isp });
+    await confirming(s);
+    s.confirm();
+    const e = await rejection(w);
+    expect(e.code).toBe('light-changed');
+    expect(fake.eepromWrites).toEqual([]);
+    expect(s.state.backup).toBeNull();
+    expect(s.state.notice).toEqual({ level: 'fault', text: e.message, code: 'light-changed' });
+    // the next write reads and hands over a new backup on the same connection
+    const w2 = s.write({ eeprom: image, madeFor: isp });
+    await confirming(s);
+    expect(handed).toHaveLength(2);
+    expect(backupReads(fake)).toBe(2);
+    expect(open).toHaveBeenCalledTimes(1);
+    s.confirm();
+    await w2;
+    expect(fake.region('eeprom')[D4V2.eepStart + ispCeil]).toBe(90);
+  });
+
+  it('refuses a light whose settings changed during the confirmation', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake]);
+    const w = s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor });
+    await confirming(s);
+    otherSettings(fake, off(), 110);
+    s.confirm();
+    expect((await rejection(w)).code).toBe('light-changed');
+    expect(fake.eepromWrites).toEqual([]);
+  });
+
+  it('writes when the light is unchanged', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake]);
+    await s.read();
+    const w = s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor });
+    await confirming(s);
+    s.confirm();
+    await expect(w).resolves.toMatchObject({ changes: [expect.anything()] });
+    expect(fake.eepromWrites).toHaveLength(1);
+  });
+});
+
+describe('review follow-up: catalog not reachable (6.3)', () => {
+  it('read() resolves with the backup, a null layout and the reason', async () => {
+    const { s, handed } = session([lightOf(NEW, 'hank-lume-x1')], { catalog: brokenCatalog((w) => w === 'manifest') });
+    const r = await s.read();
+    expect(r).toMatchObject({ layout: null, name: null, model: '0281', catalogError: expect.stringContaining('503') });
+    expect(r.eeprom.length).toBeGreaterThan(0);
+    expect(handed).toHaveLength(1);
+  });
+
+  it('read() has a null catalogError when the catalog was read', async () => {
+    const { s } = session([lightOf(NEW, 'hank-lume-x1')]);
+    expect((await s.read()).catalogError).toBeNull();
+  });
+
+  it('write() rejects with catalog and writes nothing', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake], { catalog: brokenCatalog((w) => w === 'index') });
+    const e = await rejection(s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor }));
+    expect(e.code).toBe('catalog');
+    expect(e.message).toMatch(/could not be read \(HTTP 503\)/);
+    expect(fake.eepromWrites).toEqual([]);
+  });
+
+  it('write() rejects with catalog when only the image build\'s layout cannot be fetched', async () => {
+    let layouts = 0;
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    // the light's own match reads one layout; the image build's layout then fails
+    const { s } = session([fake], { catalog: brokenCatalog((w) => w === 'layout' && ++layouts > 1) });
+    await s.read();
+    expect((await rejection(s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor }))).code).toBe('catalog');
+  });
+
+  it('matches again on write once the catalog is back', async () => {
+    let down = true;
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake], { catalog: brokenCatalog(() => down) });
+    expect((await s.read()).catalogError).not.toBeNull();
+    down = false;
+    const w = s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor });
+    await confirming(s);
+    s.confirm();
+    await expect(w).resolves.toMatchObject({ changes: [expect.anything()] });
+    expect(s.state.catalogError).toBeNull();
+  });
+
+  it('keeps unknown-build for a reachable catalog without the build', async () => {
+    const { s } = session([lightOf(NEW, 'hank-lume-x1')]);
+    expect((await rejection(s.write({ eeprom: new Uint8Array(), madeFor: { model: '0281', build: '2030-01-01' } }))).code).toBe('unknown-build');
+  });
+});
+
+describe('review follow-up: session robustness (6.4)', () => {
+  it('start over holds the session: a call made while it closes is busy and the reset does not hit it', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const second = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake, second]);
+    const w = s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor });
+    let late: Promise<unknown> | null = null;
+    // the host's handler of the cancelled write starts a new read at once
+    w.catch(() => { late = s.read(); late.catch(() => undefined); });
+    await confirming(s);
+    await s.startOver();
+    expect((await rejection(late!)).code).toBe('busy');
+    expect(s.state).toMatchObject({ phase: { name: 'idle' }, backup: null });
+    expect(s.busy).toBe(false);
+    await expect(s.read()).resolves.toMatchObject({ model: '0281' });
+  });
+
+  it('start over waits for a running read before closing', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake]);
+    const r = s.read();
+    await new Promise((res) => setTimeout(res, 0));
+    await s.startOver();
+    await expect(r).resolves.toMatchObject({ model: '0281' });
+    expect(s.state.backup).toBeNull();
+    expect(fake.connected).toBe(false);
+  });
+
+  it('a throwing state listener does not abort a write', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake]);
+    s.subscribe((st) => { if (st.phase.name === 'writing') throw new Error('host bug'); });
+    const w = s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor });
+    await confirming(s);
+    s.confirm();
+    await expect(w).resolves.toMatchObject({ changes: [expect.anything()] });
+    expect(fake.region('eeprom')[off()]).toBe(120);
+  });
+
+  it('a rejected busy call leaves no notice on the operation that completes', async () => {
+    const { s } = session([lightOf(NEW, 'hank-lume-x1')]);
+    const r = s.read();
+    expect((await rejection(s.read())).code).toBe('busy');
+    await r;
+    expect(s.state.notice).toBeNull();
+  });
+
+  it('rejects a madeFor that is not text with invalid-image, before connecting', async () => {
+    const { s, open } = session([lightOf(NEW, 'hank-lume-x1')]);
+    const e = await rejection(s.write({ eeprom: new Uint8Array(), madeFor: { model: 281 as unknown as string, build: '2026-10-26' } }));
+    expect(e.code).toBe('invalid-image');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('reports verifying progress up to the whole EEPROM', async () => {
+    const fake = lightOf(NEW, 'hank-lume-x1');
+    const { s } = session([fake]);
+    const seen: { done: number; total: number }[] = [];
+    s.subscribe((st) => { if (st.phase.name === 'verifying') seen.push(st.phase.progress); });
+    const w = s.write({ eeprom: imageOf(fake, (x) => { x[off()] = 120; }), madeFor });
+    await confirming(s);
+    s.confirm();
+    await w;
+    expect(seen[0].done).toBe(0);
+    expect(seen.at(-1)!.done).toBe(seen.at(-1)!.total);
+  });
 });

@@ -40,6 +40,13 @@ describe('layoutsAgree (add-embeddable-widget 1.3)', () => {
     expect(layoutsAgree(LUME_0461, { ...LUME_0461, eepStart: 1 })?.what).toBe('EEPROM start');
   });
 
+  it('refuses a layout without build facts on either side (review 6.5)', () => {
+    const bare = { ...LUME_0461, facts: undefined };
+    expect(layoutsAgree(bare, LUME_0461)).toMatchObject({ what: 'build facts', image: '(not listed)', light: 'listed' });
+    expect(layoutsAgree(LUME_0461, bare)).toMatchObject({ what: 'build facts', light: '(not listed)' });
+    expect(layoutsAgree(bare, bare)?.what).toBe('build facts');
+  });
+
   it('names the channel modes when only the facts differ', () => {
     const facts = { ...LUME_0461.facts!, channelModes: LUME_0461.facts!.channelModes!.slice(0, -1) };
     const d = layoutsAgree(LUME_0461, { ...LUME_0461, facts });

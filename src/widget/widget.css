@@ -181,7 +181,8 @@
   .display { grid-template-columns: 1fr; padding: 0.9rem 1rem; }
   .blink-char { font-size: 2.5rem; }
 }
-:host { container-type: inline-size; }
+/* The container is inside the shadow root: on :host it would collapse the element in shrink-to-fit parents. */
+.root { container-type: inline-size; }
 
 @media (prefers-reduced-motion: reduce) {
   .progress-fill { transition: none; }

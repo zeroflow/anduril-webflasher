@@ -84,10 +84,13 @@ The view reuses `display()`, `statusLine()` and `key()` from `src/ui/panel.ts`.
 ### D4. Connecting needs a user gesture; one operation at a time
 
 `navigator.serial.requestPort()` and `navigator.usb.requestDevice()` need user activation.
-When the host calls `read()` or `write()` from its own click handler, the widget uses that
-activation and opens the chooser. Otherwise it shows a "connect" key and the call waits for
-it. The adapter choice (UPDI or USBasp) uses the page's rules in `adapter.ts` (an adapter
-already granted to this origin is used without asking).
+An adapter already granted to this origin is used without asking (the page's rules in
+`adapter.ts`). Otherwise `read()` and `write()` take an optional `adapter: 'updi' | 'usbasp'`:
+called with it from the host's click handler, the widget uses that activation and opens that
+chooser. Without it, a browser with only one of Web Serial and WebUSB opens that chooser; a
+browser with both (Chrome, Edge) shows the connect keys and the call waits, since guessing
+UPDI would leave a USBasp user no way to connect from the host's button. A call without user
+activation always shows the connect keys and waits.
 
 Only one operation runs at a time. A second call while one runs rejects with `busy`; the
 first is not affected.
@@ -98,6 +101,13 @@ After `read()` the connection stays open and the session keeps the backup. A `wr
 connection reuses it when MCU, signature and serial number are unchanged (ISP: the same open
 connection, since ISP MCUs have no serial). A write on a new connection, or after "start
 over", reads a new backup first. This is the page's "different light" rule.
+
+ISP MCUs have no serial number, so the signature cannot tell two attiny85 apart on the same
+USBasp, and the user may take any time over the confirmation. So after the user presses
+"write" and before any byte is written, the widget reads the EEPROM again and compares it with
+the session copy the plan was made from. When they differ, nothing is written, the session
+backup is dropped and the call rejects with `light-changed`; the next call reads a new backup.
+The cost is one EEPROM read (at most 512 bytes) per write.
 
 ### D6. A write is accepted when the image's build and the light's build agree in meaning
 
@@ -112,7 +122,8 @@ resolves it in the catalog and loads that entry's layout (A). It matches the lig
   colours), because a value such as a channel mode index only means the same thing when the
   build's modes are the same.
 
-Defaults are not compared: the image supplies every value.
+Defaults are not compared: the image supplies every value. A layout without build facts on
+either side is refused (`mismatch`): its values' meaning cannot be compared.
 
 When `madeFor` names exactly the light's build, the check is trivially true. When the host
 gives no `madeFor`, the write is refused: a host cannot opt out of knowing what its bytes mean.
@@ -166,8 +177,15 @@ user's or the host's choice. The "save ZIP" key and its lamp are always there.
 is null for an unknown build, `serial` is null on ISP MCUs. `write()` resolves with
 `{ changes, eeprom }` (the read-back). Rejections are `AndurilLightError` with a `code`:
 `cancelled`, `busy`, `unsupported-browser`, `no-adapter`, `no-light`, `locked`,
-`unknown-build`, `mismatch`, `invalid-image`, `connection`, `verify`, and a message the widget
-also shows. Progress is a `state` event with the phase and progress counts.
+`unknown-build`, `mismatch`, `invalid-image`, `connection`, `verify`, `light-changed`,
+`catalog`, and a message the widget also shows. Progress is a `state` event with the phase and
+progress counts.
+
+`catalog` means the catalog could not be read (offline, mirror down, a host CSP), as opposed
+to `unknown-build`, where it was read and has no such build. `write()` rejects with it; `read()`
+still resolves, since the backup is valid, with a null layout and `catalogError` holding the
+reason (null otherwise). The `detail` of a layout `mismatch` (field, expected, found) is
+display text, not a format hosts can parse.
 
 ### D12. `v1` is a promise
 
@@ -191,6 +209,9 @@ breaking change gets `widget/v2/`, and `v1` stays published.
   hosts point at a mirror; `v1` paths are kept (D12).
 - [Host Content-Security-Policy blocks the module or the catalog fetches] → The integration
   guide lists the `script-src` and `connect-src` entries needed.
+- [ISP lights have no serial, so backup reuse cannot tell two chips apart; a light can be
+  swapped during the confirmation] → The EEPROM is read again after "write" is pressed and
+  compared with the session copy (D5).
 - [Two copies of the settings write logic drift] → Avoided by D1: one function for both.
 - [Firefox: Web Serial only, no WebUSB] → ISP lights need Chrome or Edge, as on the page; the
   widget says so with `unsupported-browser`.

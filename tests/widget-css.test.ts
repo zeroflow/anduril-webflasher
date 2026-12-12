@@ -24,6 +24,14 @@ function selectors(css: string): string[] {
 }
 
 describe('widget stylesheet (add-embeddable-widget 3.4)', () => {
+  it('puts no container on :host, which would collapse it in shrink-to-fit parents (review 6.6)', () => {
+    const code = WIDGET.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of code.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (m[1].includes(':host')) expect(m[2]).not.toMatch(/container(-type)?\s*:/);
+    }
+    expect(code).toMatch(/\.root\s*\{[^}]*container-type:\s*inline-size/);
+  });
+
   it('has no global selectors and loads no fonts or imports', () => {
     const global = selectors(WIDGET).filter((s) => /(^|[\s>+~])(:root|html|body)\b/.test(s) || s === '*' || s.startsWith('* '));
     expect(global).toEqual([]);

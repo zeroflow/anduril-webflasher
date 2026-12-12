@@ -1,7 +1,7 @@
 /**
  * Whether bytes made for one build mean the same on another (add-embeddable-widget D6): the
- * same EEPROM start, marker, struct size and field list, and the same build facts. Defaults are
- * not compared: an image supplies every value. Pure.
+ * same EEPROM start, marker, struct size and field list, and the same build facts (a layout
+ * without facts agrees with none). Defaults are not compared: an image supplies every value. Pure.
  */
 import type { BuildFactItem, BuildFacts, EepromLayout } from './manifest';
 
@@ -47,8 +47,8 @@ export function layoutsAgree(image: EepromLayout, light: EepromLayout): LayoutDi
 
   const fa = image.facts;
   const fb = light.facts;
-  if (!fa !== !fb) return { what: 'build facts', image: fa ? 'listed' : '(not listed)', light: fb ? 'listed' : '(not listed)' };
-  if (!fa || !fb) return null;
+  // Without the facts on either side, what a value means cannot be compared (D6).
+  if (!fa || !fb) return { what: 'build facts', image: fa ? 'listed' : '(not listed)', light: fb ? 'listed' : '(not listed)' };
   const ramp = scalar('ramp size', fa.rampSize, fb.rampSize);
   if (ramp) return ramp;
   for (const { key, label } of FACT_LISTS) {

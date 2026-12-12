@@ -5,7 +5,7 @@
  * session changes into `state` and `backup` events.
  */
 import {
-  AndurilLightError, Session, type BackupHandover, type ReadOptions, type ReadResult, type SessionState,
+  AndurilLightError, Session, type AdapterHint, type BackupHandover, type ReadOptions, type ReadResult, type SessionState,
   type WriteOptions, type WriteResult,
 } from '../core/session';
 import { catalogSource } from '../lib/catalog-source';
@@ -54,6 +54,8 @@ export class AndurilLightElement extends HTMLElement {
   private activated = false;
   /** The adapter the widget's own connect key asked for. */
   private preferred: Choice | null = null;
+  /** The adapter the host's call named (D4). */
+  private hint: Choice | null = null;
   private styleEl: HTMLStyleElement | null = null;
   /** Development only: the fake light of `?fake=...`, or false without one. */
   private devFake: (() => Promise<Programmer>) | false | undefined;
@@ -84,14 +86,12 @@ export class AndurilLightElement extends HTMLElement {
 
   /** Connect if needed and read the light (D11). */
   read(opts?: ReadOptions): Promise<ReadResult> {
-    this.noteActivation();
-    return this.session.read(opts);
+    return this.start(opts?.adapter, () => this.session.read(opts));
   }
 
   /** Write the settings of an EEPROM image after the user confirms them here (D6–D9). */
   write(opts: WriteOptions): Promise<WriteResult> {
-    this.noteActivation();
-    return this.session.write(opts);
+    return this.start(opts?.adapter, () => this.session.write(opts));
   }
 
   /** Called with each new backup and awaited before the confirmation; its result is the keep lamp's word (D10). */
@@ -132,8 +132,13 @@ export class AndurilLightElement extends HTMLElement {
     return { serial: !!n.serial, usb: !!n.usb };
   }
 
-  private noteActivation(): void {
-    this.activated = !!this.nav().userActivation?.isActive;
+  /** Note the host call's gesture and adapter, unless another operation runs (that call is `busy`). */
+  private start<T>(adapter: AdapterHint | undefined, op: () => Promise<T>): Promise<T> {
+    if (!this.session.busy) {
+      this.activated = !!this.nav().userActivation?.isActive;
+      this.hint = adapter === 'updi' || adapter === 'usbasp' ? adapter : null;
+    }
+    return op();
   }
 
   private env(): AdapterEnv {
@@ -147,7 +152,8 @@ export class AndurilLightElement extends HTMLElement {
 
   /**
    * The session's adapter (D4): the one adapter already granted to this origin, else the
-   * browser's chooser, opened directly inside the host's gesture or after a connect key.
+   * browser's chooser, opened directly inside the host's gesture for the adapter the call named
+   * or the only one the browser has, else after a connect key.
    */
   private async open(): Promise<Programmer> {
     // Development only (removed from every build): `?fake=...` on the page is a fake light (src/dev-fake.ts).
@@ -160,13 +166,22 @@ export class AndurilLightElement extends HTMLElement {
     if (!env.serial && !env.usb) throw new AndurilLightError('unsupported-browser', UNSUPPORTED_TEXT);
     const activated = this.activated;
     const preferred = this.preferred;
+    const hint = this.hint;
     this.activated = false;
     this.preferred = null;
+    this.hint = null;
     if (preferred) return openAdapter(preferred, env);
+    if (hint && !(hint === 'updi' ? env.serial : env.usb)) {
+      throw new AndurilLightError('unsupported-browser', hint === 'usbasp'
+        ? 'This browser has no WebUSB, which a USBasp (ISP lights) needs. Use Chrome or Edge.'
+        : 'This browser has no Web Serial, which a UPDI adapter needs. Use Chrome, Edge or a recent Firefox.');
+    }
     if (singleGranted(await grantedAdapters(env))) return openAdapter('auto', env);
-    if (activated) {
+    // With both APIs and no adapter named, guessing UPDI would leave a USBasp user no way in: ask.
+    const direct: Choice | null = hint ?? (env.serial && env.usb ? null : env.serial ? 'updi' : 'usbasp');
+    if (activated && direct) {
       try {
-        return await openAdapter(env.serial ? 'updi' : 'usbasp', env);
+        return await openAdapter(direct, env);
       } catch (e) {
         // The gesture expired before the chooser could open: ask with the connect key instead.
         if ((e as Error).name !== 'SecurityError') throw e;
@@ -281,5 +296,17 @@ export class AndurilLightElement extends HTMLElement {
 
   connectedCallback(): void {
     this.render();
+  }
+
+  /**
+   * Removed from the page: close the connection and drop the backup, settling a waiting call.
+   * Moved within the page (removed and inserted in the same task): keep the session.
+   */
+  disconnectedCallback(): void {
+    queueMicrotask(() => {
+      if (this.isConnected) return;
+      this.settleWaiting(null);
+      void this.session.startOver();
+    });
   }
 }

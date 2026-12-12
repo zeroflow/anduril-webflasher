@@ -24,7 +24,8 @@ facility rather than the only one.
 - **`write()`** takes an EEPROM image and the model and build it was made for. The widget
   reads the backup first (or reuses the one from `read()` for the same light), refuses a light
   whose build layout differs from the one the image was made for, shows the changed settings
-  by name, and writes only after the user confirms in the widget. It writes only the changed
+  by name, and writes only after the user confirms in the widget, checking the light again right
+  before writing. It writes only the changed
   bytes of the settings block (the whole block when the light never saved settings) and
   compares the read-back.
 - **Host checks** can narrow which lights are accepted (model, MCU, build, serial); they

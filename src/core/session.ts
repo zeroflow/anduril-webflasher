@@ -29,7 +29,7 @@ import { writeSettingsBlock } from './settings-write';
 
 export const ERROR_CODES = [
   'cancelled', 'busy', 'unsupported-browser', 'no-adapter', 'no-light', 'locked',
-  'unknown-build', 'mismatch', 'invalid-image', 'connection', 'verify',
+  'unknown-build', 'mismatch', 'invalid-image', 'connection', 'verify', 'light-changed', 'catalog',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -99,6 +99,8 @@ export interface SessionState {
   notice: { level: 'fault' | 'info'; text: string; code?: ErrorCode } | null;
   /** Number of changes of the last verified write; null otherwise. */
   written: number | null;
+  /** Why the catalog could not be read when the light was matched; null when it was read (D11). */
+  catalogError: string | null;
 }
 
 // ---------------------------------------------------------------- host API
@@ -112,8 +114,12 @@ export interface Requirements {
   serial?: string;
 }
 
+/** The adapter to open when the browser has to ask (D4); the widget's concern, ignored by the session. */
+export type AdapterHint = 'updi' | 'usbasp';
+
 export interface ReadOptions {
   require?: Requirements;
+  adapter?: AdapterHint;
 }
 
 export interface WriteOptions {
@@ -122,6 +128,7 @@ export interface WriteOptions {
   /** The build the image was made for. */
   madeFor: { model: string; build: string };
   require?: Requirements;
+  adapter?: AdapterHint;
 }
 
 export interface ReadResult {
@@ -134,6 +141,8 @@ export interface ReadResult {
   eeprom: Uint8Array;
   layout: EepromLayout | null;
   backup: Backup;
+  /** Why the catalog could not be read (the layout is then null); null when it was read. */
+  catalogError: string | null;
 }
 
 export interface WriteResult {
@@ -159,10 +168,14 @@ export interface SessionDeps {
 const READ_CHUNK = 256;
 
 const cancelledError = () => new AndurilLightError('cancelled', 'The write was cancelled. Nothing was written.');
+const lightChangedError = () => new AndurilLightError('light-changed',
+  'Refused: the light\'s settings changed since it was read, so another light may be on the adapter. Nothing was written; the next read or write reads a new backup.');
+const catalogError = (why: string) => new AndurilLightError('catalog',
+  `Refused: the firmware catalog could not be read (${why}), so the light's build and the image cannot be checked. Nothing was written.`);
 const busyError = () => new AndurilLightError('busy', 'The light is busy with another operation. Wait until it has finished.');
 
 const initial = (): SessionState => ({
-  phase: { name: 'idle' }, adapter: null, device: null, backup: null, match: null, eeprom: null, keep: null, zipSaved: false, notice: null, written: null,
+  phase: { name: 'idle' }, adapter: null, device: null, backup: null, match: null, eeprom: null, keep: null, zipSaved: false, notice: null, written: null, catalogError: null,
 });
 
 /** What the light is, for the host's checks: known after the flash is read. */
@@ -185,6 +198,8 @@ export class Session {
   private listeners = new Set<(s: SessionState) => void>();
   private backupListeners = new Set<(h: BackupHandover) => void>();
   private running = false;
+  /** Start over (or removal of the widget) is under way: new calls are busy until it has finished. */
+  private closing = false;
   private current: Promise<unknown> | null = null;
   private decision: { resolve: () => void; reject: (e: AndurilLightError) => void } | null = null;
   /** Called with each new backup and awaited before a confirmation (D10). */
@@ -198,7 +213,7 @@ export class Session {
 
   /** Busy: an operation runs (including a confirmation waiting for the user). */
   get busy(): boolean {
-    return this.running;
+    return this.running || this.closing;
   }
 
   subscribe(fn: (s: SessionState) => void): () => void {
@@ -214,7 +229,13 @@ export class Session {
 
   private set(patch: Partial<SessionState>): void {
     this.s = { ...this.s, ...patch };
-    for (const fn of this.listeners) fn(this.s);
+    for (const fn of this.listeners) {
+      try {
+        fn(this.s);
+      } catch {
+        // a listener's error is its own: it must not abort an operation on the light
+      }
+    }
   }
 
   // ---------------------------------------------------------------- operations
@@ -236,6 +257,7 @@ export class Session {
         eeprom: s.eeprom!.slice(),
         layout: m.kind === 'matched' ? m.layout : null,
         backup: s.backup!,
+        catalogError: s.catalogError,
       };
     });
   }
@@ -244,7 +266,7 @@ export class Session {
   write(opts: WriteOptions): Promise<WriteResult> {
     return this.run(async () => {
       const made = opts?.madeFor;
-      if (!made?.model?.trim() || !made?.build?.trim()) {
+      if (typeof made?.model !== 'string' || typeof made?.build !== 'string' || !made.model.trim() || !made.build.trim()) {
         throw new AndurilLightError('invalid-image', 'Refused: the image does not name the model and build it was made for.');
       }
       if (!(typeof opts.eeprom === 'string' || opts.eeprom instanceof Uint8Array)) {
@@ -255,6 +277,12 @@ export class Session {
       target.catch(() => undefined);
 
       await this.ensureBackup(opts.require);
+      if (this.s.catalogError) {
+        // The backup was read while the catalog was unreachable: try again before refusing.
+        this.set({ phase: { name: 'reading', section: 'catalog', progress: { done: 1, total: 1 } } });
+        this.set(await this.matchLight(this.s.backup!));
+        if (this.s.catalogError) throw catalogError(this.s.catalogError);
+      }
       const m = this.s.match!;
       if (m.kind !== 'matched') {
         throw new AndurilLightError('unknown-build', `Refused: the build on this light is not in the catalog with a settings layout${m.entry ? ` (${m.entry.modelNumber} ${m.entry.name})` : ''}, so its settings cannot be written.`);
@@ -298,16 +326,22 @@ export class Session {
     d.reject(cancelledError());
   }
 
-  /** Close the connection and drop the session backup (the confirmation is cancelled). */
+  /**
+   * Close the connection and drop the session backup. A confirmation is cancelled; another
+   * running operation is let finish first. New calls are busy until the session is reset.
+   */
   async startOver(): Promise<void> {
-    if (this.decision) {
+    if (this.closing) return;
+    this.closing = true;
+    try {
       this.cancel();
       await this.current?.catch(() => undefined);
-    } else if (this.running) {
-      return;
+      await this.drop();
+      this.set({ ...initial() });
+    } finally {
+      this.closing = false;
+      this.set({});
     }
-    await this.drop();
-    this.set({ ...initial() });
   }
 
   markZipSaved(): void {
@@ -322,8 +356,9 @@ export class Session {
   // ---------------------------------------------------------------- internals
 
   private async run<T>(op: () => Promise<T>): Promise<T> {
-    if (this.running) {
+    if (this.running || this.closing) {
       const e = busyError();
+      // Shown while the running operation lasts; that operation's own outcome replaces it.
       this.set({ notice: { level: 'fault', text: e.message, code: e.code } });
       throw e;
     }
@@ -331,7 +366,9 @@ export class Session {
     this.set({ notice: null, written: null });
     const p = (async () => {
       try {
-        return await op();
+        const result = await op();
+        if (this.s.notice?.code === 'busy') this.set({ notice: null });
+        return result;
       } catch (e) {
         const err = e instanceof AndurilLightError ? e : new AndurilLightError('connection', `The connection to the light was lost (${(e as Error).message}).`);
         const phase: SessionPhase = err.code === 'verify' || err.code === 'connection'
@@ -377,7 +414,7 @@ export class Session {
       return;
     }
     await this.drop();
-    this.set({ device: null, backup: null, match: null, eeprom: null, keep: null, zipSaved: false });
+    this.set({ device: null, backup: null, match: null, eeprom: null, keep: null, zipSaved: false, catalogError: null });
     await this.connect(require);
     await this.readBackup(require);
   }
@@ -481,17 +518,19 @@ export class Session {
       flashEmpty: version!.status === 'empty',
       sections,
     };
-    let match: BuildMatch;
-    try {
-      match = backup.flashEmpty || !v.raw
-        ? { kind: 'unknown', reason: 'no-version' }
-        : await matchBuild({ flash: sections.flash.data, versionString: v.raw }, this.deps.catalog);
-    } catch {
-      // The catalog could not be read: the light is read, its build stays unknown.
-      match = { kind: 'unknown', reason: 'no-match' };
-    }
-    this.set({ backup, match, eeprom: sections.eeprom.data.slice(), zipSaved: false, keep: null });
+    const { match, catalogError: catalogFault } = await this.matchLight(backup);
+    this.set({ backup, match, eeprom: sections.eeprom.data.slice(), zipSaved: false, keep: null, catalogError: catalogFault });
     await this.handOver();
+  }
+
+  /** The build on the light; when the catalog cannot be read, unknown with the reason (D11). */
+  private async matchLight(backup: Backup): Promise<{ match: BuildMatch; catalogError: string | null }> {
+    if (backup.flashEmpty || !backup.versionString) return { match: { kind: 'unknown', reason: 'no-version' }, catalogError: null };
+    try {
+      return { match: await matchBuild({ flash: backup.sections.flash.data, versionString: backup.versionString }, this.deps.catalog), catalogError: null };
+    } catch (e) {
+      return { match: { kind: 'unknown', reason: 'no-match' }, catalogError: (e as Error)?.message || String(e) };
+    }
   }
 
   /** The backup event, then the keep hook, awaited; neither can stop what follows (D10). */
@@ -517,22 +556,36 @@ export class Session {
   /** The catalog entry and layout of the build an image was made for. */
   private async resolveBuild(model: string, build: string): Promise<{ entry: ManifestEntry; manifest: ReleaseManifest; layout: EepromLayout }> {
     const unknown = () => new AndurilLightError('unknown-build', `Refused: the catalog has no build ${model} ${build} with a settings layout, so the image cannot be read.`);
+    const why = (e: unknown) => (e as Error)?.message || String(e);
     let index;
     try {
       index = await this.deps.catalog.index();
     } catch (e) {
-      throw new AndurilLightError('unknown-build', `Refused: the firmware catalog could not be read (${(e as Error).message}), so the image cannot be checked.`);
+      throw catalogError(why(e));
     }
+    // A part of the catalog that could not be read may hold the build: then it is `catalog`, not `unknown-build`.
+    let fault: string | null = null;
     for (const r of index.releases) {
-      const manifest = await this.deps.catalog.manifest(r.manifest).catch(() => null);
-      if (!manifest) continue;
+      let manifest: ReleaseManifest;
+      try {
+        manifest = await this.deps.catalog.manifest(r.manifest);
+      } catch (e) {
+        fault ??= why(e);
+        continue;
+      }
       for (const entry of manifest.entries) {
         if (entry.modelNumber !== model || entry.embeddedVersion !== `${model}.${build}` || !entry.layout) continue;
-        const layout = await this.deps.catalog.layout(manifest, entry.layout).catch(() => null);
-        if (layout && !layout.combined) return { entry, manifest, layout };
+        let layout: EepromLayout;
+        try {
+          layout = await this.deps.catalog.layout(manifest, entry.layout);
+        } catch (e) {
+          fault ??= why(e);
+          continue;
+        }
+        if (!layout.combined) return { entry, manifest, layout };
       }
     }
-    throw unknown();
+    throw fault ? catalogError(fault) : unknown();
   }
 
   private confirmation(changes: PendingChange[]): Promise<void> {
@@ -545,11 +598,21 @@ export class Session {
   private async writeConfirmed(layout: EepromLayout, values: number[][], pending: PendingChange[]): Promise<WriteResult> {
     const prog = this.prog!;
     const mcu = this.s.device!.mcu;
+    const planned = this.s.eeprom!;
     let result;
     try {
-      result = await writeSettingsBlock(prog, mcu, layout, this.s.eeprom!, values, (stage, done, total) =>
+      // D5: the light is read again after the user's press. Another light on the clip (ISP MCUs
+      // have no serial number) or a change during the confirmation shows in its EEPROM.
+      this.set({ phase: { name: 'writing', progress: { done: 0, total: 1 } } });
+      const now = await prog.readSection('eeprom', mcu, 0, planned.length);
+      if (now.length !== planned.length || now.some((b, i) => b !== planned[i])) {
+        this.set({ backup: null, match: null, eeprom: null, keep: null, zipSaved: false, catalogError: null });
+        throw lightChangedError();
+      }
+      result = await writeSettingsBlock(prog, mcu, layout, planned, values, (stage, done, total) =>
         this.set({ phase: stage === 'write' ? { name: 'writing', progress: { done, total } } : { name: 'verifying', progress: { done, total } } }));
     } catch (e) {
+      if (e instanceof AndurilLightError) throw e;
       await this.lose();
       throw new AndurilLightError('connection', `The connection was lost while writing settings (${(e as Error).message}). Reconnect the light; the settings from before the write are in the backup taken before it.`);
     }

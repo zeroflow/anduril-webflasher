@@ -30,11 +30,15 @@ Within one version path the component SHALL change only additively: new optional
 - **THEN** a host loading `widget/v1/` keeps working with the same API and results
 
 ### Requirement: Connecting a light
-The component SHALL connect over a serial UPDI adapter or a USBasp, choosing the adapter as this page does, and SHALL open the browser's device chooser only on a user gesture. A call without a gesture SHALL wait for the user to press the component's connect key.
+The component SHALL connect over a serial UPDI adapter or a USBasp, using an adapter already granted as this page does, and SHALL open the browser's device chooser only on a user gesture. `read()` and `write()` SHALL accept an optional adapter (`updi` or `usbasp`). A call with a gesture SHALL open the chooser of the given adapter, or of the only one the browser supports; when the browser supports both and none is given, the component SHALL show its connect keys. A call without a gesture SHALL wait for the user to press the component's connect key.
 
 #### Scenario: Call from the host's click handler
-- **WHEN** the host calls `read()` inside its own button's click handler and no adapter is granted yet
-- **THEN** the browser's device chooser opens without a second click
+- **WHEN** the host calls `read({ adapter: 'usbasp' })` inside its own button's click handler and no adapter is granted yet
+- **THEN** the browser's USB device chooser opens without a second click
+
+#### Scenario: Both adapters possible, none named
+- **WHEN** the browser has Web Serial and WebUSB, no adapter is granted, and the host calls `read()` inside its click handler without an adapter
+- **THEN** the component shows its connect keys and the call completes after the user presses one
 
 #### Scenario: Call without a gesture
 - **WHEN** the host calls `read()` outside a user gesture and no adapter is granted yet
@@ -56,7 +60,7 @@ The component SHALL run one operation at a time. A call made while another runs 
 - **THEN** the `write()` rejects with `busy` and the `read()` completes normally
 
 ### Requirement: Reading a light
-`read()` SHALL identify the MCU, read the full backup as this page does, identify the build and resolve with model number, build date, MCU, model name, serial number (null without one), the EEPROM bytes, the build's settings layout (null for an unknown build) and the backup.
+`read()` SHALL identify the MCU, read the full backup as this page does, identify the build and resolve with model number, build date, MCU, model name, serial number (null without one), the EEPROM bytes, the build's settings layout (null for an unknown build), the backup, and the reason the catalog could not be read (null when it was read).
 
 #### Scenario: Read of a matched light
 - **WHEN** a light running a catalog build with a layout is connected and the host calls `read()`
@@ -103,6 +107,28 @@ The component SHALL run one operation at a time. A call made while another runs 
 #### Scenario: Another light connected
 - **WHEN** the light was disconnected after `read()` and a light is connected for `write()`
 - **THEN** a new backup is read before anything is written
+
+### Requirement: The light is checked again before writing
+After the user confirms a write and before any byte is written, the component SHALL read the light's EEPROM again and compare it with the EEPROM the write was planned from. When they differ, it SHALL write nothing, drop the session backup and reject with `light-changed`.
+
+#### Scenario: Another ISP light on the clip
+- **WHEN** the host called `read()` on an attiny85 through a USBasp, the clip is moved to another attiny85 with other settings, and the host calls `write()`
+- **THEN** after the user presses "write" the call rejects with `light-changed`, nothing is written, and the next call reads a new backup
+
+#### Scenario: Light unchanged
+- **WHEN** the EEPROM read again equals the one the write was planned from
+- **THEN** the write proceeds
+
+### Requirement: Catalog not reachable
+When the catalog cannot be read, `write()` SHALL reject with `catalog`, and `read()` SHALL resolve with the backup, a null layout and the reason.
+
+#### Scenario: Catalog offline on read
+- **WHEN** the catalog base answers with an error while a light is read
+- **THEN** `read()` resolves with the EEPROM, the backup, a null layout and a non-null `catalogError`
+
+#### Scenario: Catalog offline on write
+- **WHEN** the catalog cannot be read during `write()`
+- **THEN** the call rejects with `catalog` and nothing is written
 
 ### Requirement: The backup is handed to the host
 The component SHALL dispatch a `backup` event when a backup completes, before any write, carrying the backup, its ZIP file name and a way to get the ZIP bytes. The component SHALL itself store nothing in the browser and send nothing to any server.
@@ -158,6 +184,10 @@ The component SHALL always offer a "save ZIP" key for the session backup and SHA
 #### Scenario: Same layout, different channel modes
 - **WHEN** the layouts are equal but the light's build has other channel modes
 - **THEN** the call rejects with `mismatch` naming the channel modes
+
+#### Scenario: Layout without build facts
+- **WHEN** the image's build layout or the light's has no build facts
+- **THEN** the call rejects with `mismatch`, and nothing is written
 
 #### Scenario: Unknown build on the light
 - **WHEN** the light's flash equals no catalog hex with a layout
@@ -232,7 +262,7 @@ The component SHALL show the panel display as this page does (model, MCU, signat
 - **THEN** the component disconnects, discards the session backup and shows "no device"
 
 ### Requirement: Progress and errors reach the host
-The component SHALL dispatch a `state` event on each change of step with the step and progress counts. Every rejection SHALL carry one of the codes `cancelled`, `busy`, `unsupported-browser`, `no-adapter`, `no-light`, `locked`, `unknown-build`, `mismatch`, `invalid-image`, `connection`, `verify`, and the message the component shows.
+The component SHALL dispatch a `state` event on each change of step with the step and progress counts. Every rejection SHALL carry one of the codes `cancelled`, `busy`, `unsupported-browser`, `no-adapter`, `no-light`, `locked`, `unknown-build`, `mismatch`, `invalid-image`, `connection`, `verify`, `light-changed`, `catalog`, and the message the component shows.
 
 #### Scenario: Host shows progress
 - **WHEN** a backup is being read
@@ -241,6 +271,17 @@ The component SHALL dispatch a `state` event on each change of step with the ste
 #### Scenario: Error message
 - **WHEN** a call rejects
 - **THEN** the error's code is one of the listed codes and its message equals the text shown in the component
+
+### Requirement: Removing the component
+When the element is removed from the page, the component SHALL close the connection and drop the session backup. A call waiting for the connect key SHALL reject with `no-adapter`, a call waiting for confirmation with `cancelled`. Moving the element within the page SHALL keep the session.
+
+#### Scenario: Removed after a read
+- **WHEN** the host removes the element after `read()` and adds a new `<anduril-light>`
+- **THEN** the new element can open the same adapter
+
+#### Scenario: Moved within the page
+- **WHEN** the host moves the element to another place in the page
+- **THEN** the connection and the session backup are kept
 
 ### Requirement: Example integration
 The site SHALL publish an example page that uses the component as a host would, with a read button that shows the result and a write that takes an EEPROM file and the build it was made for.

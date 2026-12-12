@@ -30,7 +30,8 @@ describe('widget build', () => {
       expect(customElements.get('anduril-light')).toBeUndefined();
       const mod = await import(/* @vite-ignore */ pathToFileURL(file).href);
       expect(customElements.get('anduril-light')).toBe(mod.AndurilLightElement);
-      expect(mod.testHooks).toBeUndefined();
+      // "write" checks the event itself: no test hook stands in for isTrusted in the build
+      expect(code).toMatch(/isTrusted\((\w+)\)\s*\{\s*return \1\.isTrusted;?\s*\}/);
       const el = document.createElement('anduril-light');
       document.body.append(el);
       expect(el.shadowRoot?.textContent).toContain('no device');

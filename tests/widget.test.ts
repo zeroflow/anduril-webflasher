@@ -7,6 +7,7 @@ import { AndurilLightElement, defaultCatalogBase, testHooks } from '../src/widge
 import type { AndurilLightError } from '../src/core/session';
 import type { FakeProgrammer } from '../src/workflow/fake-programmer';
 import { layoutOf, lightOf } from './session-helpers';
+import { FakeProgrammer as Fake } from '../src/workflow/fake-programmer';
 
 const PUBLIC = join(__dirname, '..', 'public');
 const BASE = 'https://catalog.test/awf/';
@@ -291,5 +292,183 @@ describe('connecting on a gesture (3.5)', () => {
     expect(button(element(), 'connect-usbasp')).toBeNull();
     setNavigator({ serial: { getPorts: async () => [], requestPort }, usb: { getDevices: async () => [], requestDevice: async () => ({}) } });
     expect(button(element(), 'connect-usbasp')).not.toBeNull();
+  });
+});
+
+describe('review follow-up: choosing the adapter (6.1)', () => {
+  let requestDevice: ReturnType<typeof vi.fn>;
+  let ispLights: FakeProgrammer[];
+  const both = () => setNavigator({ serial: { getPorts: async () => granted, requestPort }, usb: { getDevices: async () => [], requestDevice } });
+
+  beforeEach(() => {
+    ispLights = [];
+    requestDevice = vi.fn(async () => {
+      if (!ispLights.length) throw Object.assign(new Error('No device selected.'), { name: 'NotFoundError' });
+      return { usb: true };
+    });
+    testHooks!.makeUsbasp = () => ispLights.shift()!;
+  });
+  afterEach(() => { testHooks!.makeUsbasp = undefined; });
+
+  it('with both APIs and no adapter named, shows the connect keys instead of guessing', async () => {
+    both();
+    lights.push(lightOf('r2026-10-26', 'hank-lume-x1'));
+    const el = element();
+    const r = withGesture(() => el.read());
+    await until(() => text(el).includes('Connect the light'));
+    expect(requestPort).not.toHaveBeenCalled();
+    expect(requestDevice).not.toHaveBeenCalled();
+    expect(button(el, 'connect-usbasp')).not.toBeNull();
+    button(el, 'connect-updi')!.click();
+    await expect(r).resolves.toMatchObject({ model: '0281' });
+  });
+
+  it('opens the USB chooser directly for adapter: usbasp', async () => {
+    both();
+    ispLights.push(lightOf('r2026-10-26', 'hank-emisar-d4v2'));
+    const el = element();
+    await expect(withGesture(() => el.read({ adapter: 'usbasp' }))).resolves.toMatchObject({ mcu: 'attiny1634', serial: null });
+    expect(requestDevice).toHaveBeenCalledTimes(1);
+    expect(requestPort).not.toHaveBeenCalled();
+  });
+
+  it('opens the serial chooser directly for adapter: updi', async () => {
+    both();
+    lights.push(lightOf('r2026-10-26', 'hank-lume-x1'));
+    const el = element();
+    await withGesture(() => el.read({ adapter: 'updi' }));
+    expect(requestPort).toHaveBeenCalledTimes(1);
+    expect(requestDevice).not.toHaveBeenCalled();
+  });
+
+  it('opens the only chooser the browser has without a name', async () => {
+    setNavigator({ usb: { getDevices: async () => [], requestDevice } });
+    ispLights.push(lightOf('r2026-10-26', 'hank-emisar-d4v2'));
+    const el = element();
+    await withGesture(() => el.read());
+    expect(requestDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects adapter: usbasp without WebUSB with unsupported-browser', async () => {
+    const el = element(); // Web Serial only, as Firefox
+    const e = await rejection(withGesture(() => el.read({ adapter: 'usbasp' })));
+    expect(e.code).toBe('unsupported-browser');
+    expect(e.message).toMatch(/WebUSB/);
+    expect(requestPort).not.toHaveBeenCalled();
+  });
+});
+
+describe('review follow-up: element and view (6.6)', () => {
+  it('closes the connection when removed, and a new element can open the adapter', async () => {
+    const fake = lightOf('r2026-10-26', 'hank-lume-x1');
+    lights.push(fake);
+    const el = element();
+    await withGesture(() => el.read());
+    el.remove();
+    await until(() => !fake.connected);
+    expect(el.state.backup).toBeNull();
+    lights.push(lightOf('r2026-10-26', 'hank-lume-x1'));
+    await expect(withGesture(() => element().read())).resolves.toMatchObject({ model: '0281' });
+  });
+
+  it('keeps the session when moved within the page', async () => {
+    const fake = lightOf('r2026-10-26', 'hank-lume-x1');
+    lights.push(fake);
+    const el = element();
+    await withGesture(() => el.read());
+    const box = document.createElement('div');
+    document.body.append(box);
+    box.append(el);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fake.connected).toBe(true);
+    expect(el.state.backup).not.toBeNull();
+  });
+
+  it('rejects a call waiting for the connect key with no-adapter when removed', async () => {
+    const el = element();
+    const r = el.read();
+    await until(() => button(el, 'connect-cancel'));
+    el.remove();
+    expect((await rejection(r)).code).toBe('no-adapter');
+  });
+
+  it('rejects a waiting confirmation with cancelled when removed', async () => {
+    const fake = lightOf('r2026-10-26', 'hank-lume-x1');
+    lights.push(fake);
+    const el = element();
+    const w = withGesture(() => el.write({ eeprom: imageWith(fake, 120), madeFor }));
+    await until(() => button(el, 'confirm-write'));
+    el.remove();
+    expect((await rejection(w)).code).toBe('cancelled');
+    expect(fake.eepromWrites).toEqual([]);
+    await until(() => !fake.connected);
+  });
+
+  it('shows the adapter lamp after no light answered and after a locked light', async () => {
+    lights.push(new Fake({ mcu: 'avr32dd20', absent: true }));
+    const el = element();
+    expect((await rejection(withGesture(() => el.read()))).code).toBe('no-light');
+    expect(text(el)).toContain('no light found');
+    lights.push(new Fake({ mcu: 'avr32dd20', locked: true }));
+    expect((await rejection(withGesture(() => el.read()))).code).toBe('locked');
+    expect(el.shadowRoot!.querySelector('.status-line')?.textContent).toMatch(/light locked/);
+  });
+
+  it('shows a progress bar while verifying', async () => {
+    const fake = lightOf('r2026-10-26', 'hank-lume-x1');
+    lights.push(fake);
+    const el = element();
+    const seen: string[] = [];
+    el.addEventListener('state', () => {
+      if (el.state.phase.name === 'verifying') seen.push(el.shadowRoot!.querySelector('[role="progressbar"]')?.getAttribute('aria-label') ?? '');
+    });
+    const w = withGesture(() => el.write({ eeprom: imageWith(fake, 120), madeFor }));
+    await until(() => button(el, 'confirm-write'));
+    testHooks!.trusted = () => true;
+    button(el, 'confirm-write')!.click();
+    await w;
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]).toMatch(/reading the EEPROM back/);
+  });
+});
+
+describe('review follow-up: lamps and state events (6.7)', () => {
+  it('turns the ZIP lamp to "ZIP saved" after save ZIP', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined }));
+    lights.push(lightOf('r2026-10-26', 'hank-lume-x1'));
+    const el = element();
+    await withGesture(() => el.read());
+    expect(text(el)).toContain('ZIP not saved');
+    button(el, 'download-backup')!.click();
+    expect(text(el)).toContain('ZIP saved');
+    expect(text(el)).not.toContain('ZIP not saved');
+  });
+
+  it('shows a failing keepBackup as a fault with its message', async () => {
+    lights.push(lightOf('r2026-10-26', 'hank-lume-x1'));
+    const el = element();
+    el.keepBackup = async () => { throw new Error('server down'); };
+    await withGesture(() => el.read());
+    expect(text(el)).toContain('not kept by the page: server down');
+  });
+
+  it('dispatches state events for writing and verifying, and failed with code and message', async () => {
+    const fake = lightOf('r2026-10-26', 'hank-lume-x1');
+    fake.corruptEepromWrites = true;
+    lights.push(fake);
+    const el = element();
+    const states: { phase: string; code?: string; message?: string; done?: number; total?: number }[] = [];
+    el.addEventListener('state', (e) => states.push((e as CustomEvent).detail));
+    const w = withGesture(() => el.write({ eeprom: imageWith(fake, 120), madeFor }));
+    await until(() => button(el, 'confirm-write'));
+    testHooks!.trusted = () => true;
+    button(el, 'confirm-write')!.click();
+    const e = await rejection(w);
+    const phases = states.map((s) => s.phase);
+    expect(phases).toContain('writing');
+    expect(phases).toContain('verifying');
+    expect(states.find((s) => s.phase === 'writing')).toMatchObject({ done: expect.any(Number), total: expect.any(Number) });
+    expect(states.at(-1)).toMatchObject({ phase: 'failed', code: 'verify', message: e.message });
+    expect(text(el)).toContain(e.message);
   });
 });

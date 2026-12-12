@@ -59,7 +59,8 @@ function progressBar(label: string, done: number, total: number): Raw {
 
 function statusOf(v: ViewInput): Raw {
   const s = v.state;
-  if (!s.device && !s.backup && s.phase.name === 'idle') return html``;
+  // Nothing tried yet (or started over); after a failed connect the adapter lamp says why.
+  if (!s.device && !s.backup && s.phase.name === 'idle' && !s.adapter) return html``;
   const p = s.phase;
   const link: StatusLineInput['link'] = p.name === 'connecting' ? 'connecting'
     : s.notice?.code === 'no-light' ? 'no-light'
@@ -105,7 +106,7 @@ function step(v: ViewInput): Raw {
     case 'writing':
       return html`<h3>Writing settings…</h3>${progressBar('writing settings', p.progress.done, p.progress.total)}<p class="hint">Do not remove the adapter.</p>`;
     case 'verifying':
-      return html`<h3>Writing settings…</h3><p class="progress-text">Reading the EEPROM back to compare…</p>`;
+      return html`<h3>Writing settings…</h3>${progressBar('reading the EEPROM back to compare', p.progress.done, p.progress.total)}`;
     case 'failed':
       return html`<div class="result bad"><h3>${lampWord('fault', p.code === 'verify' ? 'settings not verified' : 'connection lost')}</h3>
         <p class="hint">${s.backup ? 'Save the backup taken before the write: it holds the previous settings.' : 'Reconnect the light and try again.'}</p></div>`;
