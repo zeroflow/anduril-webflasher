@@ -1,4 +1,5 @@
 /** DOM-free catalog logic: rows, statuses and filtering (tested in tests/catalog-ui.test.ts). */
+import { parseHexFileName } from '../lib/catalog';
 import { isExperimentalMcu, isIspMcu } from '../lib/mcu';
 import { isBrowserFlashable, type ManifestEntry, type ReleaseManifest } from '../lib/manifest';
 
@@ -65,7 +66,7 @@ export function catalogRows(m: ReleaseManifest): CatalogRow[] {
     rows.push({ key: `nohex:${x.name}`, modelNumber: x.modelNumber, mcu: x.mcu, name: x.name, vendor: x.vendor, note: x.note, status: 'no-hex' });
   }
   for (const h of m.hexWithoutModel) {
-    const name = h.file.replace(/^anduril\.r[^.]+\./, '').replace(/\.hex$/, '');
+    const name = parseHexFileName(h.file)?.name ?? h.file.replace(/\.hex$/, '');
     rows.push({ key: h.file, modelNumber: h.embeddedModelNumber ?? '?', mcu: '?', name, vendor: name.split('-')[0], file: h.file, status: 'unknown-model' });
   }
   return rows.sort((a, b) => a.modelNumber.localeCompare(b.modelNumber) || a.name.localeCompare(b.name));
