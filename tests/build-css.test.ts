@@ -50,7 +50,9 @@ describe('aux LED editor styles (aux-led-editor 3.1, appearance "LED colours are
   const aux = rules.filter((r) => /\.aux\b|\.aux-/.test(r.sel));
 
   it('has rules for segments, sketches and lamps', () => {
-    for (const s of ['.aux-seg', '.aux-sketch', '.aux-lamp .lamp', '.aux-choices.aux-dim']) expect(aux.some((r) => r.sel.includes(s)), s).toBe(true);
+    for (const s of ['.aux-sketch', '.aux-lamp .lamp', '.aux-choices.aux-dim']) expect(aux.some((r) => r.sel.includes(s)), s).toBe(true);
+    // the segment style is shared with the setting segments (setting-segments D1)
+    expect(rules.some((r) => r.sel === '.seg')).toBe(true);
   });
 
   it('uses no colour role', () => {
@@ -59,5 +61,23 @@ describe('aux LED editor styles (aux-led-editor 3.1, appearance "LED colours are
 
   it('uses the LED colours only in aux rules', () => {
     for (const r of rules.filter((x) => /--led-/.test(x.body))) expect(r.sel).toMatch(/\.aux\b|\.aux-/);
+  });
+});
+
+describe('setting segment styles (setting-segments 6.1)', () => {
+  const raw = readFileSync(join(__dirname, '..', 'src/ui/styles.css'), 'utf8');
+  const START = raw.indexOf('/* tokens:start */');
+  const END = raw.indexOf('/* tokens:end */');
+  const css = (raw.slice(0, START) + raw.slice(END)).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  const seg = rules.filter((r) => /\.segs?\b|\.seg-|\.inert-setting/.test(r.sel));
+
+  it('has rules for segments, text-only segments, sketches and settings without effect', () => {
+    for (const s of ['.segs', '.seg-text', '.seg-sketch', '.seg-number', '.inert-setting']) expect(seg.some((r) => r.sel.includes(s)), s).toBe(true);
+    expect(seg.find((r) => r.sel === '.seg-text')!.body).toMatch(/min-height:\s*2\.25rem/);
+  });
+
+  it('uses no colour role and no LED colour', () => {
+    for (const r of seg) expect(r.body, r.sel).not.toMatch(/--accent|--lamp-|--led-/);
   });
 });

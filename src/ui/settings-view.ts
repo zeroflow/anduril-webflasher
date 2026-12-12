@@ -5,6 +5,7 @@
  */
 import { auxColour, auxFrames, type Frames } from '../lib/aux-look';
 import { hexDump } from '../lib/issue-link';
+import { NUMBER_SEGMENT, NUMBER_WORDS, SKETCH_H as SHAPE_H, SKETCH_W as SHAPE_W, segmentLook, type Shape } from '../lib/setting-look';
 import type { EepromLayout } from '../lib/manifest';
 import { isExperimentalMcu } from '../lib/mcu';
 import { AXIS_FIELDS, rampAxis } from '../lib/ramp-view';
@@ -170,9 +171,10 @@ function errorText(id: string, error: string | null): Raw | string {
   return error ? html`<span class="field-error" id="${id}-err">${error}</span>` : '';
 }
 
-function numberInput(id: string, r: Row, label: string): Raw {
+/** `specials`: the field sits in a number segment; the view re-renders when it is left holding one (setting-segments D3). */
+function numberInput(id: string, r: Row, label: string, specials?: number[]): Raw {
   return html`<input type="text" inputmode="numeric" id="${id}" data-field="${r.fi}" data-element="${r.setting.index}" value="${r.text}" size="6"
-    aria-label="${label}" ${invalidAttrs(id, r.error)}${off(r)}>`;
+    aria-label="${label}"${specials ? html` data-specials="${specials.join(' ')}"` : ''} ${invalidAttrs(id, r.error)}${off(r)}>`;
 }
 
 /** Unit or "of N" after a number input, plus what the edited number means when that is not obvious. */
@@ -196,13 +198,109 @@ function packedSelect(st: EditorData, r: Row, part: 'hi' | 'lo', label?: string)
   return html`<select id="${inputId(r.fi, r.setting.index)}-${part}" data-field="${r.fi}" data-element="${r.setting.index}" data-control="${part}"${label ? html` aria-label="${label}"` : ''}${off(r)}>${options(opts, part === 'hi' ? raw >> 4 : raw & 0x0f)}</select>`;
 }
 
-/** The control of one field element, by kind (design D5). Ids stay stable per field element. */
-function control(st: EditorData, r: Row): Raw {
+// ---- segments (change setting-segments) ----
+
+/** A fixed choice of at most this many options is shown as segments (D2). */
+const MAX_SEGMENTS = 4;
+
+/** The id of the focused element, read at render time (D3); null outside a browser. */
+function focusedId(): string | null {
+  return typeof document === 'undefined' ? null : document.activeElement?.id ?? null;
+}
+
+/** A segment's visible body: its name, or a short name with the full one for assistive technology, plus its sketch. */
+function segmentBody(field: string, key: string, label: string): { body: Raw; title?: string; sketched: boolean } {
+  const look = segmentLook(field, key);
+  const name = look?.short
+    ? html`<span class="seg-name" aria-hidden="true">${look.short}</span><span class="visually-hidden">${label}</span>`
+    : html`<span class="seg-name">${label}</span>`;
+  return { body: html`${name}${look?.shape ? shapeSvg(look.shape) : ''}`, title: look?.short ? label : undefined, sketched: !!look?.shape };
+}
+
+const segClass = (sketched: boolean, extra = '') => `seg${sketched ? '' : ' seg-text'}${extra}`;
+
+/** The segments group of a row, with the setting's label as its legend. */
+function segs(label: string, items: Raw | Raw[]): Raw {
+  return html`<fieldset class="segs"><legend class="visually-hidden">${label}</legend>${items}</fieldset>`;
+}
+
+/** Whether a choice is shown as segments (D2): a fixed choice, not one named by the build, of at most four options. */
+function choiceSegmented(r: Row, range: Range): boolean {
+  return range.kind === 'choices' && r.setting.info.kind.kind === 'choice' && range.options.length <= MAX_SEGMENTS;
+}
+
+/** Whether a number or level is shown as special segments plus the number (D2, D3). */
+function specialSegmented(r: Row, range: Range): boolean {
+  const k = r.setting.info.kind;
+  return range.kind === 'numeric' && range.specials.length > 0 && (k.kind === 'number' || k.kind === 'level') && k.segments !== false;
+}
+
+/** A fixed choice as segments; a stored value no option names is an extra chosen segment first. */
+function choiceSegments(st: EditorData, r: Row, range: Extract<Range, { kind: 'choices' }>): Raw {
+  const { setting, fi } = r;
+  const id = inputId(fi, setting.index);
+  const group = `seg-${fi}-${setting.index}`;
+  const raw = r.edited ?? setting.raw;
+  const named = range.options.some((o) => o.value === raw);
+  const extra = named ? [] : [segment(st, r, {
+    control: 'set', value: raw, checked: true, group, id: `${id}-seg-${raw}`, cls: segClass(false),
+    body: html`<span class="seg-name">${raw} (${UNNAMED})</span>`,
+  })];
+  return segs(setting.info.label, [...extra, ...range.options.map((o) => {
+    const b = segmentBody(setting.field.name, o.key, o.label);
+    return segment(st, r, { control: 'set', value: o.value, checked: o.value === raw, group, id: `${id}-seg-${o.value}`, cls: segClass(b.sketched), body: b.body, title: b.title });
+  })]);
+}
+
+/**
+ * A number or level with specials (D3): a segment per special, then one that holds the number
+ * field, shown only while it is chosen. Choosing it sets the fallback: the light's value if it is
+ * a number in range, else the build default's, else the lowest number in range. While its field
+ * has the focus it stays chosen even if the text is a special; the view re-renders on focusout.
+ */
+function specialSegments(st: EditorData, r: Row, range: Extract<Range, { kind: 'numeric' }>): Raw {
+  const { setting, fi } = r;
+  const id = inputId(fi, setting.index);
+  const group = `seg-${fi}-${setting.index}`;
+  const label = setting.info.label;
+  const k = setting.info.kind;
+  const isSpecial = (v: number) => range.specials.some((s) => s.value === v);
+  const isNumber = (v: number) => v >= range.lo && v <= range.hi && !isSpecial(v);
+  const def = valuesOf(st.layout, defaultsOf(st.layout))[fi][setting.index];
+  let fallback = isNumber(setting.raw) ? setting.raw : isNumber(def) ? def : range.lo;
+  while (!isNumber(fallback) && fallback < range.hi) fallback++;
+  const special = r.edited !== null && isSpecial(r.edited) && focusedId() !== id ? r.edited : null;
+  const items = range.specials.map((s) => {
+    const b = segmentBody(setting.field.name, s.key, s.label);
+    return segment(st, r, { control: 'set', value: s.value, checked: s.value === special, group, id: `${id}-seg-${s.value}`, cls: segClass(b.sketched), body: b.body, title: b.title });
+  });
+  // the number segment's words: "after … min", "level …", "above level …", "… s", "… steps"
+  const words = NUMBER_WORDS[setting.field.name] ?? {};
+  const before = words.before ?? (k.kind === 'level' ? (k.above ? 'above level' : 'level') : '');
+  const after = words.after ?? (k.kind === 'number' ? k.unit ?? '' : '');
+  const look = segmentLook(setting.field.name, NUMBER_SEGMENT);
+  const chosen = special === null;
+  const sketch = look?.shape ? shapeSvg(look.shape) : '';
+  const body = chosen
+    ? html`<span class="seg-field">${before ? html`<span class="seg-name">${before}</span> ` : ''}${numberInput(id, r, label, range.specials.map((s) => s.value))} ${suffix(st, r, range)}</span>${sketch}`
+    : html`<span class="seg-name">${[before, '…', after].filter(Boolean).join(' ')}</span>${sketch}`;
+  items.push(segment(st, r, { control: 'set', value: fallback, checked: chosen, group, id: `${id}-seg-number`, cls: `${segClass(!!look?.shape)} seg-number`, body }));
+  // the error sits outside the segment, so it is not drawn in reverse
+  return html`${segs(label, items)}${chosen ? errorText(id, r.error) : ''}`;
+}
+
+/**
+ * The control of one field element, by kind (design D5). Ids stay stable per field element.
+ * `cell`: inside a matrix cell, which keeps its plain controls (setting-segments non-goal).
+ */
+function control(st: EditorData, r: Row, cell = false): Raw {
   const { setting, fi } = r;
   const id = inputId(fi, setting.index);
   const range = rangeOf(st.layout, r.setting.field, r.setting.index);
   const data = html`data-field="${fi}" data-element="${setting.index}"${off(r)}`;
   const label = setting.info.label;
+  if (!cell && range.kind === 'choices' && choiceSegmented(r, range)) return choiceSegments(st, r, range);
+  if (!cell && range.kind === 'numeric' && specialSegmented(r, range)) return specialSegments(st, r, range);
   switch (range.kind) {
     case 'numeric':
       return html`${numberInput(id, r, label)} ${suffix(st, r, range)}${errorText(id, r.error)}`;
@@ -271,17 +369,36 @@ const helpPrefix = (st: EditorData) => (favMode(st) ? 'fav' : 'light');
 /** The firmware's own name of a setting, as the tooltip of its label (quiet-explanations 9.3). */
 const named = (label: string, name: string) => html`<span class="setting-label" title="${name}">${label}</span>`;
 
-function row(st: EditorData, r: Row): Raw {
+/**
+ * Why a setting has no effect now (setting-segments D5): "No effect while Manual memory is off
+ * (last level)." from the other field's edited value (the light's while it is invalid), or null.
+ * Never when the build lacks that field.
+ */
+function inertNote(st: EditorData, r: Row, byKey: Map<string, Row>): string | null {
+  const dep = r.setting.info.known ? SEMANTICS[r.setting.field.name]?.inactiveWhen : undefined;
+  if (!dep) return null;
+  const ofi = st.layout.fields.findIndex((f) => f.name === dep.field);
+  const other = ofi < 0 ? undefined : byKey.get(elementKey(ofi, 0));
+  if (!other) return null;
+  const v = other.edited ?? other.setting.raw;
+  if (!dep.values.includes(v)) return null;
+  return `No effect while ${other.setting.info.label} is ${valueText(valueOf(st.layout, other.setting.info, v))}.`;
+}
+
+function row(st: EditorData, r: Row, byKey: Map<string, Row>): Raw {
   const { setting } = r;
   const fav = favMode(st);
   const changed = !fav && r.edited !== null && r.edited !== setting.raw;
-  const help = setting.info.help && (setting.index === 0 || setting.info.help !== SEMANTICS[setting.field.name]?.help) ? setting.info.help : null;
+  const own = setting.info.help && (setting.index === 0 || setting.info.help !== SEMANTICS[setting.field.name]?.help) ? setting.info.help : null;
+  const inert = inertNote(st, r, byKey);
+  const help = own || inert ? [inert, own].filter(Boolean).join(' ') : null;
   const mark = favouriteMark(st, r, setting.info.label);
   // A field without meaning has its Anduril name as its label (D5); the name of the others is the
   // tooltip of their label. A [?] only where there is help.
   const label = setting.info.known ? named(setting.info.label, setting.info.name) : html`<code class="setting-label">${setting.info.name}</code>`;
   const k = `${helpPrefix(st)}:setting:${setting.info.name}`;
-  return html`<tr${changed ? html` class="changed"` : ''}${r.disabled ? html` class="unmarked"` : ''}><th scope="row">${label}${help ? helpKey(k, setting.info.label, help) : ''}${!fav && mark ? html` ${mark}` : ''}${help ? helpText(k, html`<p>${help}</p>`) : ''}</th>
+  const cls = [changed ? 'changed' : '', r.disabled ? 'unmarked' : '', inert ? 'inert-setting' : ''].filter(Boolean).join(' ');
+  return html`<tr${cls ? html` class="${cls}"` : ''}><th scope="row">${label}${help ? helpKey(k, setting.info.label, help) : ''}${!fav && mark ? html` ${mark}` : ''}${help ? helpText(k, html`${inert ? html`<p class="inert-note">${inert}</p>` : ''}${own ? html`<p>${own}</p>` : ''}`) : ''}</th>
     <td>${fav ? mark : valueText(setting.value)}</td>
     <td>${control(st, r)}</td></tr>`;
 }
@@ -306,7 +423,7 @@ function cellControl(st: EditorData, r: Row, c: CellRef, label: string): Raw {
   const raw = r.edited ?? r.setting.raw;
   switch (c.cell) {
     case 'element':
-      return control(st, r);
+      return control(st, r, true);
     case 'choice':
       return html`<input type="radio" name="${id}" id="${id}-opt-${c.value}" ${data} data-control="set" value="${c.value}" aria-label="${label}" ${raw === c.value ? 'checked' : ''}${off(r)}>`;
     case 'bit':
@@ -432,17 +549,47 @@ function sketch(frames: Frames): Raw {
     html`<rect x="${i * w}" y="${SKETCH_H - BAR[f]}" width="${w - 1}" height="${BAR[f]}"/>`)}</svg>`;
 }
 
+/**
+ * A behaviour sketch of a setting segment (setting-segments D4): polylines and dots in the 48 × 12
+ * box, in currentColor like the aux sketch, so it inverts with the chosen segment.
+ */
+export function shapeSvg(shape: Shape): Raw {
+  const pts = (line: Shape['lines'][number]) => line.map(([x, y]) => `${x},${y}`).join(' ');
+  return html`<svg class="seg-sketch" viewBox="0 0 ${SHAPE_W} ${SHAPE_H}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${shape.lines.map((l) =>
+    html`<polyline points="${pts(l)}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`)}${(shape.dots ?? []).map(([x, y]) =>
+    html`<circle cx="${x}" cy="${y}" r="1.6" fill="currentColor"/>`)}</svg>`;
+}
+
 /** The build's fact name of a value (`aux_rgb_red_e`), for the look; undefined when it has none. */
 const factName = (st: EditorData, fact: FactList, value: number) => st.layout.facts?.[fact]?.find((i) => i.value === value)?.name;
 
 /**
- * One choice of a pattern or colour row (design D2): a radio with the select's edit protocol,
- * visually hidden inside its label, which shows the segment or lamp.
+ * One segment (setting-segments D1): a radio with the select's edit protocol, visually hidden
+ * inside its label, which shows the segment, lamp or text. `group` names the radio group within
+ * the editor; the editor prefix keeps the light's and the favourites' groups apart. `id` defaults
+ * to the input id plus `group`'s last part and the value.
  */
+interface SegmentOpts {
+  control: string;
+  value: number;
+  checked: boolean;
+  body: Raw;
+  cls: string;
+  group: string;
+  id: string;
+  title?: string;
+}
+
+function segment(st: EditorData, r: Row, o: SegmentOpts): Raw {
+  return html`<label class="${o.cls}"${o.title ? html` title="${o.title}"` : ''}><input type="radio" class="visually-hidden" name="${helpPrefix(st)}-${o.group}" id="${o.id}" data-field="${r.fi}" data-element="${r.setting.index}" data-control="${o.control}" value="${o.value}" ${o.checked ? 'checked' : ''}${off(r)}>${o.body}</label>`;
+}
+
+/** One choice of a pattern or colour row (aux-led-editor D2). */
 function auxChoice(st: EditorData, r: Row, part: 'hi' | 'lo', value: number, checked: boolean, body: Raw, cls: string): Raw {
-  const id = `${inputId(r.fi, r.setting.index)}-${part}-${value}`;
-  const name = `${helpPrefix(st)}-aux-${r.fi}-${r.setting.index}-${part}`;
-  return html`<label class="${cls}"><input type="radio" class="visually-hidden" name="${name}" id="${id}" data-field="${r.fi}" data-element="${r.setting.index}" data-control="${part}" value="${value}" ${checked ? 'checked' : ''}${off(r)}>${body}</label>`;
+  return segment(st, r, {
+    control: part, value, checked, body, cls,
+    group: `aux-${r.fi}-${r.setting.index}-${part}`, id: `${inputId(r.fi, r.setting.index)}-${part}-${value}`,
+  });
 }
 
 /**
@@ -464,11 +611,11 @@ function auxChoices(st: EditorData, r: Row, part: 'hi' | 'lo', what: 'pattern' |
   const voltage = opts.find((o) => factName(st, fact, o.value) === 'aux_rgb_voltage_e');
   const shown = hidden(now) && voltage ? voltage.value : now;
   const named = opts.some((o) => o.value === now);
-  const extra = named ? '' : auxChoice(st, r, part, now, true, html`<span class="aux-name">${now} (${UNNAMED})</span>`, what === 'pattern' ? 'aux-seg' : 'aux-text');
+  const extra = named ? '' : auxChoice(st, r, part, now, true, html`<span class="aux-name">${now} (${UNNAMED})</span>`, what === 'pattern' ? 'seg' : 'aux-text');
   const items = opts.filter((o) => !hidden(o.value)).map((o) => {
     if (what === 'pattern') {
       const frames = auxFrames(factName(st, fact, o.value) ?? '', format);
-      return auxChoice(st, r, part, o.value, o.value === shown, html`<span class="aux-name">${o.label}</span>${frames ? sketch(frames) : ''}`, 'aux-seg');
+      return auxChoice(st, r, part, o.value, o.value === shown, html`<span class="aux-name">${o.label}</span>${frames ? sketch(frames) : ''}`, 'seg');
     }
     const look = looks.get(o.value);
     return look && 'fill' in look
@@ -582,7 +729,7 @@ export function settingsTable(st: EditorData): Raw {
       const ax = g.id === 'ramp' ? axis(st, byKey) : '';
       const k = `${helpPrefix(st)}:ramp-axis`;
       const head = ax ? html`${g.label}${helpKey(k, 'the ramp axis', RAMP_AXIS_HELP)}${helpText(k, html`<p>${RAMP_AXIS_HELP}</p>`)}` : g.label;
-      return html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${head}</th></tr>${ax}${g.matrices.map((m) => (m.display === 'aux' ? auxBlocks(st, m, byKey) : matrix(st, m, byKey)))}${g.rows.map((r) => row(st, r))}</tbody>`;
+      return html`<tbody><tr class="group"><th scope="colgroup" colspan="3">${head}</th></tr>${ax}${g.matrices.map((m) => (m.display === 'aux' ? auxBlocks(st, m, byKey) : matrix(st, m, byKey)))}${g.rows.map((r) => row(st, r, byKey))}</tbody>`;
     })}</table>`;
 }
 

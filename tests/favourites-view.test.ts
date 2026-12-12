@@ -108,15 +108,38 @@ describe('favourites editor (4.2)', () => {
     const { m, store, html, at } = await setup();
     m.edit();
     const fi = at('autolock_time');
-    // unmarked: disabled with the combined default
-    expect(html()).toMatch(new RegExp(`id="setting-${fi}-0"[^>]*disabled`));
+    // unmarked: disabled with the combined default, "off" (setting-segments: segments, not a typed 0)
+    expect(html()).toMatch(new RegExp(`id="setting-${fi}-0-seg-0"[^>]*checked disabled`));
+    expect(html()).toMatch(new RegExp(`id="setting-${fi}-0-seg-number"[^>]*disabled`));
     m.mark(fi, 0, true);
-    expect(html()).not.toMatch(new RegExp(`id="setting-${fi}-0"[^>]*disabled`));
+    expect(html()).not.toMatch(new RegExp(`id="setting-${fi}-0-seg-[^"]*"[^>]*disabled`));
+    // choosing the number segment sets the lowest number, then the field is typed into
+    m.editControl(fi, 0, { set: 1 });
+    expect(html()).toMatch(new RegExp(`id="setting-${fi}-0" [^>]*value="1"`));
     m.editText(fi, 0, '10');
     await m.save();
     expect(m.state.editing).toBeNull();
     expect(text(html())).toContain('Auto lock 10 min');
     expect(await store.load()).toMatchObject({ release: COMBINED_TAG, items: [{ field: 'autolock_time', element: null, value: { n: 10 } }] });
+  });
+
+  it('dims from the editor’s own values, and keeps unmarked segments off (setting-segments 5.2)', async () => {
+    const { m, html, at } = await setup();
+    m.edit();
+    const row = (name: string) => {
+      const d = new JSDOM(`<table>${html().slice(html().indexOf('<table'))}`).window.document;
+      return d.querySelector(`.setting-label[title="${name}"]`)!.closest('tr')!;
+    };
+    const mm = at('manual_memory');
+    // the combined default: manual memory off, so the timer is dimmed
+    expect(m.editor()!.current[mm][0]).toBe(0);
+    expect(row('manual_memory_timer').classList.contains('inert-setting')).toBe(true);
+    // unmarked segments are disabled like the select was
+    expect([...row('manual_memory').querySelectorAll('input[type="radio"]')].every((r) => (r as HTMLInputElement).disabled)).toBe(true);
+    m.mark(mm, 0, true);
+    m.editControl(mm, 0, { set: 50 });
+    expect(row('manual_memory_timer').classList.contains('inert-setting')).toBe(false);
+    expect(row('manual_memory').classList.contains('unmarked')).toBe(false);
   });
 
   it('ignores typing into an unmarked setting, and unmarking resets it', async () => {

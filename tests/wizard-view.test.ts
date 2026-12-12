@@ -538,9 +538,9 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const id = (n: string, i = 0) => `setting-${fieldIx(n)}-${i}`;
     // level: number input with "of N"
     expect(cellOf(out, 'ramp_ceils[0]')).toMatch(new RegExp(`<input type="text" inputmode="numeric" id="${id('ramp_ceils')}"[^>]*value="130"[^>]*>\\s*<span class="hint">of 150</span>`));
-    // fixed choice
-    expect(rowOf(out, 'ramp_style')).toMatch(new RegExp(`<select id="${id('ramp_style')}"[^>]*data-control="set"`));
-    expect(rowOf(out, 'ramp_style')).toContain('>stepped</option>');
+    // fixed choice of up to four: segments (setting-segments 3.1)
+    expect(rowOf(out, 'ramp_style')).toMatch(new RegExp(`<input type="radio"[^>]*id="${id('ramp_style')}-seg-1"[^>]*data-control="set" value="1"`));
+    expect(rowOf(out, 'ramp_style')).toContain('<span class="seg-name">stepped</span>');
     // build choice: a select of the build's channel modes; in the strobe matrix one row per strobe mode of the build
     expect(rowOf(out, 'blink_channel')).toContain('>HSV</option>');
     expect(cellOf(out, 'strobe_channels[2]')).toMatch(/<select id="setting-\d+-2"[^>]*data-control="set"[^>]*>.*>HSV<\/option>/s);
@@ -862,6 +862,209 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     listeners.pointermove({ clientX: clientX(10), buttons: 1 });
     await tick();
     expect(inputs()[ceil][2]).toBe(String((wf.state.settings as { current: number[][] }).current[ceil][2]));
+  });
+
+  // ---- segments (setting-segments 3-5) ----
+  const segRadios = (out: string, name: string) => {
+    const d = new JSDOM(out).window.document;
+    return [...d.querySelectorAll<HTMLInputElement>(`input[type="radio"][name="light-seg-${fieldIx(name)}-0"]`)];
+  };
+  const segLabel = (i: HTMLInputElement) => i.closest('label')!.textContent!.replace(/\s+/g, ' ').trim();
+  const rowDom = (out: string, name: string) => new JSDOM(`<table><tbody>${rowOf(out, name)}</tr></tbody></table>`).window.document;
+
+  it('shows a fixed choice of up to four as segments, a build choice as a select (3.1)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const out = t.out();
+    const style = segRadios(out, 'ramp_style');
+    expect(style.map(segLabel)).toEqual(['smooth', 'stepped']);
+    expect(style.map((r) => r.checked)).toEqual([true, false]);
+    expect(style.every((r) => r.dataset.control === 'set')).toBe(true);
+    expect(rowOf(out, 'ramp_style')).not.toContain('<select');
+    expect(rowOf(out, 'ramp_style')).toContain('<fieldset class="segs"><legend class="visually-hidden">Ramp style</legend>');
+    expect(segRadios(out, 'aux_while_on').map(segLabel)).toEqual(['off', 'single-colour aux on', 'RGB aux on', 'all aux on']);
+    // named by the build: a select (strobe_type is shown in the strobe matrix; blink_channel is a row)
+    expect(rowOf(out, 'blink_channel')).toMatch(/<select id="setting-\d+-0"[^>]*data-control="set"/);
+    expect(segRadios(out, 'blink_channel')).toHaveLength(0);
+    // a long option label has its short form, the full one in title and for assistive technology
+    const turbo = segRadios(out, 'ramp_2c_style').find((r) => r.value === '2')!.closest('label')!;
+    expect(turbo.getAttribute('title')).toBe('ceiling, turbo from ceiling (Anduril 2 style)');
+    expect(turbo.querySelector('.seg-name')!.textContent).toBe('ceiling → turbo');
+    expect(turbo.querySelector('span.visually-hidden')!.textContent).toBe('ceiling, turbo from ceiling (Anduril 2 style)');
+  });
+
+  it('shows an unnamed stored choice as an extra chosen segment first and keeps its byte (3.1)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('ramp_style')] = 7; }) });
+    const style = segRadios(t.out(), 'ramp_style');
+    expect(style.map(segLabel)).toEqual(['7 (not named by this build)', 'smooth', 'stepped']);
+    expect(style.map((r) => r.checked)).toEqual([true, false, false]);
+    t.wf.editSetting(ceil, 0, '120');
+    expect(t.wf.editedValues()![fieldIx('ramp_style')][0]).toBe(7);
+    expect(t.wf.settingsChanges()).toHaveLength(1);
+  });
+
+  it('draws the behaviour sketches in the segments that have one (3.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const out = t.out();
+    for (const r of segRadios(out, 'ramp_style')) expect(r.closest('label')!.querySelector('svg[aria-hidden="true"]'), r.value).not.toBeNull();
+    for (const n of ['smooth_steps_style', 'dont_ramp_after_moon', 'ramp_2c_style', 'ramp_2c_style_simple']) {
+      for (const r of segRadios(out, n)) expect(r.closest('label')!.querySelector('svg'), `${n} ${r.value}`).not.toBeNull();
+    }
+    const ui = segRadios(out, 'simple_ui_active');
+    expect(ui.map(segLabel)).toEqual(['full UI', 'Simple UI']);
+    for (const r of ui) expect(r.closest('label')!.querySelector('svg')).toBeNull();
+    for (const r of segRadios(out, 'aux_while_on')) expect(r.closest('label')!.querySelector('svg')).toBeNull();
+  });
+
+  it('sends the same edit from a radio as from the select, with the same confirmation (3.3)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+    const stepped = segRadios(t.out(), 'ramp_style').find((r) => r.value === '1')!;
+    expect(settingEdit(stepped)).toEqual({ set: 1 });
+    t.wf.editSettingControl(fieldIx('ramp_style'), 0, settingEdit(stepped)!);
+    expect(rowOf(t.out(), 'ramp_style')).toMatch(/^<tr class="changed">/);
+    expect(segRadios(t.out(), 'ramp_style').map((r) => r.checked)).toEqual([false, true]);
+    t.wf.reviewSettings();
+    expect(t.out()).toContain('<li>Ramp style <code>ramp_style</code>: smooth → stepped</li>');
+  });
+
+  it('shows auto lock off as a chosen "off" segment without a number field (4.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('autolock_time')] = 0; }) });
+    const out = t.out();
+    const r = segRadios(out, 'autolock_time');
+    expect(r.map(segLabel)).toEqual(['off', 'after … min']);
+    expect(r.map((x) => x.checked)).toEqual([true, false]);
+    expect(rowDom(out, 'autolock_time').querySelector('input[type="text"]')).toBeNull();
+  });
+
+  it('turns auto lock on at the lowest number when light and default are off (4.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('autolock_time')] = 0; }) });
+    expect(defaultsOf(layout)[off('autolock_time')]).toBe(0);
+    const num = segRadios(t.out(), 'autolock_time')[1];
+    expect(num.value).toBe('1');
+    t.wf.editSettingControl(fieldIx('autolock_time'), 0, settingEdit(num)!);
+    const out = t.out();
+    expect(rowOf(out, 'autolock_time')).toMatch(/^<tr class="changed">/);
+    const field = rowDom(out, 'autolock_time').querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(field.value).toBe('1');
+    expect(field.closest('label')!.querySelector('input[type="radio"]')!.hasAttribute('checked')).toBe(true);
+    expect(segLabel(field)).toBe('after min');
+    // and it is checked like any number
+    t.wf.editSetting(fieldIx('autolock_time'), 0, '300');
+    expect(rowOf(t.out(), 'autolock_time')).toContain('<span class="field-error"');
+  });
+
+  it('brings back the light\'s manual memory level after off (4.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('manual_memory')] = 65; }) });
+    const fi = fieldIx('manual_memory');
+    const [offR, level] = segRadios(t.out(), 'manual_memory');
+    expect([segLabel(offR), offR.checked, level.checked]).toEqual(['off (last level)', false, true]);
+    t.wf.editSettingControl(fi, 0, settingEdit(offR)!);
+    expect(rowOf(t.out(), 'manual_memory')).toMatch(/^<tr class="changed">/);
+    const again = segRadios(t.out(), 'manual_memory')[1];
+    expect(segLabel(again)).toBe('level …');
+    t.wf.editSettingControl(fi, 0, settingEdit(again)!);
+    const out = t.out();
+    expect(rowDom(out, 'manual_memory').querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('65');
+    expect(rowOf(out, 'manual_memory')).not.toMatch(/^<tr class="changed">/);
+  });
+
+  it('shows the tint ramp as smooth, middle only and steps (4.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('tint_ramp_style')] = 5; }) });
+    const out = t.out();
+    const r = segRadios(out, 'tint_ramp_style');
+    expect(r).toHaveLength(3);
+    expect(r.map((x) => x.checked)).toEqual([false, false, true]);
+    expect(segLabel(r[0])).toBe('smooth');
+    expect(segLabel(r[1])).toBe('middle only');
+    expect(r[2].closest('label')!.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('5');
+    expect(r[2].closest('label')!.textContent).toContain('steps');
+    for (const x of [r[0], r[2]]) expect(x.closest('label')!.querySelector('svg')).not.toBeNull();
+  });
+
+  it('keeps the smooth ramp speed a plain number with "= full speed" (4.1, 4.2)', async () => {
+    // without the ramp matrix the speed is a row of its own; it still has no segments
+    const renamed: EepromLayout = { ...layout, fields: layout.fields.map((f) => (f.name === 'ramp_floors' ? { ...f, name: 'fancy_floors' } : f)) };
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('ramp_stepss')] = 1; }) },
+      { catalog: { ...catalog, layout: async () => renamed } });
+    const row = rowOf(t.out(), 'ramp_stepss[0]');
+    expect(row).toMatch(/<input type="text"[^>]*value="1"/);
+    expect(row).toContain('= full speed');
+    expect(row).not.toContain('type="radio"');
+  });
+
+  it('draws the manual memory marker only while manual memory is a level (4.4)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('manual_memory')] = 65; }) });
+    expect(t.out()).toContain('<g class="marker" data-field-name="manual_memory" data-level="65">');
+    t.wf.editSettingControl(fieldIx('manual_memory'), 0, settingEdit(segRadios(t.out(), 'manual_memory')[0])!);
+    expect(t.out()).not.toContain('data-field-name="manual_memory"');
+    t.wf.editSettingControl(fieldIx('aux_low_ramp_level'), 0, settingEdit(segRadios(t.out(), 'aux_low_ramp_level')[1])!);
+    expect(t.out()).toMatch(/<g class="marker" data-field-name="aux_low_ramp_level" data-level="\d+">/);
+  });
+
+  it('dims the manual memory timer while manual memory is off, still editable (5.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('manual_memory')] = 0; s[off('manual_memory_timer')] = 0; }) });
+    const row = rowOf(t.out(), 'manual_memory_timer');
+    expect(row).toMatch(/^<tr class="inert-setting">/);
+    expect(row).toContain('<p class="inert-note">No effect while Manual memory is off (last level).</p>');
+    expect(row).not.toMatch(/ disabled/);
+    const timer = segRadios(t.out(), 'manual_memory_timer');
+    expect(timer.map(segLabel)).toEqual(['always', '… min']);
+    t.wf.editSettingControl(fieldIx('manual_memory_timer'), 0, settingEdit(timer[1])!);
+    expect(rowOf(t.out(), 'manual_memory_timer')).toMatch(/^<tr class="changed inert-setting">/);
+    t.wf.reviewSettings();
+    expect(t.out()).toContain('<li>Manual memory timer <code>manual_memory_timer</code>: always → 1 min</li>');
+  });
+
+  it('undims aux low and high while on once "Aux LEDs while on" turns them on (5.2)', async () => {
+    const t = await light({ flash: hexOf(LUME), eeprom: savedWith((s) => { s[off('aux_while_on')] = 0; }) });
+    for (const n of ['aux_low_ramp_level', 'aux_high_ramp_level']) {
+      expect(rowOf(t.out(), n), n).toMatch(/^<tr class="inert-setting">/);
+      expect(rowOf(t.out(), n), n).toContain('No effect while Aux LEDs while on is off.');
+    }
+    const rgb = segRadios(t.out(), 'aux_while_on').find((r) => segLabel(r) === 'RGB aux on')!;
+    t.wf.editSettingControl(fieldIx('aux_while_on'), 0, settingEdit(rgb)!);
+    for (const n of ['aux_low_ramp_level', 'aux_high_ramp_level']) {
+      expect(rowOf(t.out(), n), n).not.toContain('inert-setting');
+      expect(rowOf(t.out(), n), n).not.toContain('No effect while');
+    }
+  });
+
+  it('keeps a typed special in its field while focused, then shows it as chosen (4.3)', async () => {
+    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { pretendToBeVisual: true });
+    const w = dom.window;
+    const g = globalThis as Record<string, unknown>;
+    const names = ['window', 'document', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLElement'] as const;
+    const saved_ = Object.fromEntries(names.map((n) => [n, g[n]]));
+    for (const n of names) g[n] = n === 'document' ? w.document : n === 'window' ? w : (w as unknown as Record<string, unknown>)[n];
+    try {
+      const wf = new Workflow({ programmer: async () => new FakeProgrammer({ mcu: 'avr32dd20', flash: hexOf(LUME), eeprom: saved() }), loadHex: async (e) => hexOf(e), catalog });
+      wf.setManifest(manifest);
+      const root = w.document.getElementById('root')!;
+      new WizardView(root, wf, { serialSupported: true, onError: () => {} });
+      await wf.connect();
+      await wf.backup();
+      const fi = fieldIx('post_off_voltage');
+      const id = `setting-${fi}-0`;
+      let field = w.document.getElementById(id) as HTMLInputElement;
+      expect(field).not.toBeNull();
+      field.focus();
+      field.value = '0';
+      field.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      field = w.document.getElementById(id) as HTMLInputElement;
+      expect(field).not.toBeNull();
+      expect(w.document.activeElement).toBe(field);
+      expect(field.value).toBe('0');
+      expect((w.document.getElementById(`${id}-seg-0`) as HTMLInputElement).checked).toBe(false);
+      expect(field.closest('label')!.textContent).toContain('= off');
+      field.blur();
+      await new Promise((r) => setTimeout(r, 5));
+      expect(w.document.getElementById(id)).toBeNull();
+      expect((w.document.getElementById(`${id}-seg-0`) as HTMLInputElement).checked).toBe(true);
+      wf.reviewSettings();
+      expect(root.innerHTML).toContain('<li>Voltage after off <code>post_off_voltage</code>: 4 s → off</li>');
+    } finally {
+      for (const n of names) g[n] = saved_[n];
+    }
   });
 
   it('maps selects and checkboxes to edits', () => {

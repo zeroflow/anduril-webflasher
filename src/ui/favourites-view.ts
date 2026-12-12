@@ -11,6 +11,7 @@ import { key, notice } from './panel';
 import { dragLevel, type DragHandle } from './ramp-axis';
 import { dragHandleOf, settingsTable } from './settings-view';
 import { settingEdit } from './wizard-view';
+import { afterFocusMoved, keepFocus, leftOnSpecial, trackPointer } from './focus';
 
 function list(m: FavouritesModel): Raw {
   const items = m.list();
@@ -53,6 +54,11 @@ export class FavouritesView {
   private drag: DragHandle | null = null;
 
   constructor(private readonly root: HTMLElement, private readonly model: FavouritesModel, private readonly onError: (message: string) => void = () => undefined) {
+    const pointerDown = trackPointer(root);
+    // A number field left holding a special: draw its segments again, the special chosen (setting-segments D3).
+    root.addEventListener('focusout', (ev) => {
+      if (leftOnSpecial(ev.target)) afterFocusMoved(pointerDown(), () => this.render(), (ev.target as HTMLElement).id);
+    });
     root.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
       if (btn && !btn.disabled) void this.act(btn.dataset.action!);
@@ -127,18 +133,9 @@ export class FavouritesView {
   }
 
   private render(): void {
-    // Re-rendering replaces the inputs: keep the focused input and its caret, as the wizard does.
-    const doc = typeof document === 'undefined' ? null : document;
-    const active = doc?.activeElement;
-    const focus = doc && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && active.id && this.root.contains(active)
-      ? { id: active.id, start: active instanceof HTMLInputElement && active.type === 'text' ? active.selectionStart : null, end: active instanceof HTMLInputElement && active.type === 'text' ? active.selectionEnd : null } : null;
+    // Re-rendering replaces the inputs: keep the focused control and its caret, as the wizard does.
+    const restoreFocus = keepFocus(this.root);
     this.root.innerHTML = favouritesSection(this.model.state, this.model).html;
-    if (focus) {
-      const el = doc!.getElementById(focus.id);
-      if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && !el.disabled) {
-        el.focus({ preventScroll: true });
-        if (el instanceof HTMLInputElement && el.type === 'text' && focus.start !== null) el.setSelectionRange(focus.start, focus.end);
-      }
-    }
+    restoreFocus();
   }
 }
