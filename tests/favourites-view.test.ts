@@ -22,6 +22,7 @@ function catalog(opts: { withoutCombined?: boolean } = {}): CatalogSource & { lo
   return {
     loaded,
     index: async () => INDEX,
+    layoutIndex: async () => ({ schema: 1, releases: [] }),
     manifest: async (path) => {
       const m = json<ReleaseManifest>(path);
       if (opts.withoutCombined) delete m.settingsCombined;

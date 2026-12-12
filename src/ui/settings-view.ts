@@ -19,10 +19,11 @@ import { html, type Raw } from './dom';
 import { key } from './panel';
 import { rampAxisView, type DragHandle } from './ramp-axis';
 
-const UNKNOWN_REASON: Record<'no-version' | 'no-match' | 'no-layout', string> = {
+const UNKNOWN_REASON: Record<'no-version' | 'no-match' | 'no-layout' | 'ambiguous', string> = {
   'no-version': 'No Anduril version string was found in its flash.',
-  'no-match': 'Its firmware is not byte for byte one of the release hex files this page knows, for example a build by the manufacturer or your own build.',
+  'no-match': 'Its firmware is not byte for byte one of the release hex files this page knows, for example a build by the manufacturer or your own build, and the default settings of no known build of its model were found in it.',
   'no-layout': 'Its firmware is a release hex this page knows, but the settings layout of that build could not be confirmed.',
+  'ambiguous': 'The default settings of several known builds of its model were found in its firmware, and their settings layouts differ.',
 };
 
 const UNNAMED = 'not named by this build';
@@ -71,6 +72,8 @@ function body(s: State, st: SettingsState, wf: Workflow): Raw {
         <span class="hint">(opens GitHub's issue form with the model, version, flash checksum and the EEPROM below filled in; nothing is sent until you submit it there)</span></p>
         <p class="hint">EEPROM, read-only (${st.eeprom.length} bytes):</p>
         <pre class="eeprom-dump num">${hexDump(st.eeprom)}</pre>`;
+    case 'blocked':
+      return blocked(st);
     case 'editable':
       return editable(s, st, wf);
   }
@@ -484,6 +487,23 @@ function settingsActions(s: State, st: Editable, wf: Workflow, where: 'top' | 'b
       ${blocker ? html`<p class="muted">${blocker}</p>` : ''}`;
 }
 
+/** "0281 hank-lume-x1 from release r2025-07-07, matched by default values" (add-defaults-match D7). */
+function byDefaults(st: { entry: { modelNumber: string; name: string }; release: string }): Raw {
+  return html`matched by default values, not by an identical build: <strong>${st.entry.modelNumber} ${st.entry.name}</strong> from release ${st.release}`;
+}
+
+/** Matched by default values, but not writable (add-defaults-match D6): by name, read-only. */
+function blocked(st: Extract<SettingsState, { kind: 'blocked' }>): Raw {
+  const rows = describe(st.layout, st.current).map((x) => html`<tr><th scope="row"><span class="setting-label">${x.info.label}</span> <code>${x.info.name}</code></th><td>${valueText(x.value)}</td></tr>`);
+  return html`<p><strong>The settings of this light cannot be written here.</strong> Its firmware was ${byDefaults(st)}. ${st.why}</p>
+    <p><a href="${st.issueUrl}" target="_blank" rel="noopener">Report this build on GitHub</a>
+    <span class="hint">(opens GitHub's issue form with the model, version, flash checksum and the EEPROM below filled in; nothing is sent until you submit it there)</span></p>
+    ${st.saved ? html`<p class="hint">Settings as this layout reads them, read-only:</p>
+    <table class="settings-table"><thead><tr><th scope="col">setting</th><th scope="col">value</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+    <p class="hint">EEPROM, read-only (${st.eeprom.length} bytes):</p>
+    <pre class="eeprom-dump num">${hexDump(st.eeprom)}</pre>`;
+}
+
 function editable(s: State, st: Editable, wf: Workflow): Raw {
   const experimental = !!s.device && isExperimentalMcu(s.device.mcu);
   const ed = lightEditor(st, s.favourites);
@@ -499,6 +519,7 @@ function editable(s: State, st: Editable, wf: Workflow): Raw {
     : html`This build's layout carries no build facts, so its settings are shown as raw numbers with the firmware's own names, checked only against their type.`;
   return html`<p>Firmware <strong>${st.entry.modelNumber} ${st.entry.name}</strong> from release ${st.release}. ${meaning}</p>
     ${st.saved ? '' : html`<p class="caution">No settings have been saved on this light yet: it runs on the defaults of its firmware, shown below. Writing saves all of them.</p>`}
+    ${st.evidence === 'defaults' ? html`<p class="caution"><span class="tag">experimental</span> This light's firmware was ${byDefaults(st)}. Its settings struct and defaults equal that build's, so the values below should land on the right bytes, but names of strobes or channel modes may differ. Keep your backup.</p>` : ''}
     ${experimental ? html`<p class="caution"><span class="tag">experimental</span> Writing settings on ${s.device!.mcu} with this page has not yet been confirmed on many lights. Keep your backup.</p>` : ''}
     ${top}
     ${settingsTable(ed)}

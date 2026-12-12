@@ -65,6 +65,7 @@ describe('portable settings (add-favourite-settings 2.1)', () => {
     expect(new Set(non)).toEqual(new Set([
       'therm_cal_offset', 'voltage_correction', 'jump_start_level',
       'aw2016_level_lo', 'aw2016_level_hi', 'aw2016_level_on', 'aw2016_level_povd',
+      'rgb_led_off_mode', 'rgb_led_lockout_mode', 'indicator_led_mode',
     ]));
     const raw = Object.entries(SEMANTICS).filter(([, m]) => m.kind.kind === 'raw').map(([n]) => n);
     expect(raw.every((n) => !isPortable(n))).toBe(true);

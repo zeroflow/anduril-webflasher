@@ -25,13 +25,22 @@ export async function getJson<T>(url: string): Promise<T> {
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
 /** Release directory, relative to the site root. */
-export const releaseDir = (m: ReleaseManifest) => `releases/${encodeURIComponent(m.tag)}`;
+export const releaseDir = (m: Pick<ReleaseManifest, 'tag'>) => `releases/${encodeURIComponent(m.tag)}`;
 export const hexUrl = (m: ReleaseManifest, file: string, base = PAGE_BASE) =>
   catalogUrl(base, `${releaseDir(m)}/hex/${encodeURIComponent(file)}`);
 export const readmeUrl = (m: ReleaseManifest, readme: string, base = PAGE_BASE) =>
   catalogUrl(base, `${releaseDir(m)}/${encodePath(readme)}`);
 
 export const loadIndex = (base = PAGE_BASE) => getJson<ReleaseIndex>(catalogUrl(base, 'releases.json'));
+
+/** `layout-releases.json` (add-defaults-match D3); a catalog without one (HTTP 404) has no layout-only releases. */
+export async function loadLayoutIndex(base = PAGE_BASE): Promise<ReleaseIndex> {
+  const url = catalogUrl(base, 'layout-releases.json');
+  const res = await fetch(url, { cache: 'no-cache' });
+  if (res.status === 404) return { schema: 1, releases: [] };
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return (await res.json()) as ReleaseIndex;
+}
 /** `path` as the index gives it: relative to the site root. */
 export const loadManifest = (path: string, base = PAGE_BASE) => getJson<ReleaseManifest>(catalogUrl(base, path));
 
@@ -48,7 +57,7 @@ export async function loadHexImage(entry: ManifestEntry, m: ReleaseManifest, bas
 }
 
 /** Layout of a catalog entry (add-eeprom-editor D3); `path` is relative to the release directory. */
-export const loadLayout = (m: ReleaseManifest, path: string, base = PAGE_BASE) =>
+export const loadLayout = (m: Pick<ReleaseManifest, 'tag'>, path: string, base = PAGE_BASE) =>
   getJson<EepromLayout>(catalogUrl(base, `${releaseDir(m)}/${encodePath(path)}`));
 
 /** The catalog below `base` as the build matcher reads it, with manifests cached per path. */
@@ -56,6 +65,7 @@ export function catalogSource(base: string): CatalogSource {
   const manifests = new Map<string, Promise<ReleaseManifest>>();
   return {
     index: () => loadIndex(base),
+    layoutIndex: () => loadLayoutIndex(base),
     manifest: (path) => {
       let m = manifests.get(path);
       if (!m) manifests.set(path, (m = loadManifest(path, base)));

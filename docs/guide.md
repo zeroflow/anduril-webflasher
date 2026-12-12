@@ -68,6 +68,25 @@ readable label with the firmware's own name below it (for example "Ceiling, smoo
 150", "50 °C", "low, red") and a control for the new value. If the light never saved its
 settings, it runs on its firmware's defaults: the page shows those and says so.
 
+**Which lights can be edited.** The page ties a light's firmware to a settings layout in one of
+two ways:
+
+- **Identical build.** The flash equals a release hex the page knows, and that release was
+  rebuilt byte for byte. This is the normal case for lights flashed with a current release.
+- **Matched by default values.** The flash is no release hex the page knows (for example the
+  manufacturer's firmware, or an older release), but the default settings of a known build of
+  the same model number and MCU occur exactly once in it. Then that build's settings struct is
+  in the firmware, and the page uses its layout. The section names the build and release it
+  matched and is marked **experimental**: the bytes should land in the right place, but names of
+  strobes or channel modes can differ from the firmware's. Keep the backup.
+
+For a light matched by default values the page writes only when the EEPROM fits the layout:
+the Anduril marker is at the layout's start and every saved value is within what its setting
+allows, or the EEPROM is still blank (never saved). Otherwise the settings are **read-only**,
+with the reason: either *the settings are not where this layout puts them* (the EEPROM holds
+data, but not the marker at the layout's start, as in firmware that moves its settings), or
+the out-of-range settings are named (shown by name, with the EEPROM bytes and the issue link).
+
 **Related settings as tables.** Settings that belong to the same things are shown as one
 table instead of many rows. The firmware's names are in the column headers, with the row as
 the index (`ramp_ceils[…]`: the smooth ramp's ceiling is `ramp_ceils[0]`); hovering a cell shows
@@ -147,10 +166,11 @@ differs or the connection is lost, the page names the first differing setting an
 to reconnect; the backup from before the write still holds the old settings. If it is not
 kept in this browser, save it as a ZIP before reconnecting.
 
-**Read-only lights.** When the flash is not exactly a release hex the page knows (most
-lights from the factory, your own builds, older releases whose build could not be
-reproduced), the page cannot know where each setting sits in EEPROM, and a value could land
-on the wrong byte. It then shows the raw EEPROM read-only, says why, and offers **Report
+**Read-only lights.** When the flash is not a release hex the page knows and no known build's
+default values are found in it (vendor firmware with its own settings, your own builds), or
+the default values of several builds with different layouts are found, the page cannot know
+where each setting sits in EEPROM, and a value could land on the wrong byte. It then shows the
+raw EEPROM read-only, says why, and offers **Report
 this build on GitHub**. The link opens GitHub's issue form with the MCU, model number,
 version string, the flash checksum and the EEPROM bytes filled in; nothing is sent until you
 submit it there. Locked and empty lights show no settings.

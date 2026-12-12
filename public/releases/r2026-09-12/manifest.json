@@ -34,7 +34,7 @@
       "embeddedModelNumber": "0461",
       "verified": true,
       "sha256": "976812858484bc4e2accf72330afe3faba93e56efa72008ed79f0bf1f730a9df",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/fireflies-lume-x1-attiny1616.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.fireflies-lume-x1-avr32dd20-32w.hex",
@@ -47,7 +47,7 @@
       "embeddedModelNumber": "0463",
       "verified": true,
       "sha256": "8a19c899e202af85004d0df82f00c9595891251e9e0b79ee63100c8e801caf42",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/fireflies-lume-x1-avr32dd20-32w.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.fireflies-lume-x1-avr32dd20.hex",
@@ -60,7 +60,7 @@
       "embeddedModelNumber": "0462",
       "verified": true,
       "sha256": "b2a37d560cf2605ca57161dc38c5d333067e368ce07fe5098f4543298a8b8a92",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/fireflies-lume-x1-avr32dd20.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.fireflies-lume1-6af.hex",
@@ -73,7 +73,7 @@
       "embeddedModelNumber": "0451",
       "verified": true,
       "sha256": "05da941b85520c9d644ba1372858c393d4b903a8ce8f1da83ebeb323abc63b9e",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/fireflies-lume1-6af.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.fireflies-pl47-219.hex",
@@ -177,7 +177,7 @@
       "embeddedModelNumber": "1618",
       "verified": true,
       "sha256": "678b80fce6ec84495d0226edb19a41fb2872fbd6506b1b12179ef26d85d07f55",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/gchart-fet1-t1616.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.hank-dm1.12.hex",
@@ -337,7 +337,7 @@
       "verified": true,
       "sha256": "63753bab3c02740e8baa666dffa7c530c91fc837bd43c4b4f3a4f0090bf2db8b",
       "readme": "readme/readme.hank-emisar-d3aa.md",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/hank-emisar-d3aa.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.hank-emisar-d4-219.hex",
@@ -481,7 +481,7 @@
       "verified": true,
       "sha256": "19c264ea0cb1bb8dd1237eeb802aa4d7ed32c8f7c2bab4f97d2781cc43e4ebed",
       "readme": "readme/readme.hank-kr1aa.md",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/hank-kr1aa.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.hank-lume-x1-c.hex",
@@ -495,7 +495,7 @@
       "verified": true,
       "sha256": "3742534dddf983c9cc31ab8e72c5eaf552e5d1fbcbe7d87b15db57ff3a508e7c",
       "readme": "readme/readme.hank-lume-x1-c.md",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/hank-lume-x1-c.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.hank-lume-x1.hex",
@@ -509,7 +509,7 @@
       "verified": true,
       "sha256": "dc4aca4010ce3d3b3238ed2ec5d7bc500287372543215a19026c76d4a597d47e",
       "readme": "readme/readme.hank-lume-x1.md",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/hank-lume-x1.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.hank-noctigon-dm11-boost.hex",
@@ -874,7 +874,7 @@
       "embeddedModelNumber": "0622",
       "verified": true,
       "sha256": "e786ee3119fa6a0e8b249f813fb55f8bd5f096d81cf7a434f06e316188da55eb",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/sofirn-blf-lt1-t1616.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.sofirn-blf-lt1.hex",
@@ -900,7 +900,7 @@
       "embeddedModelNumber": "0613",
       "verified": true,
       "sha256": "9ff2c06caff6709c337a2ec7dab220a8bea8d53ccf7043977076b624dcf9a40a",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/sofirn-blf-q8-t1616.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.sofirn-blf-q8.hex",
@@ -926,7 +926,7 @@
       "embeddedModelNumber": "0623",
       "verified": true,
       "sha256": "e00cb67ebbff07d555b0b216f5c165c45fce14fbe24a9b94b4289459897ef944",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/sofirn-lt1s-pro.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.sofirn-sc21-pro.hex",
@@ -939,7 +939,7 @@
       "embeddedModelNumber": "0632",
       "verified": true,
       "sha256": "c4eec387f9ee3c736b310c1e77e655d40309c37531a467f8d377c13e50e29bc5",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/sofirn-sc21-pro.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.sofirn-sp10-pro.hex",
@@ -952,7 +952,7 @@
       "embeddedModelNumber": "0631",
       "verified": true,
       "sha256": "e8c056971c959865b6cfd1ec992524c388f6e1703825b2e6c64b5c9daa9ae659",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/sofirn-sp10-pro.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.sofirn-sp36-t1616.hex",
@@ -965,7 +965,7 @@
       "embeddedModelNumber": "0614",
       "verified": true,
       "sha256": "b1b3fc7398045cae00c5c54f074bd5b6f8334bc46419477cafc859d7a5e568db",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/sofirn-sp36-t1616.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.sofirn-sp36.hex",
@@ -991,7 +991,7 @@
       "embeddedModelNumber": "1632dd20",
       "verified": true,
       "sha256": "90ea6e97408829a36f1664ec5a735bc00b32062c6664f658fddcaa3fee6fdf9d",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/thefreeman-avr32dd20-devkit.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.thefreeman-boost-fwaa-mp3432-hdr-dac-rgb.hex",
@@ -1004,7 +1004,7 @@
       "embeddedModelNumber": "1632",
       "verified": true,
       "sha256": "d739b6ba90591380f4043a705bc6508b888c3921f3676934cb97db0a80fadeaa",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/thefreeman-boost-fwaa-mp3432-hdr-dac-rgb.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.thefreeman-boost21-mp3431-hdr-dac-argb.hex",
@@ -1017,7 +1017,7 @@
       "embeddedModelNumber": "1631",
       "verified": true,
       "sha256": "85bbce87d4a97b9c4293129213e388c20561cf5c93a80c856f5bbf6f8e288c74",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/thefreeman-boost21-mp3431-hdr-dac-argb.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.thefreeman-lin16dac.hex",
@@ -1030,7 +1030,7 @@
       "embeddedModelNumber": "1630",
       "verified": true,
       "sha256": "9c2e3ba36822f46a0d44a0d3a66f01fd12d0583d6248b1fd52ce8fb46febddc3",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/thefreeman-lin16dac.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-fc13.hex",
@@ -1045,7 +1045,7 @@
       "sha256": "6e238b080a2eac7893acbd6e7212688a93ca422c8fd3ccb4662e3ab8e1e32655",
       "readme": "readme/readme.wurkkos-fc13.md",
       "note": "(may ship with 0715) (also, TS30S Pro)",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-fc13.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-ts10-rgbaux-lowfet.hex",
@@ -1059,7 +1059,7 @@
       "verified": true,
       "sha256": "1a294c3b48025c42d0f7d8fdd6319b1e9be0b8b2b744a8b918da37eec2818e4b",
       "readme": "readme/readme.wurkkos-ts10-rgbaux-lowfet.md",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-ts10-rgbaux-lowfet.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-ts10-rgbaux.hex",
@@ -1072,7 +1072,7 @@
       "embeddedModelNumber": "0713",
       "verified": true,
       "sha256": "38d85bbba6071f434a281e6953c9e467ea3fae297a55ca6020adcf0ada2de16b",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-ts10-rgbaux.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-ts10.hex",
@@ -1085,7 +1085,7 @@
       "embeddedModelNumber": "0714",
       "verified": true,
       "sha256": "c2c852238cf67b2198b3e27cf2b2134bc1bb1a2893512bffe2a534504d75f14f",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-ts10.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-ts11.hex",
@@ -1100,7 +1100,7 @@
       "sha256": "0e871cd9d7166949f66db83269653c7b53c86aae783f04d6dfeb32d4e5f41221",
       "readme": "readme/readme.wurkkos-ts11.md",
       "note": "(may ship with 0715)",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-ts11.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-ts25.hex",
@@ -1115,7 +1115,7 @@
       "sha256": "b837f9258c25687a9cda8b38d8a984b788b1655e89fccfa3a225beb10db2a076",
       "readme": "readme/readme.wurkkos-ts25.md",
       "note": "(may need 0716 / 0717 on some models)",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-ts25.json"
     },
     {
       "file": "anduril.r2026-09-12-1-g66a469d.wurkkos-ts26.hex",
@@ -1128,7 +1128,7 @@
       "embeddedModelNumber": "0721",
       "verified": true,
       "sha256": "04b46ced110ecf41ac41eb27ed0f34816219b528f415fbe36cbb8f3143bee7fc",
-      "layoutNote": "no layout: build differs from the published hex"
+      "layout": "layouts/wurkkos-ts26.json"
     }
   ],
   "modelsWithoutHex": [

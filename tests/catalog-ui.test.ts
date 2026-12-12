@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { catalogRows, entryStatus, filterRows, statusText } from '../src/ui/catalog-model';
 import { sortReleasesNewestFirst, type ManifestEntry, type ReleaseManifest } from '../src/lib/manifest';
 import { blinkCounts } from '../src/ui/blink';
+import { catalogSource, loadIndex } from '../src/lib/catalog-source';
 
 const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'public/releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
 const rows = catalogRows(manifest);
@@ -109,5 +110,28 @@ describe('Version Check blinks', () => {
   it('maps digits, zero and hex letters', () => {
     expect(blinkCounts('0453')).toEqual([0, 4, 5, 3]);
     expect(blinkCounts('1632dd20')).toEqual([1, 6, 3, 2, 13, 13, 2, 0]);
+  });
+});
+
+describe('layout-only releases are never listed (add-defaults-match 3.4)', () => {
+  const base = 'https://catalog.example/';
+  const LAYOUT_ONLY = { schema: 1, releases: [{ tag: 'r2025-07-07', releaseDate: '2025-07-07', hexCount: 77, manifest: 'releases/r2025-07-07/manifest.json' }] };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('page and widget read the release list from releases.json only', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      if (url === `${base}layout-releases.json`) return new Response(JSON.stringify(LAYOUT_ONLY));
+      if (url === `${base}releases.json`) return new Response(readFileSync(join(__dirname, '..', 'public', 'releases.json')));
+      return new Response('', { status: 404 });
+    });
+    const page = await loadIndex(base);
+    const widget = await catalogSource(base).index();
+    for (const index of [page, widget]) {
+      expect(index.releases.length).toBeGreaterThan(0);
+      expect(index.releases.map((r) => r.tag)).not.toContain('r2025-07-07');
+    }
+    expect(urls).not.toContain(`${base}layout-releases.json`);
   });
 });

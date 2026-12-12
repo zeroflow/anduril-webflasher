@@ -113,3 +113,18 @@ export function releaseDate(tag: string): string | null {
   const m = /^r?(\d{4}-\d{2}-\d{2})/.exec(tag);
   return m ? m[1] : null;
 }
+
+/**
+ * Model number and build date of a version string as `extractVersion` reports it: the dotted
+ * form (`0453.2026-10-26`, `1632==20.2026-10-26`, `0452.2025-07-07+158#1`) or the legacy form
+ * (`202112130113`). Null for anything else (add-defaults-match D4).
+ */
+export function parseVersionString(raw: string): { modelNumber: string; buildDate: string } | null {
+  const dotted = new RegExp(`^([0-9][${MODEL_CHARS}]{3,7})\\.(\\d{4}-\\d{2}-\\d{2})(\\+\\d+#\\d+)?$`).exec(raw);
+  if (dotted) return { modelNumber: decodeModelNumber(dotted[1]), buildDate: dotted[2] };
+  const legacy = /^(\d{4})(\d{2})(\d{2})(\d{4})$/.exec(raw);
+  if (legacy && isValidDate(+legacy[1], +legacy[2], +legacy[3])) {
+    return { modelNumber: legacy[4], buildDate: `${legacy[1]}-${legacy[2]}-${legacy[3]}` };
+  }
+  return null;
+}

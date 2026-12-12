@@ -67,6 +67,7 @@ export class AndurilLightElement extends HTMLElement {
     this.shadow = this.attachShadow({ mode: 'open' });
     const delegating: CatalogSource = {
       index: () => this.catalog().index(),
+      layoutIndex: () => this.catalog().layoutIndex(),
       manifest: (p) => this.catalog().manifest(p),
       hexImage: (e, m) => this.catalog().hexImage(e, m),
       layout: (m, p) => this.catalog().layout(m, p),

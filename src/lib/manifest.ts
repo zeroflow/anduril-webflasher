@@ -85,6 +85,19 @@ export interface EepromLayout {
   combined?: true;
   /** Combined layout only: the number of builds it combines. */
   builds?: number;
+  /**
+   * How the layout was tied to its hex (add-defaults-match D1): `identical` when the build
+   * reproduces the published hex, `defaults` when only the build's defaults occur once in it.
+   * Missing on layouts written before; read it with `layoutEvidence`.
+   */
+  evidence?: LayoutEvidence;
+}
+
+export type LayoutEvidence = 'identical' | 'defaults';
+
+/** A layout's evidence level; layouts without the field were written under the identical rule. */
+export function layoutEvidence(l: Pick<EepromLayout, 'evidence'>): LayoutEvidence {
+  return l.evidence ?? 'identical';
 }
 
 export interface UnmatchedHex {
@@ -119,7 +132,23 @@ export interface ReleaseManifest {
   settingsCombined?: string;
   modelsWithoutHex: ModelWithoutHex[];
   hexWithoutModel: UnmatchedHex[];
+  /** Never set on a full release; see `LayoutOnlyManifest`. */
+  layoutOnly?: undefined;
 }
+
+/** Entry of a layout-only release: no hex file, checksum or readme is kept (add-defaults-match D3). */
+export type LayoutOnlyEntry = Omit<ManifestEntry, 'file' | 'sha256' | 'readme'>;
+
+/**
+ * Manifest of a layout-only release (add-defaults-match D3): an older release kept for its
+ * layouts only, listed in `layout-releases.json`, never offered for flashing.
+ */
+export interface LayoutOnlyManifest extends Omit<ReleaseManifest, 'entries' | 'layoutOnly'> {
+  layoutOnly: true;
+  entries: LayoutOnlyEntry[];
+}
+
+export type AnyReleaseManifest = ReleaseManifest | LayoutOnlyManifest;
 
 export interface ReleaseIndexEntry {
   tag: string;

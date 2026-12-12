@@ -1,5 +1,5 @@
 /** Catalog from `public/` and fake lights running catalog builds, for the core session and widget tests. */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CatalogSource } from '../src/lib/build-match';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
@@ -14,6 +14,7 @@ const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) a
 
 export const catalog: CatalogSource = {
   index: async () => json<ReleaseIndex>('releases.json'),
+  layoutIndex: async () => (existsSync(join(ROOT, 'layout-releases.json')) ? json<ReleaseIndex>('layout-releases.json') : { schema: 1, releases: [] }),
   manifest: async (p) => json<ReleaseManifest>(p),
   hexImage: async (e, m) => parseIntelHex(readFileSync(join(ROOT, 'releases', m.tag, 'hex', e.file), 'utf8')).data,
   layout: async (m, p) => json<EepromLayout>(`releases/${m.tag}/${p}`),

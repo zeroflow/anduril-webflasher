@@ -11,9 +11,10 @@
  * hold no matter what the UI does.
  */
 import type { Mcu } from '../lib/mcu';
-import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
+import type { EepromLayout, LayoutEvidence, LayoutOnlyEntry, ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { matchBuild, type CatalogSource } from '../lib/build-match';
 import { decode, diff, type Change, type Values } from '../lib/settings';
+import { writeCheck, writeCheckText } from '../lib/write-check';
 import { writeSettingsBlock } from '../core/settings-write';
 import {
   describeChange, elementInfo, favouriteLabel, favouriteValueText, findFavourite, fromFavourite, toFavourite, validate, valueOf,
@@ -148,8 +149,11 @@ export type SettingsState =
   | { kind: 'checking' }
   | {
     kind: 'editable';
-    entry: ManifestEntry;
+    /** A layout-only entry (no hex) when matched by defaults from a layout-only release (add-defaults-match). */
+    entry: ManifestEntry | LayoutOnlyEntry;
     release: string;
+    /** How the build was matched (add-defaults-match D4): `defaults` carries the experimental notice. */
+    evidence: LayoutEvidence;
     layout: EepromLayout;
     /** The light's EEPROM as last read or written in this session. */
     eeprom: Uint8Array;
@@ -163,7 +167,15 @@ export type SettingsState =
     /** What the last "apply favourites" did (add-favourite-settings D6); null before. */
     applied?: ApplyReport | null;
   }
-  | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout'; eeprom: Uint8Array; issueUrl: string }
+  /**
+   * Matched by default values, but the EEPROM does not fit the layout (add-defaults-match D6): the
+   * settings are shown by name (when saved), read-only, with the reason and the issue link.
+   */
+  | {
+    kind: 'blocked'; entry: ManifestEntry | LayoutOnlyEntry; release: string; layout: EepromLayout; eeprom: Uint8Array;
+    saved: boolean; current: Values; why: string; issueUrl: string;
+  }
+  | { kind: 'unknown'; reason: 'no-version' | 'no-match' | 'no-layout' | 'ambiguous'; eeprom: Uint8Array; issueUrl: string }
   | { kind: 'error'; message: string };
 
 export interface State {
@@ -572,22 +584,29 @@ export class Workflow {
     const eeprom = src.eeprom.slice();
     let settings: SettingsState | null;
     try {
-      const m = await matchBuild({ flash: src.flash, versionString: src.versionString }, this.deps.catalog);
-      if (m.kind === 'matched') {
+      const m = await matchBuild({ flash: src.flash, versionString: src.versionString, mcu: device.mcu }, this.deps.catalog);
+      const issueUrl = () => unknownBuildIssueUrl({
+        mcu: device.mcu, modelNumber: backup.modelNumber, versionString: backup.versionString,
+        flashSha256: backup.sections.flash.sha256, eeprom, pageVersion: typeof __PAGE_VERSION__ === 'string' ? __PAGE_VERSION__ : 'dev',
+      });
+      const fits = m.kind === 'matched' ? writeCheck(m.layout, eeprom, m.evidence) : null;
+      if (m.kind === 'matched' && fits && !fits.writable) {
         const { saved, values } = decode(m.layout, eeprom);
         settings = {
-          kind: 'editable', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
+          kind: 'blocked', entry: m.entry, release: m.manifest.tag, layout: m.layout, eeprom, saved, current: values,
+          why: writeCheckText(fits), issueUrl: issueUrl(),
+        };
+      } else if (m.kind === 'matched') {
+        const { saved, values } = decode(m.layout, eeprom);
+        settings = {
+          kind: 'editable', entry: m.entry, release: m.manifest.tag, evidence: m.evidence, layout: m.layout, eeprom, saved, current: values,
           inputs: values.map((v) => v.map(String)), confirming: null,
         };
       } else if (afterFlash) {
         // The read-only view with the issue link is for the build the light came with.
         settings = null;
       } else {
-        const issueUrl = unknownBuildIssueUrl({
-          mcu: device.mcu, modelNumber: backup.modelNumber, versionString: backup.versionString,
-          flashSha256: backup.sections.flash.sha256, eeprom, pageVersion: typeof __PAGE_VERSION__ === 'string' ? __PAGE_VERSION__ : 'dev',
-        });
-        settings = { kind: 'unknown', reason: m.reason, eeprom, issueUrl };
+        settings = { kind: 'unknown', reason: m.reason, eeprom, issueUrl: issueUrl() };
       }
     } catch (e) {
       settings = { kind: 'error', message: `The firmware catalog could not be checked (${(e as Error).message}).` };

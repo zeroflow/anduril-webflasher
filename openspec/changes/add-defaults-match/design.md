@@ -113,6 +113,11 @@ targets, and the fingerprint is enough to name them.
 resort as the enumeration whose enumerators start with `CM_`. Names and values are stored as
 before. The other facts keep their lookup; r2025-07-07 shows whether they need the same treatment.
 
+*Result (2026-12-12, task 2.2):* r2025-07-07 declares `enum CHANNEL_MODES` in 27 hwdef files and
+`enum channel_modes_e` in 8. With the tag lookup extended, all 77 targets build and the extractor
+gives a layout with facts for all 77 (39 before); no `noLayout` reason is left, so no other fact
+lookup needed changing. r2026-10-26 `hank-emisar-2ch-fet` facts are unchanged.
+
 ## Risks / Trade-offs
 
 - [Same struct and defaults, different build facts, for example another strobe order] → Bytes are

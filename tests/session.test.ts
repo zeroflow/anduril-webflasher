@@ -8,6 +8,7 @@ import type { CatalogSource } from '../src/lib/build-match';
 import { toIntelHex } from '../src/lib/ihex';
 import { readBackupZip } from '../src/lib/backup';
 import { backupReads, catalog, eepromOf, hexOf, layoutOf, lightOf } from './session-helpers';
+import { unmatchedFlash, vendorFlash } from './helpers';
 
 const NEW = 'r2026-10-26';
 const OLD = 'r2026-09-12';
@@ -104,8 +105,7 @@ describe('core session: connect and read (2.2)', () => {
   });
 
   it('reads an unknown build with a null layout and the version string facts', async () => {
-    const flash = hexOf(NEW, 'hank-lume-x1').slice();
-    flash[0x2000] ^= 1;
+    const flash = unmatchedFlash(hexOf(NEW, 'hank-lume-x1'));
     const { s, handed } = session([new FakeProgrammer({ mcu: 'avr32dd20', flash, eeprom: eepromOf('avr32dd20', LUME) })]);
     const r = await s.read();
     expect(r).toMatchObject({ model: '0281', build: '2026-10-26', name: null, layout: null });
@@ -324,8 +324,7 @@ describe('core session: write (2.5)', () => {
   });
 
   it('refuses an unknown build on the light after handing over its backup', async () => {
-    const flash = hexOf(NEW, 'hank-lume-x1').slice();
-    flash[0x2000] ^= 1;
+    const flash = unmatchedFlash(hexOf(NEW, 'hank-lume-x1'));
     const { s, handed } = session([new FakeProgrammer({ mcu: 'avr32dd20', flash, eeprom: eepromOf('avr32dd20', LUME) })]);
     const e = await rejection(s.write({ eeprom: new Uint8Array(256), madeFor }));
     expect(e.code).toBe('unknown-build');
@@ -468,9 +467,10 @@ describe('core session: write (2.5)', () => {
   });
 });
 
-// the 0461 r2026-09-12 entry has no layout: its build differs from the published hex
-it('has no 0461 layout in r2026-09-12 (why the tests use 0113 across releases)', () => {
-  expect(() => layoutOf(OLD, 'fireflies-lume-x1-attiny1616')).toThrow();
+// the 0461 r2026-09-12 build differs from the published hex: its layout is a defaults match only
+it('has only a defaults-match 0461 layout in r2026-09-12 (why the tests use 0113 across releases)', () => {
+  expect(layoutOf(OLD, 'fireflies-lume-x1-attiny1616').evidence).toBe('defaults');
+  expect(layoutOf(OLD, 'hank-emisar-d4v2').evidence).toBe('identical');
 });
 
 const madeFor = { model: '0281', build: '2026-10-26' };
@@ -486,6 +486,7 @@ function brokenCatalog(fail: (what: 'index' | 'manifest' | 'hex' | 'layout') => 
   const down = () => Promise.reject(new Error('HTTP 503'));
   return {
     index: () => (fail('index') ? down() : catalog.index()),
+    layoutIndex: () => (fail('index') ? down() : catalog.layoutIndex()),
     manifest: (p) => (fail('manifest') ? down() : catalog.manifest(p)),
     hexImage: (e, m) => (fail('hex') ? down() : catalog.hexImage(e, m)),
     layout: (m, p) => (fail('layout') ? down() : catalog.layout(m, p)),
@@ -661,5 +662,43 @@ describe('review follow-up: session robustness (6.4)', () => {
     await w;
     expect(seen[0].done).toBe(0);
     expect(seen.at(-1)!.done).toBe(seen.at(-1)!.total);
+  });
+});
+
+describe('core session: build matched by defaults (add-defaults-match 4.3)', () => {
+  const vendor = () => vendorFlash(hexOf(NEW, 'hank-lume-x1'));
+
+  it('reads a vendor-like light with evidence defaults and the layout', async () => {
+    const { s } = session([new FakeProgrammer({ mcu: 'avr32dd20', flash: vendor(), eeprom: eepromOf('avr32dd20', LUME) })]);
+    const r = await s.read();
+    expect(r).toMatchObject({ model: '0281', build: '2025-11-02', name: 'hank-lume-x1', evidence: 'defaults' });
+    expect(r.layout).not.toBeNull();
+    expect(s.state.match).toMatchObject({ kind: 'matched', evidence: 'defaults', manifest: { tag: 'r2026-10-26' } });
+  });
+
+  it('an identical light reads with evidence identical', async () => {
+    const { s } = session([lightOf(NEW, 'hank-lume-x1')]);
+    expect((await s.read()).evidence).toBe('identical');
+  });
+
+  it('refuses to write when a saved value is out of range', async () => {
+    const at = LUME.fields.find((f) => f.name === 'ramp_style')!.offset;
+    const fake = new FakeProgrammer({ mcu: 'avr32dd20', flash: vendor(), eeprom: eepromOf('avr32dd20', LUME, (st) => { st[at] = 7; }) });
+    const { s } = session([fake]);
+    const e = await rejection(s.write({ eeprom: fake.region('eeprom'), madeFor: { model: '0281', build: '2025-11-02' } }));
+    expect(e.code).toBe('unknown-build');
+    expect(e.message).toContain('ramp_style');
+    expect(fake.eepromWrites).toEqual([]);
+  });
+
+  it('writes an image made for the light\'s own vendor build', async () => {
+    const at = LUME.fields.find((f) => f.name === 'ramp_style')!.offset;
+    const fake = new FakeProgrammer({ mcu: 'avr32dd20', flash: vendor(), eeprom: eepromOf('avr32dd20', LUME) });
+    const { s } = session([fake]);
+    const img = eepromOf('avr32dd20', LUME, (st) => { st[at] = st[at] ? 0 : 1; });
+    const p = s.write({ eeprom: img, madeFor: { model: '0281', build: '2025-11-02' } });
+    await vi.waitFor(() => expect(s.state.phase.name).toBe('confirming'));
+    s.confirm();
+    expect((await p).changes.map((c) => c.field)).toEqual(['ramp_style']);
   });
 });

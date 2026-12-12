@@ -11,6 +11,7 @@ import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from 
 import type { CatalogSource } from '../src/lib/build-match';
 import { defaultsOf } from '../src/lib/settings';
 import { levelX } from '../src/ui/ramp-axis';
+import { unmatchedFlash, vendorFlash } from './helpers';
 
 const ROOT = join(__dirname, '..', 'public');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'releases/r2026-10-26/manifest.json'), 'utf8')) as ReleaseManifest;
@@ -326,6 +327,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
   const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
   const catalog: CatalogSource = {
     index: async () => json<ReleaseIndex>('releases.json'),
+    layoutIndex: async () => ({ schema: 1, releases: [] }),
     manifest: async (p) => json<ReleaseManifest>(p),
     hexImage: async (e, m) => parseIntelHex(readFileSync(join(ROOT, 'releases', m.tag, 'hex', e.file), 'utf8')).data,
     layout: async (m, p) => json<EepromLayout>(`releases/${m.tag}/${p}`),
@@ -435,8 +437,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
   });
 
   it('shows an unknown build read-only with the reason, the issue link and the EEPROM dump', async () => {
-    const flash = hexOf(LUME).slice();
-    flash[0x2000] ^= 1;
+    const flash = unmatchedFlash(hexOf(LUME));
     const t = await light({ flash, eeprom: saved() });
     const out = t.out();
     expect(out).toContain('cannot be edited here: the page does not know its firmware build');
@@ -794,6 +795,36 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(asked).not.toContain('#settings-details .confirm');
   });
 
+  describe('matched by default values (add-defaults-match 5.2)', () => {
+    const at = (name: string) => 1 + layout.fields.find((f) => f.name === name)!.offset;
+
+    it('writable: experimental notice naming entry, release and the match by default values', async () => {
+      const t = await light({ flash: vendorFlash(hexOf(LUME)), eeprom: saved() });
+      const out = t.out();
+      expect(out).toMatch(/<span class="tag">experimental<\/span> This light's firmware was matched by default values, not by an identical build: <strong>0281 hank-lume-x1<\/strong> from release r2026-10-26/);
+      expect(out).toContain('data-action="review-settings"');
+    });
+
+    it('blocked: settings by name, read-only, with the reason and the issue link', async () => {
+      const e = saved();
+      e[at('ramp_style')] = 7;
+      const t = await light({ flash: vendorFlash(hexOf(LUME)), eeprom: e });
+      const out = t.out();
+      expect(out).toContain('The settings of this light cannot be written here.');
+      expect(out).toContain('ramp_style');
+      expect(out).toContain('Report this build on GitHub');
+      expect(out).toContain('<code>ramp_style</code>');
+      expect(out).not.toContain('data-action="review-settings"');
+      const section = out.slice(out.indexOf('id="settings-details"'), out.indexOf('</details>', out.indexOf('id="settings-details"')));
+      expect(section).not.toMatch(/<input|<select|<textarea/);
+    });
+
+    it('an identical match shows no such notice', async () => {
+      const t = await light({ flash: hexOf(LUME), eeprom: saved() });
+      expect(t.out()).not.toContain('matched by default values');
+    });
+  });
+
   describe('after a verified flash (add-settings-after-flash 2.1, 2.2)', () => {
     const oldManifest = json<ReleaseManifest>('releases/r2026-09-12/manifest.json');
     const oldLume = () => {
@@ -803,7 +834,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
 
     it('shows the new build\'s editor open below the result, with no settings saved yet', async () => {
       const t = await light({ flash: oldLume(), eeprom: saved() });
-      expect(t.out()).not.toContain('Firmware <strong>');
+      expect(t.out()).toContain('from release r2026-09-12');
       await t.wf.flash();
       const out = t.out();
       expect(out).toContain('Done: flashed and verified');
@@ -815,8 +846,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     });
 
     it('shows no editor after restoring an unmatched image, and says to reconnect', async () => {
-      const flash = hexOf(LUME).slice();
-      flash[0x2000] ^= 1;
+      const flash = unmatchedFlash(hexOf(LUME));
       const t = await light({ flash, eeprom: saved() });
       expect(t.out()).toContain('settings-details');
       await t.wf.restoreSessionBackup();

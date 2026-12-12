@@ -86,7 +86,8 @@ def config_struct(elf):
 # Enums are found by a unique enumerator, because the strobe and aux enums are anonymous.
 FACT_ENUMS = {
     # fact: (how the enum is recognised, enumerator dropped from the list)
-    'channelModes': ('tag', 'channel_modes_e', 'NUM_CHANNEL_MODES'),
+    # by tag; older sources (r2025-07-07) spell it `enum CHANNEL_MODES` (add-defaults-match D9)
+    'channelModes': ('tag', ('channel_modes_e', 'CHANNEL_MODES'), 'NUM_CHANNEL_MODES'),
     'strobeModes': ('member', 'strobe_mode_END', 'strobe_mode_END'),
     'auxPatterns': ('member', 'aux_num_modes_e', 'aux_num_modes_e'),
     'auxColours': ('member', 'aux_rgb_num_colors_e', 'aux_rgb_num_colors_e'),
@@ -132,9 +133,16 @@ def enumerators(die):
             for e in die.iter_children() if e.tag == 'DW_TAG_enumerator']
 
 
+def channel_modes_by_enumerators(items):
+    """Last resort for channel modes (D9): an enum whose enumerators all start with CM_."""
+    names = [i['name'] for i in items if i['name'] != 'NUM_CHANNEL_MODES']
+    return bool(names) and all(n.startswith('CM_') for n in names)
+
+
 def build_facts(elf, field_names):
     ramp_size = None
     found = {}
+    cm_fallback = None
     for cu in elf.get_dwarf_info().iter_CUs():
         for die in cu.iter_DIEs():
             if die.tag == 'DW_TAG_variable' and name_of(die) == 'pwm1_levels' and ramp_size is None:
@@ -143,9 +151,13 @@ def build_facts(elf, field_names):
                 items = enumerators(die)
                 names = {i['name'] for i in items}
                 for fact, (how, key, drop) in FACT_ENUMS.items():
-                    hit = name_of(die) == key if how == 'tag' else key in names
+                    hit = name_of(die) in key if how == 'tag' else key in names
                     if hit and fact not in found:
                         found[fact] = [i for i in items if i['name'] != drop]
+                if cm_fallback is None and channel_modes_by_enumerators(items):
+                    cm_fallback = [i for i in items if i['name'] != 'NUM_CHANNEL_MODES']
+    if 'channelModes' not in found and cm_fallback:
+        found['channelModes'] = cm_fallback
     if not ramp_size:
         raise NoLayout('ramp size not found (no array pwm1_levels in the debug info)')
     facts = {'rampSize': ramp_size}

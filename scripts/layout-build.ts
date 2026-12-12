@@ -13,6 +13,7 @@ import { MEMORY_MAPS } from '../src/workflow/memory-map';
 import { isIspMcu, isUpdiMcu } from '../src/lib/mcu';
 import { buildCommit, combineLayouts, describeFallback } from './layout-lib';
 import { fieldsWithoutMeaning } from '../src/lib/semantics';
+import { imageFromZero, searchDefaults } from '../src/lib/defaults-match';
 
 export const LAYOUT_IMAGE = 'anduril-layout';
 export const TOOLCHAIN = 'gcc-avr (ubuntu:26.04, upstream DFPs)';
@@ -91,12 +92,21 @@ function eepromSize(mcu: string): number | null {
 /** Layout or the reason for none, for one entry. Pure; exported for tests. */
 export function decideLayout(
   entry: ManifestEntry, published: string, result: BuildResult | undefined, commit: string,
-): { layout: EepromLayout } | { note: string } {
+): { layout: EepromLayout; defaultsAt?: number } | { note: string } {
   if (!result) return { note: 'no layout: not built (target not found at the release commit)' };
   if (result.status === 'fail') return { note: `no layout: build failed (${result.error})` };
-  if (!sameImage(result.hex, published)) return { note: 'no layout: build differs from the published hex' };
+  const identical = sameImage(result.hex, published);
   if ('noLayout' in result.extract) return { note: `no layout: ${result.extract.noLayout}` };
   const l = result.extract.layout;
+  let defaultsAt: number | undefined;
+  if (!identical) {
+    // add-defaults-match D2: the build's defaults found exactly once in the published image
+    const found = searchDefaults(imageFromZero(parseIntelHex(published)), l.defaults);
+    if (found.kind === 'too-short') return { note: `no layout: build differs, defaults too short to match (${l.size} bytes)` };
+    if (found.kind === 'none') return { note: 'no layout: build differs, defaults not found' };
+    if (found.kind === 'several') return { note: 'no layout: defaults ambiguous' };
+    defaultsAt = found.address;
+  }
   if (!l.facts) return { note: 'no layout: extractor gave no build facts' };
   const size = eepromSize(entry.mcu);
   if (size === null) return { note: 'no layout: MCU not read by the page' };
@@ -104,14 +114,18 @@ export function decideLayout(
   return {
     layout: {
       schema: 2, eepStart: l.eepStart, marker: l.marker, size: l.size, fields: l.fields, defaults: l.defaults,
-      build: { commit, toolchain: TOOLCHAIN }, facts: l.facts,
+      build: { commit, toolchain: TOOLCHAIN }, facts: l.facts, evidence: identical ? 'identical' : 'defaults',
     },
+    ...(defaultsAt === undefined ? {} : { defaultsAt }),
   };
 }
 
 export interface LayoutSummary {
   commit: string;
-  withLayout: string[];
+  /** Entries whose build reproduces the published hex (evidence `identical`). */
+  identical: string[];
+  /** Entries whose build's defaults occur once in the published hex, with the address (add-defaults-match D2). */
+  byDefaults: { name: string; address: number }[];
   without: { name: string; note: string }[];
   /** Layout field names the page has no meaning for (add-settings-semantics D6), with their entries. */
   withoutMeaning: { field: string; entries: string[] }[];
@@ -121,7 +135,10 @@ export interface LayoutSummary {
 
 /** Ingest output lines for a layout summary. */
 export function layoutReport(s: LayoutSummary): string[] {
-  const lines = [`  layouts (commit ${s.commit}): ${s.withLayout.length} with layout, ${s.without.length} without`];
+  const lines = [`  layouts (commit ${s.commit}): ${s.identical.length} identical build, ${s.byDefaults.length} defaults match, ${s.without.length} without`];
+  if (s.byDefaults.length) lines.push('  by defaults match:');
+  for (const d of s.byDefaults) lines.push(`    ${d.name}: defaults at 0x${d.address.toString(16)}`);
+  if (s.without.length) lines.push('  without layout:');
   for (const w of s.without) lines.push(`    ${w.name}: ${w.note}`);
   lines.push(s.combined ? `  combined settings layout: ${COMBINED_FILE} over ${s.combined} layouts` : '  combined settings layout: none');
   if (s.withoutMeaning.length) {
@@ -154,7 +171,7 @@ export async function addLayouts(releaseDir: string, builder: LayoutBuilder): Pr
 
   const layoutsDir = join(releaseDir, 'layouts');
   rmSync(layoutsDir, { recursive: true, force: true });
-  const summary: LayoutSummary = { commit, withLayout: [], without: [], withoutMeaning: [], combined: 0 };
+  const summary: LayoutSummary = { commit, identical: [], byDefaults: [], without: [], withoutMeaning: [], combined: 0 };
   const written: { entry: string; fields: LayoutField[] }[] = [];
   const layouts: EepromLayout[] = [];
   for (const entry of manifest.entries) {
@@ -167,7 +184,8 @@ export async function addLayouts(releaseDir: string, builder: LayoutBuilder): Pr
       if (!existsSync(layoutsDir)) mkdirSync(layoutsDir);
       writeFileSync(join(layoutsDir, `${entry.name}.json`), JSON.stringify(d.layout, null, 2) + '\n');
       entry.layout = `layouts/${entry.name}.json`;
-      summary.withLayout.push(entry.name);
+      if (d.defaultsAt === undefined) summary.identical.push(entry.name);
+      else summary.byDefaults.push({ name: entry.name, address: d.defaultsAt });
       written.push({ entry: entry.name, fields: d.layout.fields });
       layouts.push(d.layout);
     } else {
