@@ -8,10 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const CSS = readFileSync(join(__dirname, '..', 'src/ui/styles.css'), 'utf8');
-const START = CSS.indexOf('/* tokens:start */');
-const END = CSS.indexOf('/* tokens:end */');
-const TOKEN_BLOCK = CSS.slice(START, END);
+/** The page's stylesheet and the widget's shadow stylesheet (add-embeddable-widget 3.4). */
+const SHEETS = ['src/ui/styles.css', 'src/widget/widget.css'];
 
 type Theme = 'light' | 'dark';
 
@@ -69,7 +67,11 @@ const PAIRS: [string, string, number, string][] = [
   ['--housing-ink', '--panel', MARK, 'key border'],
 ];
 
-describe('appearance tokens', () => {
+describe.each(SHEETS)('appearance tokens of %s', (file) => {
+  const CSS = readFileSync(join(__dirname, '..', file), 'utf8');
+  const START = CSS.indexOf('/* tokens:start */');
+  const END = CSS.indexOf('/* tokens:end */');
+  const TOKEN_BLOCK = CSS.slice(START, END);
   const tokens = parseTokens(TOKEN_BLOCK);
 
   it('has a delimited token block', () => {

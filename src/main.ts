@@ -16,7 +16,7 @@ import { OverviewModel } from './ui/overview-model';
 import { OverviewView } from './ui/overview-view';
 import { FavouritesModel } from './ui/favourites-model';
 import { FavouritesView } from './ui/favourites-view';
-import { catalogSource, loadHexImage, loadIndex, loadManifest, releaseDir } from './ui/data';
+import { PAGE_BASE, catalogSource, loadIndex, loadManifest, releaseDir } from './lib/catalog-source';
 import { html } from './ui/dom';
 import { mountThemeControl } from './ui/theme';
 
@@ -41,10 +41,10 @@ const persistence = storagePersistence();
 // export carries them and its import replaces them (D7).
 const favourites = new FavouritesHub(IdbFavouritesStore.open(indexedDB, persistence));
 const library = new LibraryStore(IdbLibrary.open(), favourites);
-const catalogSrc = catalogSource();
+const catalogSrc = catalogSource(PAGE_BASE);
 const wf = new Workflow({
   programmer: fake ?? ((choice) => openAdapter(choice ?? 'auto', adapters)),
-  loadHex: loadHexImage,
+  loadHex: catalogSrc.hexImage,
   autoBackup: true,
   library,
   persistence,

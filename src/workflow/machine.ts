@@ -13,7 +13,8 @@
 import type { Mcu } from '../lib/mcu';
 import type { EepromLayout, ManifestEntry, ReleaseManifest } from '../lib/manifest';
 import { matchBuild, type CatalogSource } from '../lib/build-match';
-import { decode, diff, planWrite, verify, type Change, type Values } from '../lib/settings';
+import { decode, diff, type Change, type Values } from '../lib/settings';
+import { writeSettingsBlock } from '../core/settings-write';
 import {
   describeChange, elementInfo, favouriteLabel, favouriteValueText, findFavourite, fromFavourite, toFavourite, validate, valueOf,
   type ChangeText, type Favourite,
@@ -735,21 +736,13 @@ export class Workflow {
     const edited = this.editedValues()!;
     const prog = this.prog!;
     const mcu = this.s.device!.mcu;
-    const plan = planWrite(st.layout, st.eeprom, edited, MEMORY_MAPS[mcu].eepromPageSize);
-    const total = plan.steps.reduce((n, x) => n + x.bytes.length, 0);
-    let done = 0;
     try {
-      for (const step of plan.steps) {
-        this.set({ phase: { name: 'settings-writing', stage: 'write', progress: { done, total } } });
-        await prog.writeEeprom(mcu, step.offset, step.bytes);
-        done += step.bytes.length;
-      }
-      this.set({ phase: { name: 'settings-writing', stage: 'verify', progress: { done: 0, total: plan.image.length } } });
-      const readBack = await prog.readSection('eeprom', mcu, 0, MEMORY_MAPS[mcu].regions.eeprom.size);
-      const bad = verify(st.layout, plan.image, readBack);
-      if (bad) {
+      const result = await writeSettingsBlock(prog, mcu, st.layout, st.eeprom, edited, (stage, done, total) =>
+        this.set({ phase: { name: 'settings-writing', stage, progress: { done, total } } }));
+      const readBack = result.readBack;
+      if (!result.ok) {
         this.set({
-          phase: { name: 'settings-failed', kind: 'verify', error: `The settings read back differ from what was written, first at ${bad}. The settings from before the write are in the backup taken before it.` },
+          phase: { name: 'settings-failed', kind: 'verify', error: `The settings read back differ from what was written, first at ${result.field}. The settings from before the write are in the backup taken before it.` },
           settings: { ...st, confirming: null },
         });
         return;

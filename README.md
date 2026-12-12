@@ -71,6 +71,20 @@ model number, MCU and name.
 
 Built on the UPDI core of [WebUPDI](https://github.com/manuelkasper/webupdi).
 
+## Use it from your own page
+
+`<anduril-light>` is a web component that reads a light and writes its settings from any web
+page, with the flasher's safety rules (backup first, build and layout check, confirmation in
+the component, read-back compare). One script tag and one element:
+
+```html
+<script type="module" src="https://zeroflow.github.io/anduril-webflasher/widget/v1/anduril-light.js"></script>
+<anduril-light></anduril-light>
+```
+
+See the [integration guide](docs/widget.md) and the
+[example page](https://zeroflow.github.io/anduril-webflasher/examples/widget.html).
+
 ## Development
 
 ```bash
@@ -93,6 +107,10 @@ Layout:
   ZIPs, the backup library (`library.ts`, IndexedDB in `library-idb.ts`, export/import in
   `library-transfer.ts`, the page-wide store with change notification in `library-store.ts`)
 - `src/workflow/` – workflow state machine, WebUPDI adapter, fake programmer
+- `src/core/` – headless light session for `<anduril-light>` (no DOM, no storage) and the
+  settings write shared with the page
+- `src/widget/` – the `<anduril-light>` element, built to `dist/widget/v1/anduril-light.js`
+  (`vite.widget.config.ts`); example host page in `examples/`
 - `src/ui/` – catalog, wizard and backup overview views (`overview-model.ts`, `overview-view.ts`; shared state table in `library-view.ts`), front-panel parts (`panel.ts`), theme switch (`theme.ts`),
   styles with all colours as tokens (`styles.css`; `tests/contrast.test.ts` checks contrast)
 - `scripts/` – release ingest (also used by CI)

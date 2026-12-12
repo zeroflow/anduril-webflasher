@@ -102,6 +102,8 @@ export interface StatusLineInput {
   /** Backup of this session: absent before it is read. */
   /** `byModel`: kept in a model group (ISP light, no serial number; add-isp-usbasp D8). */
   backup?: { kept: true; unchanged: boolean; byModel?: boolean } | { kept: false; word: string };
+  /** The host page's keeping of the backup (the widget's keep lamp, add-embeddable-widget D10); absent on the page. */
+  keep?: { lamp: LampKind; word: string };
   /** Whether the session backup was saved as a ZIP; absent without a backup. */
   zipSaved?: boolean;
   /** "start over" disabled (while the light is read, written or the port is chosen). */
@@ -132,6 +134,7 @@ export function statusLine(i: StatusLineInput): Raw {
       ${b ? (b.kept
         ? lampWord('ok', html`kept in this browser${b.byModel ? ' by model' : ''}${b.unchanged ? ' (unchanged)' : ''} <a href="#backups" class="status-link">${b.byModel ? 'backups of this model' : 'backups of this light'}</a>`)
         : lampWord('off', b.word)) : ''}
+      ${i.keep ? lampWord(i.keep.lamp, i.keep.word) : ''}
       ${i.zipSaved !== undefined ? lampWord(i.zipSaved ? 'ok' : 'off', i.zipSaved ? 'ZIP saved' : 'ZIP not saved') : ''}</p>
     <p class="status-keys">${i.zipSaved !== undefined ? key('save ZIP', 'download-backup') : ''}
       ${key('start over', 'start-over', 'plain', i.busy)}</p>

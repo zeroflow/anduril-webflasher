@@ -28,8 +28,8 @@ type and model name taken from the matching `MODELS` line.
 - **THEN** the catalog entry shows model number `0453`, MCU `avr32dd20` and name `fireflies-lume10`
 
 #### Scenario: Hex file name carries the model number
-- **WHEN** the release contains `anduril.m0441.r2026-12-11.fireflies-e01.hex` and `MODELS` has the line `0441  attiny1616  fireflies-e01`
-- **THEN** the catalog entry shows model number `0441`, MCU `attiny1616` and name `fireflies-e01`, and the download keeps the original file name
+- **WHEN** the release contains `anduril.m0441.r2026-12-11.fireflies-e01.hex` and `MODELS` has the line `0441  attiny85  fireflies-e01`
+- **THEN** the catalog entry shows model number `0441`, MCU `attiny85` and name `fireflies-e01`, and the download keeps the original file name
 
 #### Scenario: Model name with a dot in a numbered file name
 - **WHEN** the release contains `anduril.m0261.r2026-12-11.hank-noctigon-k9.3.hex` and `MODELS` lists `hank-noctigon-k9.3` as `0261`

@@ -77,3 +77,18 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Files:              all 20 backup files re-hashed: every section matches its `_backup.json`
 - UI findings:        step 2 waited for a click although backup is the only option (now automatic, task 7.5);
                       uneven spacing of the blink digits in the readout (fixed: equal columns)
+
+### 2026-12-12 – `<anduril-light>` widget on hardware (add-embeddable-widget task 5.1): D3AA (UPDI), D4v2 FET+1 and D4v2 boost (ISP)
+- Tool:               dev server (claude/main at 1d1fc64), `examples/widget.html`, `read()` / `write()` called from
+                      the DevTools console; images built from `read()`'s `eeprom` with `ramp_ceils[0]` − 1.
+                      Not the published site, as the task text says.
+- D3AA (UPDI):        `read()`: 0161 2026-10-26 hank-emisar-d3aa avr32dd20, layout found.
+                      Cancelled confirmation: `cancelled`, nothing written.
+                      Write of the changed image: as expected (maintainer: "alles wie beschrieben").
+                      Image made for 0113 2026-10-26: refused, `mismatch` "settings size: 46 against 65",
+                      no confirmation shown. Write of the EEPROM read before: as expected.
+- D4v2 FET+1 (ISP):   `read()`: 0113 2026-10-26 hank-emisar-d4v2 attiny1634, layout found. Steps as for the D3AA:
+                      passed as expected (maintainer report; console output not recorded).
+- light-changed:      `read()` on the D4v2 FET+1, `write()` started, clip moved to the D4v2 boost before
+                      pressing write: `light-changed`, nothing written.
+- Not reported:       Stellar X4; model and build of the D4v2 boost.

@@ -26,22 +26,22 @@ import { isIspMcu, type Mcu } from './lib/mcu';
 import { MEMORY_MAPS } from './workflow/memory-map';
 import { FakeProgrammer, serialBytes } from './workflow/fake-programmer';
 import type { Programmer } from './workflow/programmer';
-import { loadHexImage, loadIndex, loadLayout, loadManifest } from './ui/data';
+import { PAGE_BASE, loadHexImage, loadIndex, loadLayout, loadManifest } from './lib/catalog-source';
 import { defaultsOf } from './lib/settings';
 
 /** Flash and EEPROM of a light that runs a catalog hex (`hex=`, `release=`, `unknown`, `settings=saved`). */
-async function catalogLight(q: URLSearchParams, mcu: Mcu): Promise<{ flash: Uint8Array; eeprom: Uint8Array }> {
-  const index = await loadIndex();
+async function catalogLight(q: URLSearchParams, mcu: Mcu, base: string): Promise<{ flash: Uint8Array; eeprom: Uint8Array }> {
+  const index = await loadIndex(base);
   const rel = index.releases.find((r) => r.tag === q.get('release')) ?? index.releases[0]; // newest first
-  const m = await loadManifest(rel.manifest);
+  const m = await loadManifest(rel.manifest, base);
   const entry = m.entries.find((e) => e.name === q.get('hex') && e.mcu === mcu);
   if (!entry) throw new Error(`fake: no ${mcu} entry "${q.get('hex')}" in ${m.tag}`);
-  const flash = (await loadHexImage(entry, m)).slice();
+  const flash = (await loadHexImage(entry, m, base)).slice();
   if (q.has('unknown')) flash[flash.length - 1] ^= 0x01;
   const eeprom = new Uint8Array(MEMORY_MAPS[mcu].regions.eeprom.size).fill(0xff);
   const settings = q.get('settings');
   if ((settings === 'saved' || settings === 'unnamed') && entry.layout) {
-    const layout = await loadLayout(m, entry.layout);
+    const layout = await loadLayout(m, entry.layout, base);
     const struct = defaultsOf(layout);
     if (settings === 'unnamed') {
       const rgb = layout.fields.find((f) => f.name === 'auxrgb_off_mode');
@@ -55,7 +55,8 @@ async function catalogLight(q: URLSearchParams, mcu: Mcu): Promise<{ flash: Uint
   return { flash, eeprom };
 }
 
-export function fakeProgrammerFromUrl(search: string): (() => Promise<Programmer>) | null {
+/** `base`: where the catalog is (the widget's example page is not at the site root). */
+export function fakeProgrammerFromUrl(search: string, base = PAGE_BASE): (() => Promise<Programmer>) | null {
   const q = new URLSearchParams(search);
   const mcu = q.get('fake') as Mcu | null;
   if (!mcu || !(mcu in MEMORY_MAPS)) return null;
@@ -65,7 +66,7 @@ export function fakeProgrammerFromUrl(search: string): (() => Promise<Programmer
   const serials = isIspMcu(mcu) ? [] : [q.get('serial'), q.get('serial2')].filter((s): s is string => s !== null);
   let device: FakeProgrammer | null = null;
   let connects = 0;
-  const fromCatalog = q.get('hex') ? catalogLight(q, mcu) : null;
+  const fromCatalog = q.get('hex') ? catalogLight(q, mcu, base) : null;
   return async () => {
     const serial = serials.length ? serials[connects++ % serials.length] : undefined;
     const light = fromCatalog ? await fromCatalog : { flash, eeprom: q.get('eeprom') ? serialBytes(q.get('eeprom')!) : new Uint8Array([1, 2, 3]) };
