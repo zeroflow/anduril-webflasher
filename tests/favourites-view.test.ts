@@ -53,6 +53,8 @@ async function setup(opts: { withoutCombined?: boolean } = {}) {
 describe('favourites section (4.1)', () => {
   it('shows an empty state with "edit" and no "remove all"', async () => {
     const { html } = await setup();
+    expect(html()).not.toContain('Settings you want on every light');
+    expect(html()).toMatch(/<p class="muted" id="favourites-empty">No favourite settings yet/);
     expect(html()).toContain('id="favourites-empty"');
     expect(html()).toMatch(/data-action="fav-edit"(?![^>]*disabled)/);
     expect(html()).not.toContain('fav-remove-all');
@@ -183,6 +185,8 @@ describe('without a combined layout (4.3)', () => {
   it('says favourites cannot be edited yet', async () => {
     const { m, html } = await setup({ withoutCombined: true });
     expect(m.state.combined).toEqual({ kind: 'none' });
+    // quiet-explanations 6.2: the intro is the heading's [?] in index.html; this line stays visible
+    expect(html()).not.toContain('Settings you want on every light');
     expect(html()).toContain('id="favourites-cannot-edit"');
     expect(html()).toMatch(/data-action="fav-edit"[^>]*disabled/);
     expect(() => m.edit()).toThrow(/cannot be edited yet/);

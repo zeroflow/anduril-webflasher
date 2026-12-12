@@ -81,7 +81,10 @@ function stopsText(stops: number[] | null): string {
   return `stops at levels ${stops.join(', ')}`;
 }
 
-/** The axis with its visible "levels, not brightness" note and a text alternative. */
+/** What the axis's [?] says (quiet-explanations 5.3); the "levels" labelling stays visible. */
+export const RAMP_AXIS_HELP = 'The axis shows levels, not brightness. Drag a floor or ceiling, or type it in the table below.';
+
+/** The axis labelled in levels, with a text alternative that is not shown visually. */
 export function rampAxisView(axis: RampAxis, fields: AxisFields, rampCount: number, notDrawn: string[]): Raw {
   const R = axis.rampSize;
   const x = (l: number) => levelX(l, R);
@@ -129,7 +132,7 @@ export function rampAxisView(axis: RampAxis, fields: AxisFields, rampCount: numb
   ];
 
   return html`<tr class="matrix-row"><td colspan="3"><div class="ramp-axis">
-    <p class="hint">Ramp levels 1 to ${R} of this build. The axis shows levels, not brightness. Drag a floor or ceiling, or type it in the table below.</p>
+    <p class="hint">Ramp levels 1 to ${R} of this build.</p>
     <svg id="ramp-axis" class="ramp-axis-svg" viewBox="0 0 ${AXIS_WIDTH} ${height}" role="img" aria-labelledby="ramp-axis-title" aria-describedby="ramp-axis-desc" data-ramp-size="${R}">
       <title id="ramp-axis-title">Ramps by level, 1 to ${R}</title>
       <g class="scale">${ticks.map((t) => html`<line x1="${x(t)}" y1="${SCALE_H - 6}" x2="${x(t)}" y2="${SCALE_H - 2}"/><text x="${x(t)}" y="${SCALE_H - 9}">${t}</text>`)}</g>

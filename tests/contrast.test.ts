@@ -65,6 +65,9 @@ const PAIRS: [string, string, number, string][] = [
   ['--lamp-ok', '--panel', MARK, 'verified result frame'],
   ['--lamp-fault', '--panel', MARK, 'fault frame / destructive key border'],
   ['--housing-ink', '--panel', MARK, 'key border'],
+  // quiet-explanations D4: the caution frame's line; its word and text stay in housing ink
+  ['--caution-line', '--housing', MARK, 'caution frame on housing'],
+  ['--caution-line', '--panel', MARK, 'caution frame on panel'],
 ];
 
 describe.each(SHEETS)('appearance tokens of %s', (file) => {

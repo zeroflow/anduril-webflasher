@@ -360,7 +360,8 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(out).not.toContain('No settings have been saved');
     expect(out).toMatch(/data-action="review-settings"[^>]*disabled/);
     // the settings come after the update step
-    expect(out.indexOf('<h3>Flash</h3>')).toBeLessThan(out.indexOf('settings-details'));
+    expect(out.indexOf('id="flash-step-h"')).toBeGreaterThan(0);
+    expect(out.indexOf('id="flash-step-h"')).toBeLessThan(out.indexOf('settings-details'));
   });
 
   it('says the light runs on its defaults when the marker is missing', async () => {
@@ -466,7 +467,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     return e;
   };
   const rowOf = (out: string, name: string) => {
-    const at = out.indexOf(`<code>${name}</code>`);
+    const at = Math.max(out.indexOf(`<code>${name}</code>`), out.indexOf(`<code class="setting-label">${name}</code>`));
     expect(at, name).toBeGreaterThan(0);
     return out.slice(out.lastIndexOf('<tr', at), out.indexOf('</tr>', at));
   };
@@ -485,14 +486,14 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
   it('shows groups in table order, each a tbody with a heading row', async () => {
     const t = await light({ flash: hexOf(LUME), eeprom: saved() });
     const out = t.out();
-    const heads = [...out.matchAll(/<tbody><tr class="group"><th scope="colgroup" colspan="3">([^<]+)<\/th><\/tr>/g)].map((m) => m[1]);
+    const heads = [...out.matchAll(/<tbody><tr class="group"><th scope="colgroup" colspan="3">([^<]+)<(?:\/th|button)/g)].map((m) => m[1]);
     expect(heads).toEqual(['Ramp', 'Simple UI', 'Thermal', 'Voltage', 'Aux LEDs', 'Channels', 'Strobes and blinkies', 'Lockout', 'Tactical mode']);
     const at = (n: string) => Math.max(out.indexOf(`<code>${n}</code>`), out.indexOf(`<td title="${n}"`));
     // matrices first in their group, then the rows
     expect(at('ramp_floors[0]')).toBeLessThan(at('ramp_style'));
     expect(at('ramp_ceils[0]')).toBeLessThan(at('ramp_floors[1]'));
     expect(at('ramp_style')).toBeLessThan(at('simple_ui_active'));
-    expect(rowOf(out, 'ramp_style')).toContain('<span class="hint setting-help">Whether holding the button ramps smoothly or in steps.</span>');
+    expect(rowOf(out, 'ramp_style')).toContain('<p>Whether holding the button ramps smoothly or in steps.</p>');
     expect(out).toContain('Each setting is shown by what it means in this build');
     expect(out).not.toContain('only checked against their type');
   });
@@ -504,7 +505,9 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     expect(out).toContain('<tbody><tr class="group"><th scope="colgroup" colspan="3">Other</th></tr>');
     const row = rowOf(out, 'fancy_new_setting');
-    expect(row).toMatch(/<span class="setting-label">fancy_new_setting<\/span>/);
+    // its Anduril name is its visible label, without a [?] (no help)
+    expect(row).toMatch(/<code class="setting-label">fancy_new_setting<\/code>/);
+    expect(row).not.toContain('help-key');
     expect(row).toContain('<td>7</td>');
     expect(row).toMatch(/<input type="text"[^>]*value="7"/);
     t.wf.editSetting(fieldIx('beacon_seconds'), 0, '300');
@@ -580,7 +583,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(out).not.toMatch(/<span class="setting-label">Floor, /);
     expect(out).not.toMatch(/<span class="setting-label">Steps, /);
     // the smooth ramp's steps are its speed: its own help under the table
-    expect(out).toContain('<li>Steps, smooth ramp speed: 1 is full speed, 2 half speed, and so on.</li>');
+    expect(out).toContain('<p>Steps, smooth ramp speed: 1 is full speed, 2 half speed, and so on.</p>');
   });
 
   it('shows a row per channel mode of a two-channel build, with choices, rotation and tint', async () => {
@@ -596,7 +599,8 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     expect(m.match(/type="checkbox"/g)).toHaveLength(12);
     expect(m).toContain('<td title="channel_mode_args[3]">');
     expect(m).toContain('<td title="manual_memory_channel_args[11]">');
-    expect(t.out()).toContain('<li>tint: Extra value per channel mode, such as the tint of a blend mode.</li>');
+    // the column's help is in the [?] of its header, inside the matrix
+    expect(m).toContain('<p>Extra value per channel mode, such as the tint of a blend mode.</p>');
     // choosing a row: both rows' cells are marked
     t.wf.editSettingControl(ix('channel_mode'), 0, { set: 3 });
     const after = matrixOf(t.out(), 'channels');
@@ -645,7 +649,7 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     const out = t.out();
     expect(out.indexOf('<div class="ramp-axis">')).toBeLessThan(out.indexOf('id="matrix-ramps"'));
     const a = axisOf(out);
-    expect(a).toContain('Ramp levels 1 to 150 of this build. The axis shows levels, not brightness.');
+    expect(a).toContain('Ramp levels 1 to 150 of this build.');
     const lane = (i: number) => a.slice(a.indexOf(`data-ramp="${i}"`), a.indexOf('</g>', a.indexOf(`data-ramp="${i}"`)));
     const stops = [...lane(1).matchAll(/<line class="stop" data-level="(\d+)" x1="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
     expect(stops).toEqual([20, 45, 70, 95, 120].map((l) => [l, levelX(l, 150)]));

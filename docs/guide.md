@@ -63,11 +63,14 @@ settings are written: the firmware stays as it is.
 **What is shown.** The page compares the flash from the backup byte for byte with every
 release hex it knows. If one matches and its settings layout is known, the section names
 that firmware and release and lists its settings in groups (ramp, Simple UI, thermal,
-voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row shows a
-readable label with the firmware's own name below it (for example "Ceiling, smooth ramp" and
-`ramp_ceils[0]`), a short help line, the value on the light by what it means ("level 130 of
-150", "50 °C", "low, red") and a control for the new value. If the light never saved its
-settings, it runs on its firmware's defaults: the page shows those and says so.
+voltage, aux LEDs, channels, strobes and blinkies, lockout, tactical mode). Each row is one
+line: a readable label (for example "Ceiling, smooth ramp") with a small **?** key, the value
+on the light by what it means ("level 130 of 150", "50 °C", "low, red") and a control for the
+new value. The **?** opens, below the label, what the setting does and the firmware's own name
+for it (`ramp_ceils[0]`). In the tables of related settings (the ramps, the channel modes, …)
+each column header has its own **?**. A setting the page has no meaning for is labelled with
+the firmware's name. If the light never saved its settings, it runs on its firmware's
+defaults: the page says so in a caution and shows those.
 
 **Which lights can be edited.** The page ties a light's firmware to a settings layout in one of
 two ways:
@@ -309,11 +312,18 @@ Each colour has one meaning:
 |--------|---------|
 | blue   | the primary key and keyboard focus |
 | green  | verified |
-| amber  | working, or an update waiting to be flashed |
+| amber  | working, an update waiting to be flashed, or caution |
 | red    | fault |
 
-The theme switch at the top right offers **system**, **light** and **dark**. The choice is
-stored in the browser and applied before the page first renders.
+Text that must be read before acting is a **caution**: an amber frame with a lamp and the word
+"caution" (for example "Settings are reset to the firmware's defaults" above the flash key, or
+an experimental MCU). Errors and refusals have a red frame. Explanations of why something
+happens or how it works sit behind a small **?** key next to what they explain; activating it
+opens the text below, without covering anything.
+
+At the top right, the **explanations** switch (**off** / **on**) opens or closes every **?** on
+the page at once; it starts off. The theme switch next to it offers **system**, **light** and
+**dark**. Both choices are stored in the browser and applied before the page first renders.
 
 | Light | Dark |
 |-------|------|

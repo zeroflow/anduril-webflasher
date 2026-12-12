@@ -12,8 +12,6 @@ import { dragLevel, type DragHandle } from './ramp-axis';
 import { dragHandleOf, settingsTable } from './settings-view';
 import { settingEdit } from './wizard-view';
 
-const INTRO = 'Settings you want on every light, chosen once and kept in this browser. They are stored by meaning: a strobe mode by its name, a level of the ramp, a tint by its channel mode. In “Settings of this light” of a connected light, “apply favourites” fills in those that fit its build, for you to review and write.';
-
 function list(m: FavouritesModel): Raw {
   const items = m.list();
   if (!items.length) return html`<p class="muted" id="favourites-empty">No favourite settings yet. Choose them with “edit”, or mark settings with ☆ in the settings of a connected light.</p>`;
@@ -44,8 +42,8 @@ export function favouritesSection(s: FavouritesState, m: FavouritesModel): Raw {
   const cannot = s.combined.kind === 'none'
     ? html`<p class="muted" id="favourites-cannot-edit">Favourites cannot be edited yet: no release on this page has the settings of all its builds${s.combined.error ? ` (${s.combined.error})` : ''}.</p>`
     : s.combined.kind === 'loading' ? html`<p class="muted">Loading the settings of all builds…</p>` : '';
-  return html`<p class="hint">${INTRO}</p>
-    ${list(m)}
+  // The section's intro is the [?] of its heading in index.html (quiet-explanations 6.2).
+  return html`${list(m)}
     ${cannot}
     <p class="actions">${key('edit', 'fav-edit', 'plain', !editable)} ${hasItems ? key('remove all', 'fav-remove-all') : ''}</p>
     ${s.confirmRemove && hasItems ? html`<div class="confirm" role="alert"><p>Remove all favourite settings from this browser? Lights are not changed.</p>

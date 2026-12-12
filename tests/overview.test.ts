@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
 import { MemoryLibrary } from '../src/lib/library';
 import { LibraryStore } from '../src/lib/library-store';
 import { readBackupZip } from '../src/lib/backup';
@@ -218,6 +219,13 @@ describe('overview template', () => {
     expect(out).toContain('delete these backups');
     expect(out).toContain('cannot tell which light of this model a backup was taken from');
     expect(out).not.toContain('not supported yet');
+    // quiet-explanations 6.3: the reasons are behind [?], the instruction and status stay visible
+    const d = new JSDOM(out).window.document;
+    const p = (t: string) => [...d.querySelectorAll('p')].find((x) => x.textContent!.includes(t))!;
+    expect(p('This MCU has no serial number').closest('.explain')).not.toBeNull();
+    expect(p('cannot tell which light of this model').closest('.explain')).not.toBeNull();
+    expect(p('This light is connected.').closest('.explain')).toBeNull();
+    expect(d.querySelectorAll('.help-key')).toHaveLength(2);
   });
 
   it('names a model group by its catalog name, vendor set apart, as in the device readout', () => {
@@ -266,6 +274,8 @@ describe('overview template', () => {
     expect(out).toContain('class="name-form overview-name"');
     expect(out).toContain('data-action="chip-delete"');
     expect(out).toContain('Connect this light to restore');
+    const hint = [...new JSDOM(out).window.document.querySelectorAll('p')].find((x) => x.textContent!.includes('Connect this light to restore'))!;
+    expect(hint.closest('.explain')).toBeNull();
   });
 
   it('the connected light: restore (disabled until the backup is read), "this backup" and the suggested name', async () => {
@@ -319,7 +329,9 @@ describe('overview template', () => {
 
   it('persistence denied recommends export all; import results are shown', () => {
     const out = overviewSection(base({ persistence: 'may-be-cleared', message: { level: 'info', text: 'x.zip: Imported 1 new backup.' } })).html;
-    expect(out).toMatch(/<span class="lamp " aria-hidden="true"><\/span><span>This browser may clear these backups[\s\S]*export all/);
+    // a caution frame (quiet-explanations 6.3), with the instruction in it
+    expect(out).toMatch(/<div class="notice caution"><span class="lamp active" aria-hidden="true"><\/span>\s*<p><strong class="notice-word">caution<\/strong> This browser may clear these backups[^<]*Use “export all” to keep a copy\.<\/p>/);
+    expect(out).not.toContain('role="alert"');
     expect(out).toContain('role="status">x.zip: Imported 1 new backup.');
     const kept = overviewSection(base({ persistence: 'persistent' })).html;
     expect(kept).toMatch(/<span class="lamp ok" aria-hidden="true"><\/span><span>The browser keeps these backups until you delete them/);
