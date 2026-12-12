@@ -86,6 +86,26 @@ describe('ingestZip', () => {
     expect(existsSync(join(out, 'releases', TAG, 'hex', `anduril.${TAG}.mystery.hex`))).toBe(true);
   });
 
+  it('ingests hex names that carry the model number (r2026-12-11 form)', async () => {
+    const numbered: Record<string, string> = { 'fireflies-lume10': '0453', 'thefreeman-avr32dd20-devkit': '1632dd20', 'sofirn-sp10-pro': '0631' };
+    const name = (n: string) => `anduril.m${numbered[n]}.${TAG}.${n}.hex`;
+    const files: Record<string, Uint8Array> = {
+      [`${ROOT}MODELS`]: strToU8(fixture(TAG, 'MODELS')),
+      [`${ROOT}LICENSE`]: strToU8('GPL'),
+    };
+    for (const n of HEX) files[`${ROOT}hex/${name(n)}`] = strToU8(fixture(TAG, `anduril.${TAG}.${n}.hex`));
+    await ingestZip(zipSync(files), { tag: TAG, zipName: 'x.zip', outDir: out });
+
+    const m = read<ReleaseManifest>('releases', TAG, 'manifest.json');
+    expect(m.hexWithoutModel).toEqual([]);
+    expect(m.entries.map((e) => [e.file, e.name, e.modelNumber, e.verified]).sort()).toEqual(
+      HEX.map((n) => [name(n), n, numbered[n], true]).sort(),
+    );
+    const hexDir = join(out, 'releases', TAG, 'hex');
+    expect(readdirSync(hexDir).sort()).toEqual(HEX.map(name).sort());
+    expect(readFileSync(join(hexDir, name('fireflies-lume10')), 'utf8')).toBe(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`));
+  });
+
   it('keeps several releases newest first', async () => {
     await ingestZip(releaseZip(), { tag: TAG, zipName: 'a.zip', outDir: out });
     await ingestZip(releaseZip(), { tag: 'r2026-09-12', zipName: 'b.zip', outDir: out });
@@ -114,6 +134,22 @@ describe('ingestZip', () => {
       const before = snapshot();
       await expect(ingestZip(releaseZip(opts), { tag: TAG, zipName: 'x.zip', outDir: out })).rejects.toThrow(msg);
       await expect(ingestZip(releaseZip(opts), { tag: TAG, zipName: 'x.zip', outDir: out })).rejects.toBeInstanceOf(IngestError);
+      expect(snapshot()).toEqual(before);
+    });
+
+    it('fails when no hex file matches a MODELS line and leaves existing data untouched', async () => {
+      seedExisting();
+      const before = snapshot();
+      const zip = zipSync({
+        [`${ROOT}MODELS`]: strToU8(fixture(TAG, 'MODELS')),
+        [`${ROOT}LICENSE`]: strToU8('GPL'),
+        [`${ROOT}hex/firmware-x.r2026-10-26.fireflies-lume10.hex`]: strToU8(fixture(TAG, `anduril.${TAG}.fireflies-lume10.hex`)),
+        [`${ROOT}hex/firmware-x.r2026-10-26.sofirn-sp10-pro.hex`]: strToU8(fixture(TAG, `anduril.${TAG}.sofirn-sp10-pro.hex`)),
+      });
+      const run = ingestZip(zip, { tag: TAG, zipName: 'x.zip', outDir: out });
+      await expect(run).rejects.toBeInstanceOf(IngestError);
+      await expect(ingestZip(zip, { tag: TAG, zipName: 'x.zip', outDir: out }))
+        .rejects.toThrow(/None of the 2 hex files matches a MODELS line \(e\.g\. firmware-x\.r2026-10-26\.fireflies-lume10\.hex\)/);
       expect(snapshot()).toEqual(before);
     });
 

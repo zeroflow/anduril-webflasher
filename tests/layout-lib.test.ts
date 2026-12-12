@@ -19,6 +19,10 @@ describe('buildCommit', () => {
   it('uses the tag without hex files', () => {
     expect(buildCommit('r2026-10-26', [])).toBe('r2026-10-26');
   });
+  it('reads the release from names that carry a model number', () => {
+    expect(buildCommit('r2026-12-11', ['anduril.m0441.r2026-12-11-1-g66a469d.fireflies-e01.hex'])).toBe('66a469d');
+    expect(buildCommit('r2026-12-11', ['anduril.m0281.r2026-12-11.hank-lume-x1.hex'])).toBe('r2026-12-11');
+  });
   it('refuses mixed builds', () => {
     expect(() => buildCommit('r2026-10-26', ['anduril.r2026-10-26.a.hex', 'anduril.r2026-10-26-2-gabcdef0.b.hex'])).toThrow(/different builds/);
   });
@@ -27,6 +31,9 @@ describe('buildCommit', () => {
 describe('describeFallback', () => {
   it('derives tag and C version string from a describe name', () => {
     expect(describeFallback(['anduril.r2026-09-12-1-g66a469d.fireflies-e01.hex'])).toEqual({ tag: 'r2026-09-12', version: '2026-09-12+1' });
+  });
+  it('reads a describe name that follows a model number', () => {
+    expect(describeFallback(['anduril.m0441.r2026-12-11-1-g66a469d.fireflies-e01.hex'])).toEqual({ tag: 'r2026-12-11', version: '2026-12-11+1' });
   });
   it('is null for plain tags', () => {
     expect(describeFallback(['anduril.r2026-10-26.hank-lume-x1.hex'])).toBeNull();

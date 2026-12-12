@@ -80,6 +80,21 @@ describe('catalog states (5.3)', () => {
     expect(r.find((x) => x.status === 'not-verified')).toBeDefined();
   });
 
+  it('names unknown-model rows from numbered hex names, and falls back to the file name', () => {
+    const m: ReleaseManifest = {
+      ...manifest,
+      entries: [],
+      modelsWithoutHex: [],
+      hexWithoutModel: [
+        { file: 'anduril.m0999.r2026-12-11.acme-x1.hex', embeddedVersion: '0999.2026-12-11', embeddedModelNumber: '0999', sha256: 'x' },
+        { file: 'odd-name.hex', embeddedVersion: null, embeddedModelNumber: null, sha256: 'y' },
+      ],
+    };
+    const r = catalogRows(m);
+    expect(r.find((x) => x.key === 'anduril.m0999.r2026-12-11.acme-x1.hex')).toMatchObject({ name: 'acme-x1', vendor: 'acme', modelNumber: '0999', status: 'unknown-model' });
+    expect(r.find((x) => x.key === 'odd-name.hex')).toMatchObject({ name: 'odd-name', modelNumber: '?', status: 'unknown-model' });
+  });
+
   it('orders releases newest first (default = newest)', () => {
     const list = sortReleasesNewestFirst([
       { tag: 'r2026-08-12', releaseDate: '2026-08-12', hexCount: 1, manifest: 'a' },
