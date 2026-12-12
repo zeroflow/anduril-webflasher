@@ -46,8 +46,11 @@ export interface PackedPart {
 }
 
 export type Kind =
-  /** A ramp level, `min` (default 1) to `max` (default the ramp size). `above`: "above level N". */
-  | { kind: 'level'; min?: number; max?: number; specials?: Specials; above?: boolean }
+  /**
+   * A ramp level, `min` (default 1) to `max` (default the ramp size). `above`: "above level N".
+   * `segments: false`: its specials stay typed values, not segments (setting-segments D2).
+   */
+  | { kind: 'level'; min?: number; max?: number; specials?: Specials; above?: boolean; segments?: false }
   /** 1..ramp size: level; above: strobe `(v − rampSize − 1) mod count`; 0: last used strobe. */
   | { kind: 'tacticalSlot' }
   /** Fixed values from Anduril's own UI. */
@@ -59,7 +62,7 @@ export type Kind =
   /** Bit m set: channel mode m enabled. */
   | { kind: 'channelMask' }
   /** A number with a unit; `display` turns the raw number into the shown one. */
-  | { kind: 'number'; min: number; max: number | 'ramp'; unit?: string; specials?: Specials; display?: { offset: number; step: number; digits: number; signed: boolean } }
+  | { kind: 'number'; min: number; max: number | 'ramp'; unit?: string; specials?: Specials; display?: { offset: number; step: number; digits: number; signed: boolean }; segments?: false }
   /** Explicitly no meaning beyond the number. */
   | { kind: 'raw' };
 
@@ -85,6 +88,11 @@ export interface FieldMeaning {
    * (add-favourite-settings D3). `raw` kinds are never portable either.
    */
   portable?: false;
+  /**
+   * The setting has no effect while `field` (index 0) holds one of `values`: its row is dimmed but
+   * stays editable (setting-segments D5).
+   */
+  inactiveWhen?: { field: string; values: number[] };
 }
 
 const choice = (...opts: [number, string, string][]): Kind =>
@@ -127,7 +135,7 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
     label: 'Steps', group: 'ramp', help: 'Ramp speed of the smooth ramp, number of steps of the stepped ramps. With 1 step the stepped ramp sits halfway between floor and ceiling; up to 150 steps.',
     kind: { kind: 'number', min: 1, max: 'ramp', unit: 'steps' },
     elements: [
-      { label: 'smooth ramp speed', kind: { kind: 'number', min: 1, max: 255, specials: { 1: 'full speed' } }, help: '1 is full speed (about 2.5 s from floor to ceiling), 2 half speed (about 5 s), and so on.' },
+      { label: 'smooth ramp speed', kind: { kind: 'number', min: 1, max: 255, specials: { 1: 'full speed' }, segments: false }, help: '1 is full speed (about 2.5 s from floor to ceiling), 2 half speed (about 5 s), and so on.' },
       { label: 'stepped ramp' },
       { label: 'Simple UI ramp' },
     ],
@@ -150,6 +158,7 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
   manual_memory_timer: {
     label: 'Manual memory timer', group: 'ramp', help: 'Only used when manual memory is on: 0 means always the manual memory level; N means the last level if the light was off for less than N minutes, else the manual memory level. Keep it at 36 minutes or less: above that the firmware’s count overflows and the timer fires far too early.',
     kind: { kind: 'number', min: 0, max: 255, unit: 'min', specials: { 0: 'always' } },
+    inactiveWhen: { field: 'manual_memory', values: [0] },
   },
   // ui/anduril/ramp-mode.c set_level_and_therm_target: animate when `cfg.smooth_steps_style && diff > 1`
   smooth_steps_style: {
@@ -217,23 +226,27 @@ export const SEMANTICS: Record<string, FieldMeaning> = {
   aux_low_ramp_level: {
     label: 'Aux low while on', group: 'aux', help: AUX_LOW_HELP,
     kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
+    inactiveWhen: { field: 'aux_while_on', values: [0] },
   },
   // fsm/ramping.c: aux high when `level > aux_high_ramp_level`; stored like aux_low_ramp_level
   aux_high_ramp_level: {
     label: 'Aux high while on', group: 'aux', help: AUX_HIGH_HELP,
     kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
+    inactiveWhen: { field: 'aux_while_on', values: [0] },
   },
   // Older name (r2025-07-07 ui/anduril/load-save-config-fsm.h): fsm/ramping.c `level > cfg.button_led_low_ramp_level`,
   // battcheck-mode.c `cfg.button_led_low_ramp_level = value - 1`; same meaning as aux_low_ramp_level
   button_led_low_ramp_level: {
     label: 'Aux low while on', group: 'aux', help: AUX_LOW_HELP,
     kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
+    inactiveWhen: { field: 'aux_while_on', values: [0] },
   },
   // Older name (r2025-07-07): fsm/ramping.c `<< (level > cfg.button_led_high_ramp_level)`, battcheck-mode.c `value - 1`;
   // same meaning as aux_high_ramp_level
   button_led_high_ramp_level: {
     label: 'Aux high while on', group: 'aux', help: AUX_HIGH_HELP,
     kind: { kind: 'level', min: 0, above: true, specials: { 255: 'never' } },
+    inactiveWhen: { field: 'aux_while_on', values: [0] },
   },
   // ui/anduril/aux-leds.c: voltage shown while `arg < post_off_voltage * SLEEP_TICKS_PER_SECOND`; 0 skips it (off-mode.c)
   post_off_voltage: {

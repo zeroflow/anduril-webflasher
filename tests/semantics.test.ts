@@ -76,3 +76,29 @@ describe('portable settings (add-favourite-settings 2.1)', () => {
     expect(isPortable('autolock_time')).toBe(true);
   });
 });
+
+describe('segments and dependencies (setting-segments 4.1, 5.1)', () => {
+  const elementKinds = Object.entries(SEMANTICS).flatMap(([name, m]) => [
+    { name, kind: m.kind },
+    ...(m.elements ?? []).flatMap((e, i) => (e.kind ? [{ name: `${name}[${i}]`, kind: e.kind }] : [])),
+  ]);
+
+  it('lets only the smooth ramp speed opt out of special segments', () => {
+    const out = elementKinds.filter((e) => (e.kind.kind === 'number' || e.kind.kind === 'level') && e.kind.segments === false).map((e) => e.name);
+    expect(out).toEqual(['ramp_stepss[0]']);
+  });
+
+  it('names a field of SEMANTICS in every inactiveWhen, with values that field can hold', () => {
+    const deps = Object.entries(SEMANTICS).filter(([, m]) => m.inactiveWhen);
+    expect(deps.map(([n]) => n).sort()).toEqual([
+      'aux_high_ramp_level', 'aux_low_ramp_level', 'button_led_high_ramp_level', 'button_led_low_ramp_level', 'manual_memory_timer',
+    ]);
+    for (const [name, m] of deps) {
+      const other = SEMANTICS[m.inactiveWhen!.field];
+      expect(other, name).toBeDefined();
+      const k = other.kind;
+      const holds = (v: number) => (k.kind === 'choice' ? k.options.some((o) => o.value === v) : (k.kind === 'level' || k.kind === 'number') && k.specials?.[v] !== undefined);
+      for (const v of m.inactiveWhen!.values) expect(holds(v), `${name}: ${v}`).toBe(true);
+    }
+  });
+});

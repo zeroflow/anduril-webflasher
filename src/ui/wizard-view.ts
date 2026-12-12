@@ -11,6 +11,7 @@ import { download, html, revealIfHidden, type Raw } from './dom';
 import { caution, checksumDetails, display, key, notice, statusLine, type DisplayData, type StatusLineInput } from './panel';
 import { helpKey, helpText } from './explain';
 import { dragHandleOf, lightEditorOf, settingsBlock } from './settings-view';
+import { afterFocusMoved, keepFocus, leftOnSpecial, trackPointer } from './focus';
 import { dragLevel, type DragHandle } from './ramp-axis';
 import { ISP_NO_DEVICE_CAUSES, NO_DEVICE_CAUSES } from './advice';
 
@@ -84,6 +85,11 @@ export class WizardView {
   private lastChoice: AdapterChoice | undefined;
 
   constructor(private root: HTMLElement, private wf: Workflow, private opts: WizardOptions) {
+    const pointerDown = trackPointer(root);
+    // A number field left holding a special: draw its segments again, the special chosen (setting-segments D3).
+    root.addEventListener('focusout', (ev) => {
+      if (leftOnSpecial(ev.target)) afterFocusMoved(pointerDown(), () => this.render(this.wf.state), (ev.target as HTMLElement).id);
+    });
     root.addEventListener('click', (ev) => {
       // Favourite toggle of a setting (add-favourite-settings D6): stores in the browser only.
       const fav = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-fav]');
@@ -265,21 +271,12 @@ export class WizardView {
 
   private render(s: State): void {
     // Re-rendering replaces the inputs: keep the focused settings input and its caret.
-    const doc = typeof document === 'undefined' ? null : document;
-    const active = doc?.activeElement;
-    const focus = doc && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && active.id && this.root.contains(active)
-      ? { id: active.id, start: active instanceof HTMLInputElement ? active.selectionStart : null, end: active instanceof HTMLInputElement ? active.selectionEnd : null } : null;
+    const restoreFocus = keepFocus(this.root);
     const previous = this.lastPhase;
     // After a flash the settings are the likely next step: open them (add-settings-after-flash D4).
     if (s.phase.name === 'verified' && previous === 'flashing') this.settingsOpen = true;
     this.root.innerHTML = this.markup(s);
-    if (focus) {
-      const el = doc!.getElementById(focus.id);
-      if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && !el.disabled) {
-        el.focus({ preventScroll: true });
-        if (el instanceof HTMLInputElement && el.type === 'text' && focus.start !== null) el.setSelectionRange(focus.start, focus.end);
-      }
-    }
+    restoreFocus();
     // Scroll rules (design D4): a new fault is brought into view; otherwise a phase change
     // brings the active step's content (its data-focus anchor) into view. Never on page load.
     const first = this.lastPhase === null;

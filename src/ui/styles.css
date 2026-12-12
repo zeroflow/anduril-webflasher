@@ -333,12 +333,12 @@ table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 
 .aux-choices label { position: relative; cursor: pointer; }
 .aux-choices label:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; }
 .aux-rows .was { display: block; font-size: 0.8125rem; margin-top: -0.25rem; }
-.aux-seg {
+.seg {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem;
   min-width: 4.75rem; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.2;
   border: 1px solid var(--housing-ink); border-radius: var(--key-radius); background: var(--housing); color: var(--housing-ink);
 }
-.aux-seg:has(input:checked) { background: var(--housing-ink); color: var(--housing); }
+.seg:has(input:checked) { background: var(--housing-ink); color: var(--housing); }
 .aux-sketch { display: block; width: 3.25rem; height: 0.75rem; fill: currentColor; }
 .aux-lamp, .aux-text {
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.25rem;
@@ -351,6 +351,36 @@ table.settings-table { border-collapse: collapse; font-size: 0.9375rem; margin: 
 .aux-lamp:has(input:checked) .aux-name, .aux-text:has(input:checked) .aux-name { font-weight: 700; }
 @container (max-width: 40rem) {
   .aux-block { grid-template-columns: minmax(0, 1fr); }
+}
+/*
+ * Setting segments (setting-segments D1, D6): small choices and the specials of a number as a row of
+ * segments in the aux pattern style, the chosen one in reverse; housing and ink only. A segment with
+ * a sketch has the aux segment's size, a text-only one shrinks to its text at the select's height.
+ */
+.segs { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.35rem; }
+.segs label { position: relative; cursor: pointer; }
+.segs label:has(input:disabled) { cursor: default; }
+.segs label:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; }
+.seg-sketch { display: block; width: 3.25rem; height: 0.75rem; overflow: visible; }
+.seg-text { min-width: 0; min-height: 2.25rem; padding: 0.2rem 0.65rem; }
+.seg-number:has(.seg-field) { flex-direction: row; gap: 0.5rem; }
+.seg-field { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.seg-field input[type='text'] { width: 4.5rem; }
+.seg:has(input:checked) .hint { color: inherit; }
+.settings-table tr.changed .segs { box-shadow: -0.6rem 0 0 -0.4rem var(--housing-ink); }
+.settings-table tr.unmarked .segs { opacity: 0.55; }
+/* a setting without effect (D5): dimmed, still editable; its [?] says why */
+.settings-table tr.inert-setting > td, .settings-table tr.inert-setting > th > .setting-label { opacity: 0.55; }
+/*
+ * Narrow screens: a row of segments does not fit beside its label, so each setting stacks its label,
+ * the light's value and the control, as the aux blocks do under 40rem. Matrices keep their tables.
+ */
+@media (max-width: 40rem) {
+  table.settings-table, .settings-table > tbody, .settings-table > tbody > tr, .settings-table > tbody > tr > :is(th, td) { display: block; }
+  .settings-table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .settings-table > tbody > tr:not(.group, .matrix-row) { padding: 0.35rem 0 0.5rem; border-bottom: 1px solid var(--frame); }
+  .settings-table > tbody > tr:not(.group, .matrix-row) > :is(th, td) { border: 0; padding: 0.1rem 0; }
+  .settings-table:not(.favourites-table) > tbody > tr:not(.group, .matrix-row) > td:nth-of-type(1)::before { content: 'on the light: '; color: var(--housing-muted); font-size: 0.875rem; }
 }
 .settings-table fieldset.modes { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; }
 /* Matrices (add-settings-views D1): a table per set of related settings, inside the group's row;

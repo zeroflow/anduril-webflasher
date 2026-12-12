@@ -127,6 +127,34 @@ be chosen. "Voltage (again)", the firmware's second copy of "voltage", is not of
 that has it stored shows the voltage lamp as chosen and keeps its byte until you choose a
 colour. Segments and lamps are radio buttons, so the arrow keys move between them.
 
+**Small choices as segments.** A setting with a few fixed choices shows them all at once as a
+row of segments, the chosen one set in reverse, in the style of the aux patterns: ramp style
+(smooth or stepped), smooth steps, hold from off, turbo style (also in the Simple UI), the
+interface (full UI or Simple UI) and the aux LEDs while on. Where a choice has a shape, its
+segment shows a small sketch: a rising line or a staircase for the ramp style, a jump or a short
+fade for smooth steps, a line that keeps rising after the floor or stays there for hold from off,
+and where 2C goes from a middle level (the ceiling, the top, or the ceiling and then the top) for
+turbo style. A long choice has a short name in its segment; pointing at it shows the full one.
+A stored value the build does not name is an extra chosen segment "7 (not named by this build)"
+before the others, kept until you choose another. Segments are radio buttons: the arrow keys move
+between them.
+
+**Off is a segment beside the number.** A number or level whose special values turn it off or
+switch its mode shows a segment for each of them and one segment for the number: auto lock
+(off, or after N minutes), voltage after off (off, or N s), manual memory (off, last level, or a
+level), the manual memory timer (always, or N min), jump start (off, or a level), aux low and
+high while on (never, or above a level), and the tint ramp (smooth, middle only, or N steps, with
+the ramp style's sketches). The number field shows only while its segment is chosen; Tab reaches
+it after the segments. Choosing that segment brings back the light's own number, else the
+build's default, else the lowest allowed number; typing a special value such as 0 into the field
+is accepted too and shows as that segment once you leave the field. The smooth ramp speed's
+"full speed" is the fastest speed, not a mode, so it stays a plain number.
+
+**Settings without effect are dimmed.** The manual memory timer does nothing while manual memory
+is off, and aux low and high while on do nothing while "Aux LEDs while on" is off. These rows
+are dimmed but stay editable, and their `[?]` says which setting they depend on. They follow the
+edit: choosing "RGB aux on" undims aux low and high at once.
+
 **The ramp axis.** Above the ramp table, a drawing shows the levels 1 to the ramp size
 (150 on most lights) with a lane per ramp from its floor to its ceiling. It shows levels,
 not brightness: the output rises slowly at the bottom of the ramp and steeply at the top, so
@@ -150,7 +178,7 @@ change; the table stays the way to enter an exact value and to edit by keyboard.
 **Names come from the build.** Strobe modes, channel modes and aux patterns and colours are
 named and numbered as the matched firmware build has them, because they differ between
 builds: `strobe_type` 2 is lightning storm on one light and police colour strobe on another.
-They are offered as dropdowns or as the rows of their table; the aux LED settings, which pack
+They are offered as dropdowns (these lists are long) or as the rows of their table; the aux LED settings, which pack
 pattern and colour into one byte, as pattern segments and colour lamps; the channel modes in rotation as one
 checkbox per mode; a tactical slot as a level or a strobe mode. Levels are entered as a number "of 150", durations and
 temperatures with their unit.
