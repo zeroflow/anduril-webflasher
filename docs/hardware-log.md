@@ -236,3 +236,18 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - 3. Repeated:        pass (maintainer): adapter pulled during the flash and again during the retry; the retry key
                       was offered again, and the last retry finished with the new firmware on the light.
 - 4. ISP:             skipped (maintainer): the retry flow is the same on ISP; the UPDI run covers it.
+
+### 2026-12-18 – serial port closed and at once reopened (Reforge Automatic Firmware Update)
+- Adapter:            CH340 UPDI adapter (USB 1A86:7523), Chrome, Windows
+- Test:               a second read in one session (Reforge called `startOver()` and read at once), and the next light
+                      after a flash (the session dropped the connection and reconnected at once, `ensureBackup`)
+- Result:             fail: "No light answered (No echo received for UPDI command: NetworkError: The device has been
+                      lost.)"; after the flash case the adapter was gone from the browser until its USB cable was replugged
+- Notes:              a reopen pressed by hand seconds after the close works (2026-12-13). `UpdiProgrammer.connect` now waits
+                      `REOPEN_GAP_MS` (1.5 s) after its own close of the same port. Not yet confirmed on the hardware.
+- Follow-up:          the gap alone did not help when the adapter's USB cable was unplugged and replugged between lights
+                      (Windows played the connect sound, the read failed; a second replug after the failure worked). The
+                      port stayed open over the replug. `UpdiProgrammer` now closes it on the port's `disconnect` event.
+- Follow-up 2:        with the port closed at the unplug, an adapter replugged while the flash confirmation waited made the
+                      flash key fail. `flash()` now reconnects after the confirmation (`reconnectSame`) and goes on only
+                      with the light that was read (same signature and serial); a light without a serial is refused.
