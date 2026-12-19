@@ -1362,3 +1362,242 @@ describe('wizard frame: settings of this light (add-eeprom-editor 5.1-5.3)', () 
     });
   });
 });
+
+describe('wizard: an unkept, unsaved backup is not lost without an answer (guard-unkept-backup)', () => {
+  const D4 = manifest.entries.find((e) => e.mcu === 'attiny85' && e.name === 'hank-emisar-d4')!;
+  const stub = () => ({ addEventListener() {}, innerHTML: '', querySelector: () => null, contains: () => false }) as unknown as HTMLElement;
+  /** An attiny85 whose flash has no version string (custom firmware): its backup cannot be kept. */
+  function d4s(extra: Partial<WorkflowDeps> = {}) {
+    const fake = new FakeProgrammer({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) });
+    const h = { connects: 0 };
+    const wf = new Workflow({ programmer: async () => { h.connects++; return fake; }, loadHex: async (e) => hexOf(e), autoBackup: true, ...extra });
+    wf.setManifest(manifest);
+    const view = new WizardView(stub(), wf, { serialSupported: true, usbSupported: true, onError: (m) => { throw new Error(m); } });
+    const act = (a: string) => (view as any).act(a) as Promise<void>;
+    return { wf, view, fake, h, act, out: () => view.markup(wf.state) };
+  }
+  /** "save ZIP" downloads through the DOM: give it a document for the call. */
+  async function withDocument(fn: () => Promise<void>) {
+    const g = globalThis as Record<string, unknown>;
+    const saved = g.document;
+    g.document = new JSDOM('<!doctype html><body></body>').window.document;
+    try { await fn(); } finally { g.document = saved; }
+  }
+  const actionsOf = (out: string) => out.replace(/\s+/g, ' ');
+
+  it('asks before flashing; cancel writes nothing, "flash without saving" writes (2.1)', async () => {
+    const t = d4s();
+    await t.wf.connect();
+    t.wf.select(D4);
+    await t.act('flash');
+    expect(t.wf.state.phase.name).toBe('ready');
+    let out = t.out();
+    expect(out).toContain('id="risk-confirm"');
+    expect(out).toContain('if the flash fails, it is lost');
+    expect(out).toContain('<button type="button" class="primary" data-action="download-backup" >save ZIP</button>');
+    expect(out).toContain('data-action="confirm-flash-unsaved" >flash without saving</button>');
+    expect(out).toContain('data-action="cancel-risk"');
+    expect(t.fake.log.join(' ')).not.toMatch(/erase|write/i);
+    await t.act('cancel-risk');
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.wf.state.phase.name).toBe('ready');
+    await t.act('flash');
+    await t.act('confirm-flash-unsaved');
+    expect(t.wf.state.phase.name).toBe('verified');
+    out = t.out();
+    expect(out).not.toContain('id="risk-confirm"');
+  });
+
+  it('"save ZIP" closes the question without flashing; the next "flash" writes at once (2.1)', async () => {
+    const t = d4s();
+    await t.wf.connect();
+    t.wf.select(D4);
+    await t.act('flash');
+    await withDocument(() => t.act('download-backup'));
+    expect(t.wf.state.zipSaved).toBe(true);
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.wf.state.phase.name).toBe('ready');
+    await t.act('flash');
+    expect(t.wf.state.phase.name).toBe('verified');
+  });
+
+  it('asks before restoring a file or a stored state, not before restoring the session backup (2.2)', async () => {
+    const t = d4s();
+    await t.wf.connect();
+    const calls: string[] = [];
+    const real = t.wf.restoreFile.bind(t.wf);
+    t.wf.restoreFile = async (n, b) => { calls.push(`file ${n}`); return real(n, b); };
+    t.wf.restoreState = async (id) => { calls.push(`state ${id}`); };
+    const hexName = '0111_attiny85_20261211-070000_flash.hex';
+    await t.view.restoreFile(hexName, new TextEncoder().encode(':00000001FF\n'));
+    expect(calls).toEqual([]);
+    expect(t.out()).toContain('data-action="confirm-restore-unsaved" >restore without saving</button>');
+    expect(t.out()).toContain('if the restore fails, it is lost');
+    await t.act('confirm-restore-unsaved');
+    expect(calls).toEqual([`file ${hexName}`]);
+    // then the page's own question about a backup of unknown origin, as before
+    expect(t.out()).toContain(`Restore the file ${hexName}?`);
+    await t.wf.cancelRestore();
+    await t.view.restoreState('abc');
+    expect(calls).toHaveLength(1);
+    expect(t.out()).toContain('restore without saving');
+    await t.act('cancel-risk');
+    expect(calls).toHaveLength(1);
+    // the session backup itself: no question
+    t.wf.select(D4);
+    t.fake.corruptWrites = true;
+    await t.act('flash');
+    await t.act('confirm-flash-unsaved');
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'verify' });
+    t.fake.corruptWrites = false;
+    await t.act('restore-session');
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+  });
+
+  it('states the risk in the settings confirmation and offers the ZIP, without a second question (2.3)', async () => {
+    const LUME = manifest.entries.find((e) => e.name === 'hank-lume-x1')!;
+    const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
+    const catalog: CatalogSource = {
+      index: async () => json<ReleaseIndex>('releases.json'),
+      layoutIndex: async () => ({ schema: 1, releases: [] }),
+      manifest: async (p) => json<ReleaseManifest>(p),
+      hexImage: async (e, m) => parseIntelHex(readFileSync(join(ROOT, 'releases', m.tag, 'hex', e.file), 'utf8')).data,
+      layout: async (m, p) => json<EepromLayout>(`releases/${m.tag}/${p}`),
+    };
+    const layout = json<EepromLayout>(`releases/${manifest.tag}/${LUME.layout}`);
+    const ceil = layout.fields.findIndex((f) => f.name === 'ramp_ceils');
+    for (const kept of [false, true]) {
+      const t = setup({ mcu: 'avr32dd20', flash: hexOf(LUME) }, { catalog, ...(kept ? { library: new MemoryLibrary() } : {}) });
+      await t.wf.connect();
+      await t.wf.backup();
+      t.wf.editSetting(ceil, 0, '120');
+      t.wf.reviewSettings();
+      const confirm = /<div class="confirm" role="alert" tabindex="-1">[\s\S]*?<\/div>/.exec(t.out())![0];
+      if (kept) {
+        expect(confirm).not.toContain('not saved');
+        expect(confirm).not.toContain('download-backup');
+      } else {
+        expect(confirm).toContain('<strong>The backup of this light is not saved:</strong>');
+        expect(confirm).toContain('If the write fails, reconnecting replaces it.');
+        expect(confirm).toContain('data-action="download-backup"');
+      }
+      await (t.view as any).act('write-settings');
+      expect(t.out()).not.toContain('id="risk-confirm"');
+      expect(t.wf.state.phase.name).toBe('ready');
+      expect(t.out()).toContain('Settings written and verified (1 change)');
+    }
+  });
+
+  it('flashes a light whose backup is kept in the browser without the question (2.4)', async () => {
+    const t = setup({}, { library: new MemoryLibrary() });
+    await t.wf.connect();
+    await t.wf.backup();
+    expect(t.wf.state.device?.mcu).toBe('attiny1616');
+    await (t.view as any).act('flash');
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.wf.state.phase.name).toBe('verified');
+  });
+
+  it('asks before reconnecting after an interrupted flash, and puts "save ZIP" first (3.1, 3.2)', async () => {
+    const t = d4s();
+    await t.wf.connect();
+    t.wf.select(D4);
+    await t.act('flash');
+    t.fake.failWriteAfter = 3;
+    await t.act('confirm-flash-unsaved');
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+    const before = actionsOf(t.out());
+    expect(before).toContain('<button type="button" class="primary" data-action="download-backup" >save ZIP</button>');
+    expect(before).toContain('<button type="button" class="" data-action="connect" >reconnect</button>');
+    expect(t.h.connects).toBe(1);
+    await t.act('connect');
+    expect(t.h.connects).toBe(1);
+    expect(t.out()).toContain('data-action="confirm-reconnect-unsaved" >reconnect without saving</button>');
+    expect(t.out()).toContain('reconnecting can read a new backup in its place');
+    await t.act('confirm-reconnect-unsaved');
+    expect(t.h.connects).toBe(2);
+    expect(t.wf.state.phase.name).toBe('ready');
+  });
+
+  it('reconnects without the question once the ZIP is saved; "reconnect" is the primary key again (3.1, 3.2)', async () => {
+    const t = d4s();
+    await t.wf.connect();
+    t.wf.select(D4);
+    t.fake.failWriteAfter = 3;
+    await t.act('flash');
+    await t.act('confirm-flash-unsaved');
+    await withDocument(() => t.act('download-backup'));
+    const after = actionsOf(t.out());
+    expect(after).toContain('<button type="button" class="primary" data-action="connect" >reconnect</button>');
+    expect(after).not.toContain('class="primary" data-action="download-backup"');
+    expect(after).toContain('is in the ZIP you saved');
+    await t.act('connect');
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.h.connects).toBe(2);
+  });
+
+  it('reconnects a kept attiny1634 backup without the question, and keeps it listed for restore (3.1)', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny1634', flash: firmware('0273', '2024-04-20') });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    const view = new WizardView(stub(), wf, { serialSupported: true, usbSupported: true, onError: (m) => { throw new Error(m); } });
+    await wf.connect();
+    fake.failWriteAfter = 3;
+    await (view as any).act('flash');
+    expect(wf.state.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+    expect(view.markup(wf.state)).toContain('<button type="button" class="primary" data-action="connect" >reconnect</button>');
+    await (view as any).act('connect');
+    expect(view.markup(wf.state)).not.toContain('id="risk-confirm"');
+    expect(wf.state.recovery?.reconnected).toBe(true);
+  });
+
+  it('asks before "retry write" after a lost connection, not after a failed verify (3.1, 3.2)', async () => {
+    const LUME = manifest.entries.find((e) => e.name === 'hank-lume-x1')!;
+    const json = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), 'utf8')) as T;
+    const catalog: CatalogSource = {
+      index: async () => json<ReleaseIndex>('releases.json'),
+      layoutIndex: async () => ({ schema: 1, releases: [] }),
+      manifest: async (p) => json<ReleaseManifest>(p),
+      hexImage: async (e, m) => parseIntelHex(readFileSync(join(ROOT, 'releases', m.tag, 'hex', e.file), 'utf8')).data,
+      layout: async (m, p) => json<EepromLayout>(`releases/${m.tag}/${p}`),
+    };
+    const layout = json<EepromLayout>(`releases/${manifest.tag}/${LUME.layout}`);
+    const ceil = layout.fields.findIndex((f) => f.name === 'ramp_ceils');
+    const t = setup({ mcu: 'avr32dd20', flash: hexOf(LUME) }, { catalog });
+    await t.wf.connect();
+    await t.wf.backup();
+    const prog = () => (t.wf as unknown as { prog: FakeProgrammer }).prog;
+    prog().failEepromWriteAfter = 0;
+    t.wf.editSetting(ceil, 0, '120');
+    t.wf.reviewSettings();
+    await (t.view as any).act('write-settings');
+    expect(t.wf.state.phase).toMatchObject({ name: 'settings-failed', kind: 'connection' });
+    const out = actionsOf(t.out());
+    expect(out).toContain('<button type="button" class="primary" data-action="download-backup" >save ZIP</button>');
+    expect(out).toContain('<button type="button" class="" data-action="connect" >reconnect</button>');
+    const first = prog();
+    await (t.view as any).act('retry-settings');
+    expect(prog()).toBe(first);
+    expect(t.wf.state.phase.name).toBe('settings-failed');
+    expect(t.out()).toContain('data-action="confirm-retry-unsaved" >retry without saving</button>');
+    await (t.view as any).act('cancel-risk');
+    await (t.view as any).act('connect');
+    expect(t.out()).toContain('reconnect without saving');
+    await (t.view as any).act('cancel-risk');
+    await (t.view as any).act('retry-settings');
+    await (t.view as any).act('confirm-retry-unsaved');
+    expect(t.wf.state.phase.name).toBe('ready');
+    expect(t.out()).toContain('Settings written and verified (1 change)');
+    // a failed verify retries on the same connection: the backup is not replaced, no question
+    prog().corruptEepromWrites = true;
+    t.wf.editSetting(ceil, 0, '110');
+    t.wf.reviewSettings();
+    await (t.view as any).act('write-settings');
+    expect(t.wf.state.phase).toMatchObject({ name: 'settings-failed', kind: 'verify' });
+    prog().corruptEepromWrites = false;
+    await (t.view as any).act('retry-settings');
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.wf.state.phase.name).toBe('ready');
+  });
+});

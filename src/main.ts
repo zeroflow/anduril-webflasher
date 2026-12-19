@@ -87,8 +87,9 @@ void favouritesModel.loadCombined(catalogSrc);
 // Overview of all stored lights: works without a connection and without Web Serial.
 const overview = new OverviewModel(library, persistence);
 // Restoring a stored state writes through the workflow; progress and result show in the
-// wizard frame, which brings them into view (rework-page-hierarchy D4/D7).
-new OverviewView($('overview'), overview, { onRestore: (contentId) => wf.restoreState(contentId).catch((e) => showError((e as Error).message)) });
+// wizard frame, which brings them into view (rework-page-hierarchy D4/D7). The wizard asks
+// first while the session backup is the only copy (guard-unkept-backup D3).
+new OverviewView($('overview'), overview, { onRestore: (contentId) => wizard.restoreState(contentId) });
 wf.subscribe((s) => {
   if (!s.device) return overview.setConnected(null);
   const id = s.identification;

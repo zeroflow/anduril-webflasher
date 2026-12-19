@@ -21,6 +21,7 @@ import { html, type Raw } from './dom';
 import { caution, key } from './panel';
 import { RAMP_AXIS_HELP, rampAxisView, type DragHandle } from './ramp-axis';
 import { helpKey, helpText } from './explain';
+import { backupAtRisk } from './backup-risk';
 
 const UNKNOWN_REASON: Record<'no-version' | 'no-match' | 'no-layout' | 'ambiguous', string> = {
   'no-version': 'No Anduril version string was found in its flash.',
@@ -778,7 +779,8 @@ function editable(s: State, st: Editable, wf: Workflow): Raw {
     ? html`<div class="confirm" role="alert" tabindex="-1"><p>Write ${st.confirming.length} ${st.confirming.length === 1 ? 'change' : 'changes'} to the light?</p>
         <ul>${st.confirming.map((c) => html`<li>${c.text.label} <code>${c.text.name}</code>: ${c.text.from} → ${c.text.to}</li>`)}</ul>
         <p class="hint">The backup read in this session keeps the settings from before the write.</p>
-        <p class="actions">${key('write settings', 'write-settings', 'primary')} ${key('cancel', 'cancel-settings')}</p></div>`
+        ${backupAtRisk(s) ? html`<p><strong>The backup of this light is not saved:</strong> it is not kept in this browser and not saved as a ZIP. If the write fails, reconnecting replaces it.</p>` : ''}
+        <p class="actions">${key('write settings', 'write-settings', 'primary')} ${backupAtRisk(s) ? html`${key('save ZIP', 'download-backup')} ` : ''}${key('cancel', 'cancel-settings')}</p></div>`
     : html`${settingsActions(s, st, wf, 'top')}${applyReport(st)}`;
   const meaning = st.layout.facts
     ? html`Each setting is shown by what it means in this build; its [?] says what it does, and pointing at its name shows the firmware's own name. Values are checked against each setting's range; a value this build does not name is kept as it is.`

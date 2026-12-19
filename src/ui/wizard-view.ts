@@ -14,6 +14,7 @@ import { dragHandleOf, lightEditorOf, settingsBlock } from './settings-view';
 import { afterFocusMoved, keepFocus, leftOnSpecial, trackPointer } from './focus';
 import { dragLevel, type DragHandle } from './ramp-axis';
 import { ISP_NO_DEVICE_CAUSES, NO_DEVICE_CAUSES } from './advice';
+import { backupAtRisk, keptInBrowser } from './backup-risk';
 
 const STEP_TITLE: Record<StepId, string> = {
   connect: 'connect',
@@ -54,21 +55,27 @@ export interface WizardOptions {
   onError(message: string): void;
 }
 
-/** Whether the session backup is kept in this browser (its state is stored). */
-function keptInBrowser(s: State): boolean {
-  const l = s.library;
-  if (!l || !l.current || l.error) return false;
-  return l.states.some((st) => st.contentId === l.current);
-}
+/** An action that can lose the only copy of the session backup (guard-unkept-backup D1). */
+type RiskKind = 'start-over' | 'flash' | 'restore' | 'reconnect' | 'retry';
 
-/** Start over would lose the only copy of the session backup (design D5). */
-function startOverLosesBackup(s: State): boolean {
-  return !!s.backup && !s.zipSaved && !keptInBrowser(s);
+const RISK: Record<RiskKind, { consequence: string; go: string }> = {
+  'start-over': { consequence: 'Starting over loses it.', go: 'start over without the backup' },
+  flash: { consequence: 'It exists only in this page: if the flash fails, it is lost.', go: 'flash without saving' },
+  restore: { consequence: 'It exists only in this page: if the restore fails, it is lost.', go: 'restore without saving' },
+  reconnect: { consequence: 'It exists only in this page: reconnecting can read a new backup in its place, and this one is lost.', go: 'reconnect without saving' },
+  retry: { consequence: 'It exists only in this page: the retry reconnects and reads a new backup in its place, and this one is lost.', go: 'retry without saving' },
+};
+
+/** The go-ahead key's action; start over keeps its own. */
+function goAction(kind: RiskKind): string {
+  return kind === 'start-over' ? 'confirm-start-over' : `confirm-${kind}-unsaved`;
 }
 
 export class WizardView {
-  /** "start over" waits for confirmation because the backup would be lost. */
-  private confirmStartOver = false;
+  /** An action waiting for an answer because the only copy of the backup would be at risk (D1). */
+  private pendingRisk: { kind: RiskKind; run: () => Promise<void> | void } | null = null;
+  /** The risk question was open at the last render: bring it into view when it opens. */
+  private lastRisk = false;
   private lastPhase: State['phase']['name'] | null = null;
   private lastFault: State['notice'] = null;
   /** The settings confirmation was open at the last render (add-settings-after-flash D5). */
@@ -130,7 +137,7 @@ export class WizardView {
       if (t instanceof HTMLInputElement && t.id === 'restore-file' && t.files?.[0]) {
         const f = t.files[0];
         t.value = ''; // choosing the same file again fires another change
-        void f.arrayBuffer().then((buf) => this.run(() => this.wf.restoreFile(f.name, new Uint8Array(buf))));
+        void f.arrayBuffer().then((buf) => this.restoreFile(f.name, new Uint8Array(buf)));
       }
     });
     // Ramp axis (add-settings-views D4): a handle drag sends the same edit as typing the level.
@@ -181,6 +188,27 @@ export class WizardView {
     });
   }
 
+  /**
+   * Run `fn` at once, or ask first while the session backup is the only copy (D1). The
+   * question closes by itself once the risk is gone ("save ZIP"), without running `fn` (D2).
+   */
+  private guard(kind: RiskKind, fn: () => Promise<void> | void): Promise<void> {
+    if (!backupAtRisk(this.wf.state)) return this.run(fn);
+    this.pendingRisk = { kind, run: fn };
+    this.render(this.wf.state);
+    return Promise.resolve();
+  }
+
+  /** Restore a stored state (from the overview); asks first while the backup is at risk (D3). */
+  restoreState(contentId: string): Promise<void> {
+    return this.guard('restore', () => this.wf.restoreState(contentId));
+  }
+
+  /** Restore a ZIP or hex file; asks first while the backup is at risk (D3). */
+  restoreFile(name: string, bytes: Uint8Array): Promise<void> {
+    return this.guard('restore', () => this.wf.restoreFile(name, bytes));
+  }
+
   private async run(fn: () => Promise<void> | void): Promise<void> {
     try {
       await fn();
@@ -194,19 +222,28 @@ export class WizardView {
     switch (action) {
       // Reconnect, try again and the one-press key reopen the adapter opened last; with none
       // opened yet, 'last' is 'auto'. Only the two adapter keys open a chooser (reopen-last-adapter D3).
-      case 'connect': return this.connect('last');
+      // Reconnecting can read a new backup in place of the only copy (D4).
+      case 'connect': return this.guard('reconnect', () => this.connect('last'));
       case 'connect-auto': return this.connect('last');
       case 'connect-updi': return this.connect('updi');
       case 'connect-usbasp': return this.connect('usbasp');
-      case 'start-over': return this.run(() => this.startOver());
-      case 'confirm-start-over': return this.run(() => { this.confirmStartOver = false; this.restoreOpen = false; this.otherOpen = false; this.settingsOpen = false; return wf.startOver(); });
-      case 'cancel-start-over': return this.run(() => { this.confirmStartOver = false; this.render(wf.state); });
+      case 'start-over': return this.guard('start-over', () => this.startOver());
+      case 'confirm-start-over':
+      case 'confirm-flash-unsaved':
+      case 'confirm-restore-unsaved':
+      case 'confirm-reconnect-unsaved':
+      case 'confirm-retry-unsaved': {
+        const p = this.pendingRisk;
+        this.pendingRisk = null;
+        return p ? this.run(p.run) : Promise.resolve();
+      }
+      case 'cancel-risk': return this.run(() => { this.pendingRisk = null; this.render(wf.state); });
       case 'backup': return this.run(() => wf.backup());
       case 'download-backup': return this.run(() => this.downloadZip());
       case 'erase-locked': return this.run(() => wf.confirmEraseLocked());
       case 'decline-erase': return this.run(() => wf.declineEraseLocked());
       case 'confirm-other': return this.run(() => wf.confirmOtherModel());
-      case 'flash': return this.run(() => wf.flash());
+      case 'flash': return this.guard('flash', () => wf.flash());
       case 'restore-session': return this.run(() => wf.restoreSessionBackup());
       case 'confirm-restore': return this.run(() => wf.confirmRestore());
       case 'cancel-restore': return this.run(() => wf.cancelRestore());
@@ -217,10 +254,15 @@ export class WizardView {
       case 'apply-favourites': return this.run(() => wf.applyFavourites());
       case 'write-settings': return this.run(() => wf.writeSettings());
       // One press: reconnect if needed, back up, write without a second review (retry-settings-write D1).
-      case 'retry-settings': return this.run(async () => {
-        await wf.retrySettingsWrite('last');
-        await this.refreshGranted();
-      });
+      // After a lost connection the retry reconnects and reads a new backup (D4).
+      case 'retry-settings': {
+        const retry = async () => {
+          await wf.retrySettingsWrite('last');
+          await this.refreshGranted();
+        };
+        const p = wf.state.phase;
+        return p.name === 'settings-failed' && p.kind === 'connection' ? this.guard('retry', retry) : this.run(retry);
+      }
       default: return Promise.resolve();
     }
   }
@@ -234,11 +276,6 @@ export class WizardView {
   }
 
   private async startOver(): Promise<void> {
-    if (startOverLosesBackup(this.wf.state)) {
-      this.confirmStartOver = true;
-      this.render(this.wf.state);
-      return;
-    }
     this.restoreOpen = false;
     this.otherOpen = false;
     this.settingsOpen = false;
@@ -255,7 +292,7 @@ export class WizardView {
 
   /** The frame's markup for a state; `render` puts it into the page. */
   markup(s: State): string {
-    if (this.confirmStartOver && !startOverLosesBackup(s)) this.confirmStartOver = false;
+    if (this.pendingRisk && !backupAtRisk(s)) this.pendingRisk = null;
     const steps = this.wf.steps();
     const faulted = ['no-device', 'unsupported', 'backup-failed', 'failed'].includes(s.phase.name);
     return html`
@@ -269,7 +306,7 @@ export class WizardView {
       <div class="panel">
         ${this.opts.serialSupported ? display(this.displayData(s), this.reading(s)) : ''}
         ${this.opts.serialSupported ? this.status(s) : ''}
-        ${this.confirmStartOver ? this.startOverConfirm() : ''}
+        ${this.pendingRisk ? this.riskConfirm(this.pendingRisk.kind) : ''}
         ${s.notice ? notice(s.notice) : ''}
         ${this.body(s)}
       </div>`.html;
@@ -293,8 +330,16 @@ export class WizardView {
     const confirming = s.settings?.kind === 'editable' && !!s.settings.confirming;
     const newConfirm = confirming && !this.lastConfirming;
     this.lastConfirming = confirming;
+    const newRisk = !!this.pendingRisk && !this.lastRisk;
+    this.lastRisk = !!this.pendingRisk;
     if (first) return;
-    if (newFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
+    // The question can come from a key far below (flash, restore in the overview): bring it to the user.
+    if (newRisk) {
+      const c = this.root.querySelector<HTMLElement>('#risk-confirm');
+      c?.focus({ preventScroll: true });
+      revealIfHidden(c, 'whole');
+    }
+    else if (newFault) revealIfHidden(this.root.querySelector('.notice.fault'), 'whole');
     // The confirmation opens above the table, whichever review key was used: bring it to the user.
     else if (newConfirm) {
       const c = this.root.querySelector<HTMLElement>('#settings-details .confirm');
@@ -330,12 +375,14 @@ export class WizardView {
     return html`${statusLine(i)}${s.library?.error ? html`<p class="status-note hint">${s.library.error}</p>` : ''}`;
   }
 
-  private startOverConfirm(): Raw {
-    return html`<div class="confirm" role="alert">
-      <p>The backup of this light is not kept in this browser and has not been saved as a ZIP. Starting over loses it.</p>
-      <p class="actions">${key('save ZIP', 'download-backup')}
-        ${key('start over without the backup', 'confirm-start-over', 'danger')}
-        ${key('cancel', 'cancel-start-over')}</p></div>`;
+  /** The question before an action that would lose the only copy of the backup (D1). */
+  private riskConfirm(kind: RiskKind): Raw {
+    const r = RISK[kind];
+    return html`<div class="confirm" id="risk-confirm" role="alert" tabindex="-1">
+      <p>The backup of this light is not kept in this browser and has not been saved as a ZIP. ${r.consequence}</p>
+      <p class="actions">${key('save ZIP', 'download-backup', 'primary')}
+        ${key(r.go, goAction(kind), 'danger')}
+        ${key('cancel', 'cancel-risk')}</p></div>`;
   }
 
   private body(s: State): Raw {
@@ -595,9 +642,10 @@ export class WizardView {
       const inBrowser = !!s.recovery || keptInBrowser(s);
       const kept = inBrowser
         ? html`The backup taken before flashing stays in this browser with the backups of model ${s.recovery?.modelNumber ?? s.backup?.modelNumber ?? ''}; after reconnecting, the page lists them for this light to restore.`
-        : html`<strong>The backup taken before flashing is not kept in this browser.</strong> Save it as a ZIP now, then restore that file after reconnecting.`;
-      return html`<p>Press the adapter on and reconnect. This light has no serial number, so the page reads a new backup of it. ${kept}</p>
-        ${inBrowser ? '' : html`<p class="actions">${key('save ZIP', 'download-backup', 'primary')}</p>`}`;
+        : s.zipSaved
+          ? html`The backup taken before flashing is in the ZIP you saved; restore that file after reconnecting.`
+          : html`<strong>The backup taken before flashing is not kept in this browser.</strong> Save it as a ZIP now, then restore that file after reconnecting.`;
+      return html`<p>Press the adapter on and reconnect. This light has no serial number, so the page reads a new backup of it. ${kept}</p>`;
     }
     const via = s.device && protocolOf(s.device) === 'isp' ? 'the USBasp' : 'UPDI';
     return html`<p>The light can still be reached over ${via}. ${kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>`;
@@ -605,8 +653,8 @@ export class WizardView {
 
   /** A settings write that did not verify or lost the connection (add-eeprom-editor 5.2). */
   private settingsFailed(s: State, p: Extract<Phase, { name: 'settings-failed' }>): Raw {
-    // Reconnecting reads a new backup; the one from before the write must not get lost.
-    const safe = s.zipSaved || keptInBrowser(s);
+    // Reconnecting reads a new backup; the one from before the write must not get lost (D5).
+    const safe = !backupAtRisk(s);
     return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Settings write failed' : 'Writing settings was interrupted'}</h3>
       <p>${p.error}</p>
       ${p.retry ? html`<p><strong>${p.retry}</strong></p>` : ''}
@@ -635,7 +683,8 @@ export class WizardView {
       return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Verify failed' : 'Flashing was interrupted'}</h3>
         <p>${p.error}</p>
         ${this.failedAdvice(s, p.kind)}
-        <p class="actions">${p.kind === 'connection' ? html`${key('reconnect', 'connect', 'primary')}` : ''}
+        <p class="actions">${backupAtRisk(s) ? key('save ZIP', 'download-backup', 'primary') : ''}
+        ${p.kind === 'connection' ? key('reconnect', 'connect', backupAtRisk(s) ? 'plain' : 'primary') : ''}
         ${key('flash again', 'flash')}
         ${s.recovery?.reconnected ? key('restore backup from before the write', 'restore-session')
           : s.backup ? key('restore backup', 'restore-session') : ''}</p></div>`;
