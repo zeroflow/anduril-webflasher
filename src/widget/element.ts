@@ -12,6 +12,8 @@ import { catalogSource } from '../lib/catalog-source';
 import { devCatalog } from '../dev-catalog';
 import type { CatalogSource } from '../lib/build-match';
 import { grantedAdapters, openAdapter, singleGranted, type AdapterEnv } from '../workflow/adapter';
+import { USBASP_FILTER } from '../workflow/usbasp-programmer';
+import { adapterRows, type AdapterRow } from '../workflow/adapter-box';
 import type { Programmer } from '../workflow/programmer';
 import type { UsbDeviceLike, UsbLike } from '../workflow/usbasp-programmer';
 import { download } from '../ui/dom';
@@ -74,6 +76,26 @@ export class AndurilLightElement extends HTMLElement {
   private devFake: (() => Promise<Programmer>) | false | undefined;
   private lastPhase: string | null = null;
   private lastProgress = '';
+  /** The adapter box: the granted, plugged-in adapters, and the one opened last. */
+  private adapters: AdapterRow[] | undefined;
+  private opened: SerialPort | UsbDeviceLike | null = null;
+  /** Plugged in or out: a newly plugged-in adapter this site may use replaces the others (one adapter at a time). */
+  private readonly onPlug = (e: Event) => {
+    const n = this.nav() as unknown as { serial?: EventTarget };
+    const added = e.type !== 'connect' ? null
+      : (e as unknown as { device?: UsbDeviceLike }).device ?? (e.target && e.target !== n.serial ? e.target as unknown as SerialPort : null);
+    if (added) { void this.keepOnly(added); return; }
+    if (e.type !== 'connect') { void this.refreshAdapters(); return; }
+    // the event didn't say which adapter: the one new in the list is the one plugged in
+    void (async () => {
+      const before = new Set((this.adapters ?? []).map((r) => r.handle));
+      const g = await grantedAdapters(this.env());
+      const fresh = ([...g.ports, ...g.usbasps] as (SerialPort | UsbDeviceLike)[]).filter((h) => !before.has(h));
+      await (fresh.length === 1 ? this.keepOnly(fresh[0]) : this.refreshAdapters());
+    })();
+  };
+  private shownDevice = false;
+  private adapterSig = '';
 
   constructor() {
     super();
@@ -230,7 +252,7 @@ export class AndurilLightElement extends HTMLElement {
     this.activated = false;
     this.preferred = null;
     this.hint = null;
-    if (preferred) return openAdapter(preferred, env);
+    if (preferred) return this.track(openAdapter(preferred, env), env);
     if (hint && !(hint === 'updi' ? env.serial : env.usb)) {
       throw new AndurilLightError('unsupported-browser', hint === 'usbasp'
         ? 'This browser has no WebUSB, which a USBasp (ISP lights) needs. Use Chrome or Edge.'
@@ -238,18 +260,95 @@ export class AndurilLightElement extends HTMLElement {
           ? 'This browser has no WebUSB, which a UPDI adapter needs on Android. Use Chrome.'
           : 'This browser has no Web Serial, which a UPDI adapter needs. Use Chrome, Edge or a recent Firefox.');
     }
-    if (singleGranted(await grantedAdapters(env))) return openAdapter('auto', env);
+    if (singleGranted(await grantedAdapters(env))) return this.track(openAdapter('auto', env), env);
     // With both APIs and no adapter named, guessing UPDI would leave a USBasp user no way in: ask.
     const direct: Choice | null = hint ?? (env.serial && env.usb ? null : env.serial ? 'updi' : 'usbasp');
     if (activated && direct) {
       try {
-        return await openAdapter(direct, env);
+        return await this.track(openAdapter(direct, env), env);
       } catch (e) {
         // The gesture expired before the chooser could open: ask with the connect key instead.
         if ((e as Error).name !== 'SecurityError') throw e;
       }
     }
-    return openAdapter(await this.connectKey(), env);
+    return this.track(openAdapter(await this.connectKey(), env), env);
+  }
+
+  /** The adapter box: remember which adapter was opened, and list them again. */
+  private async track(p: Promise<Programmer>, env: AdapterEnv): Promise<Programmer> {
+    const prog = await p;
+    this.opened = env.last?.port ?? env.last?.device ?? null;
+    void (this.opened ? this.keepOnly(this.opened) : this.refreshAdapters());
+    return prog;
+  }
+
+  /**
+   * `select-only`: the connect keys open the browser's chooser and keep the adapter picked, nothing more; the host's
+   * own keys read or write later, with it. A closed chooser changes nothing.
+   */
+  private async selectAdapter(choice: Choice): Promise<void> {
+    const env = this.env();
+    let picked: SerialPort | UsbDeviceLike;
+    try {
+      if (choice === 'updi') {
+        if (!env.serial) return;
+        picked = await env.serial.requestPort();
+      } else {
+        if (!env.usb) return;
+        picked = await env.usb.requestDevice({ filters: [USBASP_FILTER] });
+      }
+    } catch { return; }
+    // another adapter than the one a light is connected through: let that connection go, so the next read uses this one
+    if (this.session.state.device && picked !== this.opened && !this.session.busy) {
+      try { await this.session.startOver(); } catch { /* reads anyway */ }
+      this.opened = null;
+    }
+    await this.keepOnly(picked);
+  }
+
+  /**
+   * One adapter at a time: the one just chosen or plugged in stays, the others this site may use are forgotten (the
+   * next connect of one of them asks again). Never the adapter the session has open, nor while it's busy.
+   */
+  private async keepOnly(keep: SerialPort | UsbDeviceLike): Promise<void> {
+    const env = this.env();
+    if ((env.serial || env.usb) && !this.session.busy) {
+      const g = await grantedAdapters(env);
+      const open = this.session.state.device ? this.opened : null;
+      for (const h of [...g.ports, ...g.usbasps] as unknown[]) {
+        if (h === keep || h === open) continue;
+        try { await (h as { forget?: () => Promise<void> }).forget?.(); } catch { /* the browser keeps it */ }
+      }
+      if (this.opened !== keep && this.opened !== open) this.opened = null;
+    }
+    await this.refreshAdapters();
+  }
+
+  private async refreshAdapters(): Promise<void> {
+    const env = this.env();
+    if (!env.serial && !env.usb) return;
+    const g = await grantedAdapters(env);
+    const st = this.session.state;
+    const rows = adapterRows(g, st.device ? this.opened : null);
+    // connected, but the open port isn't the object listed: the only adapter of that kind is the one in use
+    if (st.device && !rows.some((r) => r.status === 'connected')) {
+      const kind = st.adapter === 'isp' ? 'usbasp' : 'updi';
+      const same = rows.filter((r) => r.kind === kind);
+      if (same.length === 1) same[0].status = 'connected';
+    }
+    const sig = rows.map((r) => `${r.kind}:${r.chip}:${r.status}`).join('|');
+    const changed = sig !== this.adapterSig || this.adapters === undefined;
+    this.adapters = rows;
+    this.adapterSig = sig;
+    if (changed) this.render();
+  }
+
+  private async forgetAdapter(i: number): Promise<void> {
+    const r = this.adapters?.[i];
+    if (!r || r.status === 'connected' || this.session.busy) return;
+    try { await (r.handle as unknown as { forget?: () => Promise<void> }).forget?.(); } catch { /* the browser keeps it */ }
+    if (this.opened === r.handle) this.opened = null;
+    await this.refreshAdapters();
   }
 
   /** Show the connect keys and wait for the user's choice. */
@@ -277,12 +376,16 @@ export class AndurilLightElement extends HTMLElement {
     const btn = (e.target as Element | null)?.closest?.('button[data-action]') as HTMLButtonElement | null;
     if (!btn || btn.disabled) return;
     const action = btn.dataset.action;
+    if (action?.startsWith('forget-adapter-')) { void this.forgetAdapter(Number(action.slice('forget-adapter-'.length))); return; }
     switch (action) {
       case 'connect-updi':
       case 'connect-usbasp': {
         const choice: Choice = action === 'connect-updi' ? 'updi' : 'usbasp';
         if (this.waiting) this.settleWaiting(choice);
-        else if (!this.session.busy) {
+        else if (this.hasAttribute('select-only')) {
+          // the host reads and writes with its own keys: these only choose the adapter
+          if (!this.session.busy) void this.selectAdapter(choice);
+        } else if (!this.session.busy) {
           // A connect from the widget's own key: read the light; the outcome shows here.
           this.activated = true;
           this.preferred = choice;
@@ -341,6 +444,8 @@ export class AndurilLightElement extends HTMLElement {
   private armTimer: ReturnType<typeof setTimeout> | null = null;
 
   private onState(s: SessionState): void {
+    // connected or disconnected: the adapter box's status changes
+    if (!!s.device !== this.shownDevice) { this.shownDevice = !!s.device; void this.refreshAdapters(); }
     if (s.phase.name === 'confirming' && this.lastPhase !== 'confirming') this.arm();
     else if (s.phase.name !== 'confirming' && this.armTimer) {
       clearTimeout(this.armTimer);
@@ -378,6 +483,7 @@ export class AndurilLightElement extends HTMLElement {
   private render(): void {
     const html = view({
       state: this.session.state, apis: this.apis(), waitingForConnect: !!this.waiting, busy: this.session.busy, armed: this.armed,
+      adapters: this.adapters,
       // The page is named by the host name the browser supplies, which the host cannot choose (add-host-layout-write D4).
       host: testHooks?.hostname ? testHooks.hostname() : location.hostname,
       flasherUrl: this.flasherUrl(),
@@ -389,6 +495,10 @@ export class AndurilLightElement extends HTMLElement {
 
   connectedCallback(): void {
     this.render();
+    // the adapter box follows plugging and unplugging
+    const n = this.nav() as unknown as { serial?: EventTarget; usb?: EventTarget };
+    for (const t of [n.serial, n.usb]) for (const ev of ['connect', 'disconnect']) t?.addEventListener?.(ev, this.onPlug);
+    void this.refreshAdapters();
   }
 
   /**
@@ -398,6 +508,8 @@ export class AndurilLightElement extends HTMLElement {
   disconnectedCallback(): void {
     queueMicrotask(() => {
       if (this.isConnected) return;
+      const n = this.nav() as unknown as { serial?: EventTarget; usb?: EventTarget };
+      for (const t of [n.serial, n.usb]) for (const ev of ['connect', 'disconnect']) t?.removeEventListener?.(ev, this.onPlug);
       this.settleWaiting(null);
       void this.session.startOver();
     });
