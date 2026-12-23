@@ -117,6 +117,19 @@ describe('ISP lights: read path on the fake (task 4.2)', () => {
     expect(await library.states('attiny85:unidentified')).toHaveLength(1);
   });
 
+  it.each([
+    ['with a model number', firmware('0111.2025-01-01')],
+    ['without a model number', new Uint8Array(0x2000).fill(0x11)],
+  ])('does not say the backup is kept when storing it failed (%s)', async (_, flash) => {
+    const library = new MemoryLibrary();
+    library.put = async () => { throw new Error('quota exceeded'); };
+    const t = setup({ mcu: 'attiny85', flash }, { library });
+    await t.wf.connect();
+    expect(t.wf.state.library!.error).toMatch(/was not kept in this browser: quota exceeded/);
+    expect(t.wf.state.notice).toMatchObject({ level: 'info', text: expect.stringContaining('no serial number') });
+    expect(t.wf.state.notice!.text).not.toMatch(/kept/);
+  });
+
   it('links an ISP light to no entry before its backup is read', async () => {
     const t = setup({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) }, { library: new MemoryLibrary(), autoBackup: false });
     await t.wf.connect();
@@ -409,6 +422,7 @@ describe('ISP lights: recovery without a model number (keep-unidentified-backups
     await t.wf.connect();
     expect(t.wf.state.recovery?.reconnected).toBe(true);
     expect(t.wf.state.notice?.text).toBe(recoveryNotice(null));
+    expect(recoveryNotice(null)).toMatch(/"restore flash" in the top row/); // the key the overview really shows
     expect(recoveryNotice(null)).toMatch(/did not finish\. The backups without a serial or model number from before that write/);
     expect(t.wf.state.library!.chip?.chipId).toBe('attiny85:unidentified');
     expect(t.wf.state.library!.states.map((st) => st.contentId)).toEqual([before]);

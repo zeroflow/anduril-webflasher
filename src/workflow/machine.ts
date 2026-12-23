@@ -70,18 +70,20 @@ export const DIFFERENT_LIGHT_NOTICE =
 export const SERIAL_UNREADABLE_NOTICE =
   'This chip cannot be identified: its serial number could not be read. The backup is still read and can be downloaded, but it is not kept in this browser.';
 
+const KEPT_BY_MODEL = ' Its backup is kept in this browser under the model number of its firmware, together with the backups of other lights of that model.';
 /** ISP MCUs have no factory serial number (not a read failure; spec firmware-identification). */
 export const ISP_NO_SERIAL_NOTICE =
-  'This MCU has no serial number, so this light cannot be told apart from other lights of the same model. Its backup is kept in this browser under the model number of its firmware, together with the backups of other lights of that model.';
+  `This MCU has no serial number, so this light cannot be told apart from other lights of the same model.${KEPT_BY_MODEL}`;
 
+const KEPT_UNIDENTIFIED = ' Its backup is kept in this browser with the other backups of this MCU that have neither. They are told apart by date and checksums.';
 /** An ISP backup without a model number goes to its MCU's unidentified group (keep-unidentified-backups D1, D5). */
 export const ISP_NO_MODEL_NOTICE =
-  'No model number was found in the flash of this light, and its MCU has no serial number, so its backup is kept in this browser with the other backups of this MCU that have neither. They are told apart by date and checksums.';
+  `No model number was found in the flash of this light, and its MCU has no serial number.${KEPT_UNIDENTIFIED}`;
 
 /** Shown after reconnecting an ISP light whose write failed (add-isp-flashing D4, keep-unidentified-backups D4). */
 export function recoveryNotice(modelNumber: string | null): string {
   const group = modelNumber ? `The backups of model ${modelNumber}` : 'The backups without a serial or model number';
-  return `The last write to this light did not finish. ${group} from before that write are listed below; "restore backup" writes the one taken just before it. The backup read now is not kept in this browser; save it as a ZIP if you need it.`;
+  return `The last write to this light did not finish. ${group} from before that write are listed under "Backups in this browser" below; "restore flash" in the top row writes back the one taken just before it. The backup read now is not kept in this browser; save it as a ZIP if you need it.`;
 }
 
 /** The stored backup of an ISP light from before a failed write (add-isp-flashing D4). */
@@ -1044,8 +1046,17 @@ export class Workflow {
     } catch (e) {
       if (own) {
         this.set({ library: this.libraryView({ stored: null, error: `The backup was not kept in this browser: ${(e as Error).message}. Download it to keep it.` }) });
+        this.dropKeptNotice();
       }
     }
+  }
+
+  /** Storing the backup failed: the notice must not say that it is kept. */
+  private dropKeptNotice(): void {
+    const n = this.s.notice;
+    if (!n) return;
+    const text = n.text.replace(KEPT_BY_MODEL, '').replace(KEPT_UNIDENTIFIED, '');
+    if (text !== n.text) this.set({ notice: { ...n, text } });
   }
 
   /**

@@ -21,4 +21,4 @@
 ## 4. Integration
 
 - [x] 4.1 Run `npm test` and the type check; verify both pass
-- [ ] 4.2 Walk the D4S case on the dev server with `?fake=attiny85&failwrite`: backup kept in the group, flash breaks off, reconnect offers "restore backup from before the write"; then flash a catalog hex on `?fake=attiny85` and restore the custom state from the group in the overview
+- [x] 4.2 Walk the D4S case on the dev server with `?fake=attiny85&failwrite`: backup kept in the group, flash breaks off, reconnect lists it for "restore flash" and a second failure offers "restore backup from before the write"; then flash a catalog hex on `?fake=attiny85` and restore the custom state from the group in the overview

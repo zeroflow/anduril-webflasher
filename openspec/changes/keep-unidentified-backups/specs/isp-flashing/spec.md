@@ -32,7 +32,7 @@ unidentified group of the light's MCU, and a backup ZIP or flash hex file.
 
 #### Scenario: Recover a light without a model number
 - **WHEN** a write to an attiny85 light whose flash had no version string fails part-way and the user reconnects the light
-- **THEN** a new session starts with a new backup, the page says that the last write did not finish, and the backup taken before the failed write is listed in the group "attiny85, no serial or model number" and offered as "restore backup from before the write"
+- **THEN** a new session starts with a new backup, the page says that the last write did not finish, and the backup taken before the failed write is listed first in the group "attiny85, no serial or model number", where "restore flash" writes it back; if that write fails too, the failure result offers "restore backup from before the write"
 
 #### Scenario: Custom firmware back after a catalog flash
 - **WHEN** an attiny85 light with custom firmware was backed up, flashed with a catalog hex and verified, and the user later connects it again
