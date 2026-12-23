@@ -89,7 +89,7 @@ describe('ISP lights: read path on the fake (task 4.2)', () => {
     expect(t.wf.state.library).toMatchObject({ stored: 'added', error: null });
     expect(t.wf.state.library!.chip).toMatchObject({ chipId: 'attiny1634:model-0113', mcu: 'attiny1634', serial: null, modelNumber: '0113', name: null });
     expect(t.wf.state.library!.states.map((s) => s.contentId)).toEqual([t.wf.state.library!.current]);
-    expect(chipIdOf(t.wf.state.device!, '0113')).toBe('attiny1634:model-0113');
+    expect(chipIdOf(t.wf.state.device!, { modelNumber: '0113' })).toBe('attiny1634:model-0113');
   });
 
   it('puts a second light of the same model into the same group, and another model into its own', async () => {
@@ -101,14 +101,28 @@ describe('ISP lights: read path on the fake (task 4.2)', () => {
     expect(await library.states('attiny1634:model-0113')).toHaveLength(2);
   });
 
-  it('does not keep a backup without a model number, and says why', async () => {
+  it('keeps a backup without a model number in the MCU\'s unidentified group and links the light to it (keep-unidentified-backups 2.1)', async () => {
     const library = new MemoryLibrary();
     const t = setup({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) }, { library });
     await t.wf.connect();
-    expect(t.wf.state.backup).not.toBeNull();
-    expect(t.wf.state.library).toBeNull();
+    expect(t.wf.state.backup).toMatchObject({ modelNumber: null, serial: null });
+    expect(t.wf.state.library).toMatchObject({ stored: 'added', error: null });
+    expect(t.wf.state.library!.chip).toMatchObject({ chipId: 'attiny85:unidentified', serial: null, modelNumber: null, name: null });
+    expect(t.wf.state.library!.current).toBe(t.wf.state.library!.states[0].contentId);
     expect(t.wf.state.notice).toEqual({ level: 'info', text: ISP_NO_MODEL_NOTICE });
-    expect(await library.chips()).toEqual([]);
+    expect(ISP_NO_MODEL_NOTICE).toMatch(/is kept in this browser/);
+    expect((await library.chips()).map((c) => c.chipId)).toEqual(['attiny85:unidentified']);
+    // the same light again: no second state
+    await setup({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) }, { library }).wf.connect();
+    expect(await library.states('attiny85:unidentified')).toHaveLength(1);
+  });
+
+  it('links an ISP light to no entry before its backup is read', async () => {
+    const t = setup({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) }, { library: new MemoryLibrary(), autoBackup: false });
+    await t.wf.connect();
+    expect(t.wf.state.backup).toBeNull();
+    expect(t.wf.state.library).toBeNull();
+    expect(chipIdOf(t.wf.state.device!)).toBeNull();
   });
 
   it('refuses to name a model group', async () => {
@@ -373,6 +387,79 @@ describe('ISP lights: the pre-write model group stays linked after a failed writ
     fake.failWriteAfter = 5;
     await wf.flash();
     expect(wf.state.recovery).toBeNull();
+  });
+});
+
+const CUSTOM_T85 = () => new Uint8Array(0x2000).fill(0x11); // custom build: no version string
+
+describe('ISP lights: recovery without a model number (keep-unidentified-backups 2.2)', () => {
+  it('keeps the pre-write backup in the unidentified group and restores it after the reconnect', async () => {
+    const library = new MemoryLibrary();
+    let clock = new Date(2026, 11, 19, 7, 0, 0);
+    const t = setup({ mcu: 'attiny85', flash: CUSTOM_T85() }, { library, now: () => clock });
+    await t.wf.connect();
+    const before = t.wf.state.library!.current!;
+    t.wf.select(manifest.entries.find((e) => e.modelNumber === '0111')!);
+    t.fake.failWriteAfter = 40;
+    await t.wf.flash();
+    expect(t.wf.state.phase).toMatchObject({ name: 'failed', kind: 'connection' });
+    expect(t.wf.state.recovery).toEqual({ chipId: 'attiny85:unidentified', contentId: before, mcu: 'attiny85', modelNumber: null, reconnected: false });
+
+    clock = new Date(2026, 11, 19, 7, 5, 0);
+    await t.wf.connect();
+    expect(t.wf.state.recovery?.reconnected).toBe(true);
+    expect(t.wf.state.notice?.text).toBe(recoveryNotice(null));
+    expect(recoveryNotice(null)).toMatch(/did not finish\. The backups without a serial or model number from before that write/);
+    expect(t.wf.state.library!.chip?.chipId).toBe('attiny85:unidentified');
+    expect(t.wf.state.library!.states.map((st) => st.contentId)).toEqual([before]);
+
+    await t.wf.restoreSessionBackup(); // "restore backup from before the write"
+    expect(t.wf.state.restorePending).toMatchObject({ unknownOrigin: true, backupChip: expect.stringMatching(/without serial or model number/) });
+    await t.wf.confirmRestore();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(CUSTOM_T85());
+    expect(t.wf.state.recovery).toBeNull();
+  });
+});
+
+describe('ISP lights: restore from the MCU\'s unidentified group (keep-unidentified-backups 2.3)', () => {
+  async function withCustomStored() {
+    const library = new MemoryLibrary();
+    await setup({ mcu: 'attiny85', flash: CUSTOM_T85() }, { library }).wf.connect();
+    const [custom] = await library.states('attiny85:unidentified');
+    return { library, custom };
+  }
+
+  it('asks, then writes the custom state onto an attiny85 light with model 0111', async () => {
+    const { library, custom } = await withCustomStored();
+    const t = setup({ mcu: 'attiny85', flash: firmware('0111.2025-01-01', 0x2000) }, { library });
+    await t.wf.connect();
+    expect(t.wf.state.library!.chip?.chipId).toBe('attiny85:model-0111');
+    expect(t.wf.restorableChipIds()).toEqual(['attiny85:model-0111', 'attiny85:unidentified']);
+    await t.wf.restoreState(custom.contentId, 'attiny85:unidentified');
+    expect(t.wf.state.restorePending).toMatchObject({ unknownOrigin: true, connectedChip: 'the connected light' });
+    expect(t.fake.log.some((l) => l.startsWith('write') || l === 'chipErase')).toBe(false);
+    await t.wf.confirmRestore();
+    expect(t.wf.state.phase).toMatchObject({ name: 'verified', target: { kind: 'restore' } });
+    expect(t.fake.flashImage()).toEqual(CUSTOM_T85());
+  });
+
+  it('refuses the group on an attiny1634 light, and entries of other lights', async () => {
+    const { library, custom } = await withCustomStored();
+    const t = setup({ mcu: 'attiny1634', flash: LIGHT_0273() }, { library });
+    await t.wf.connect();
+    expect(t.wf.restorableChipIds()).toEqual(['attiny1634:model-0273', 'attiny1634:unidentified']);
+    await expect(t.wf.restoreState(custom.contentId, 'attiny85:unidentified')).rejects.toThrow(/another light/);
+    await expect(t.wf.restoreState(custom.contentId, 'attiny85:model-0111')).rejects.toThrow(/another light/);
+    expect(t.wf.state.restorePending).toBeNull();
+  });
+
+  it('offers no unidentified group on a UPDI light', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny1616', flash: firmware('0631.2025-01-01') });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    await wf.connect();
+    expect(wf.restorableChipIds()).toEqual([expect.stringMatching(/^attiny1616:/)]);
   });
 });
 

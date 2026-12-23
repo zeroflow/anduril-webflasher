@@ -9,12 +9,12 @@ import { buildBackupZip, contentId, sectionsOf, type Backup, type BackupSection 
 import { isIspMcu } from './mcu';
 
 export interface StoredChip {
-  /** `<mcu>:<serial>`, or `<mcu>:model-<model number>` for an ISP light (see `libraryKey`). */
+  /** `<mcu>:<serial>`, or `<mcu>:model-<model number>` / `<mcu>:unidentified` for an ISP light (see `libraryKey`). */
   chipId: string;
   mcu: string;
   /** Null for an ISP light: its MCU has no serial number, the entry groups by model. */
   serial: string | null;
-  /** Model number the entry groups by; set only when `serial` is null. */
+  /** Model number the entry groups by; set only when `serial` is null (null: the unidentified group). */
   modelNumber?: string | null;
   /** User's name; never set on a model group (it is not one light). */
   name: string | null;
@@ -79,7 +79,7 @@ export interface BackupLibrary {
   deleteChip(chipId: string): Promise<void>;
 }
 
-export const MODEL_GROUP_NO_NAME = 'Backups grouped by model cannot be named: they may come from several lights.';
+export const MODEL_GROUP_NO_NAME = 'Grouped backups cannot be named: they may come from several lights.';
 
 export class LibraryError extends Error {
   constructor(message: string) {
@@ -92,20 +92,27 @@ export function chipIdFor(mcu: string, serial: string): string {
   return `${mcu}:${serial}`;
 }
 
+/** Key of the group of an ISP MCU's backups that have neither serial nor model number. */
+export const unidentifiedKey = (mcu: string): string => `${mcu}:unidentified`;
+
 /**
  * Library key of a backup (add-isp-usbasp D8): MCU plus serial number. An ISP MCU has no
  * serial number, so its backups group by MCU plus the model number of the firmware read;
- * without a model number (no version string, empty flash) nothing is stored. UPDI chips
- * whose serial number could not be read are not stored either.
+ * without a model number (no version string, empty flash) they go to the MCU's unidentified
+ * group (keep-unidentified-backups D1). UPDI chips whose serial number could not be read
+ * are not stored.
  */
 export function libraryKey(b: { mcu: string; serial: string | null; modelNumber: string | null }): string | null {
   if (b.serial) return chipIdFor(b.mcu, b.serial);
-  if (isIspMcu(b.mcu) && b.modelNumber) return `${b.mcu}:model-${b.modelNumber}`;
+  if (isIspMcu(b.mcu)) return b.modelNumber ? `${b.mcu}:model-${b.modelNumber}` : unidentifiedKey(b.mcu);
   return null;
 }
 
-/** Whether an entry groups lights of one model instead of naming one chip. */
+/** Whether an entry groups backups (by model, or the unidentified group) instead of naming one chip. */
 export const isModelGroup = (c: Pick<StoredChip, 'serial'>): boolean => c.serial === null;
+
+/** Whether an entry is an ISP MCU's group of backups without serial or model number. */
+export const isUnidentifiedGroup = (c: Pick<StoredChip, 'serial' | 'modelNumber'>): boolean => c.serial === null && !c.modelNumber;
 
 const minDate = (a: Date, b: Date) => (a.getTime() <= b.getTime() ? a : b);
 const maxDate = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
@@ -125,9 +132,7 @@ export async function preparePut(input: PutInput): Promise<PreparedPut> {
   const b = input.backup;
   const chipId = libraryKey(b);
   if (!chipId) {
-    throw new LibraryError(b.serial || !isIspMcu(b.mcu)
-      ? 'The chip is not identified (no serial number); its backup cannot be stored.'
-      : 'The light has no serial number and no model number was found in its flash; its backup cannot be stored.');
+    throw new LibraryError('The chip is not identified (no serial number); its backup cannot be stored.');
   }
   const group = !b.serial;
   const firstSeen = input.firstSeen ?? b.createdAt;

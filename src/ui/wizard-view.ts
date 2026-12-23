@@ -1,4 +1,5 @@
 import { buildBackupZip, sectionsOf, type Backup } from '../lib/backup';
+import { isUnidentifiedGroup } from '../lib/library';
 import { isExperimentalMcu } from '../lib/mcu';
 import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
@@ -35,6 +36,11 @@ function progressBar(label: string, done: number, total: number): Raw {
   const p = pct(done, total);
   return html`<div class="progress" data-focus role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-label="${label}">
     <div class="progress-fill" style="width:${p}%"></div></div><p class="progress-text">${label}: ${p}\u2009%</p>`;
+}
+
+/** The library group of an ISP backup, for sentences: by model number, or the unidentified group (keep-unidentified-backups D4). */
+function groupOf(modelNumber: string | null): string {
+  return modelNumber ? `the backups of model ${modelNumber}` : 'the backups without a serial or model number';
 }
 
 function entryLabel(e: ManifestEntry): string {
@@ -199,9 +205,13 @@ export class WizardView {
     return Promise.resolve();
   }
 
-  /** Restore a stored state (from the overview); asks first while the backup is at risk (D3). */
-  restoreState(contentId: string): Promise<void> {
-    return this.guard('restore', () => this.wf.restoreState(contentId));
+  /**
+   * Restore a stored state (from the overview): of the connected light's entry, or of the entry
+   * `chipId` names (the MCU's unidentified group, keep-unidentified-backups D3); asks first while
+   * the backup is at risk (D3).
+   */
+  restoreState(contentId: string, chipId?: string): Promise<void> {
+    return this.guard('restore', () => this.wf.restoreState(contentId, chipId));
   }
 
   /** Restore a ZIP or hex file; asks first while the backup is at risk (D3). */
@@ -367,8 +377,8 @@ export class WizardView {
     if (s.backup) {
       i.zipSaved = s.zipSaved;
       i.backup = keptInBrowser(s)
-        ? { kept: true, unchanged: s.library?.stored === 'updated', byModel: isp }
-        : { kept: false, word: isp && !s.backup.modelNumber ? 'not kept in this browser (no serial or model number)' : 'not kept in this browser' };
+        ? { kept: true, unchanged: s.library?.stored === 'updated', byModel: isp, unidentified: isp && !!s.library?.chip && isUnidentifiedGroup(s.library.chip) }
+        : { kept: false, word: 'not kept in this browser' };
     } else if (s.lockedPath) {
       i.backup = { kept: false, word: 'no backup: the locked light was erased' };
     }
@@ -641,7 +651,7 @@ export class WizardView {
       // The recovery group exists only when the pre-write backup is stored (D4).
       const inBrowser = !!s.recovery || keptInBrowser(s);
       const kept = inBrowser
-        ? html`The backup taken before flashing stays in this browser with the backups of model ${s.recovery?.modelNumber ?? s.backup?.modelNumber ?? ''}; after reconnecting, the page lists them for this light to restore.`
+        ? html`The backup taken before flashing stays in this browser with ${groupOf(s.recovery ? s.recovery.modelNumber : s.backup?.modelNumber ?? null)}; after reconnecting, the page lists them for this light to restore.`
         : s.zipSaved
           ? html`The backup taken before flashing is in the ZIP you saved; restore that file after reconnecting.`
           : html`<strong>The backup taken before flashing is not kept in this browser.</strong> Save it as a ZIP now, then restore that file after reconnecting.`;

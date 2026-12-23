@@ -17,13 +17,12 @@ import {
   BACKUP_FORMAT, BackupFormatError, TOOL, backupBaseName, backupEntries, readBackupEntries, safeName, timestamp, unzip,
 } from './backup';
 import { libraryKey, loadBackup, type BackupLibrary } from './library';
-import { isIspMcu } from './mcu';
 
 export interface LibraryJson {
   tool: string;
   format: number;
   exportedAt: string;
-  /** `serial` is null and `modelNumber` set for an ISP model group (add-isp-usbasp D8). */
+  /** `serial` is null for an ISP group: `modelNumber` set for a model group (add-isp-usbasp D8), null for the unidentified group. */
   chips: { chipId: string; mcu: string; serial: string | null; modelNumber?: string | null; name: string | null; firstSeen: string; lastSeen: string }[];
 }
 
@@ -41,7 +40,7 @@ export async function exportAll(
       chipId: chip.chipId, mcu: chip.mcu, serial: chip.serial, ...(chip.serial === null ? { modelNumber: chip.modelNumber ?? null } : {}), name: chip.name,
       firstSeen: chip.firstSeen.toISOString(), lastSeen: chip.lastSeen.toISOString(),
     });
-    const chipDir = unique(`${safeName(chip.name ?? chip.mcu)}_${chip.serial ?? `model-${chip.modelNumber}`}`, usedChipDirs);
+    const chipDir = unique(`${safeName(chip.name ?? chip.mcu)}_${chip.serial ?? (chip.modelNumber ? `model-${chip.modelNumber}` : 'unidentified')}`, usedChipDirs);
     const usedStateDirs = new Set<string>();
     for (const state of await lib.states(chip.chipId)) {
       const backup = await loadBackup(lib, chip, state);
@@ -117,8 +116,7 @@ export async function importZip(lib: BackupLibrary, bytes: Uint8Array, favourite
     const b = read.backup;
     const chipId = libraryKey(b);
     if (!chipId) {
-      report.skipped.push({ path, reason: b.serial === null && isIspMcu(b.mcu) && !b.modelNumber
-        ? 'no serial number and no model number' : 'the chip is not identified (no serial number)' });
+      report.skipped.push({ path, reason: 'the chip is not identified (no serial number)' });
       continue;
     }
     const entry = chipsById.get(chipId);

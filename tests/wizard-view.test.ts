@@ -285,10 +285,24 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(wf.state.notice).toEqual({ level: 'info', text: 'No USBasp was chosen. On Windows the USBasp needs the WinUSB driver' });
   });
 
-  it('reads "USBasp connected", backup not kept (no serial or model number) when the flash has no model', async () => {
+  it('reads "USBasp connected", backup not kept without a library, also when the flash has no model', async () => {
     const t = ispSetup({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) });
     await t.wf.connect();
-    expect(t.out()).toContain('not kept in this browser (no serial or model number)');
+    expect(t.out()).toContain('USBasp connected');
+    expect(t.out()).toContain('not kept in this browser');
+    expect(t.out()).not.toContain('no serial or model number)');
+  });
+
+  it('reads "kept in this browser" with the backups without serial or model number (keep-unidentified-backups 3.1)', async () => {
+    const wf = new Workflow({ programmer: async () => new FakeProgrammer({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) }), loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    const view = new WizardView({ addEventListener() {}, innerHTML: '', querySelector: () => null } as unknown as HTMLElement, wf, { serialSupported: true, usbSupported: true, onError: () => {} });
+    await wf.connect();
+    const out = view.markup(wf.state);
+    expect(out).toContain('kept in this browser');
+    expect(out).not.toContain('kept in this browser by model');
+    expect(out).not.toContain('not kept');
+    expect(out).toContain('<a href="#backups" class="status-link">backups without serial or model number</a>');
   });
 
   it('reads "kept in this browser by model" with a library', async () => {
@@ -341,6 +355,23 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).toContain('the page reads a new backup of it');
     expect(out).toContain('stays in this browser with the backups of model 0273; after reconnecting, the page lists them');
     expect(out).not.toContain('over UPDI');
+  });
+
+  it('after an interrupted ISP write of a light without a model number: the unidentified group keeps the earlier backup (keep-unidentified-backups 3.4)', async () => {
+    const fake = new FakeProgrammer({ mcu: 'attiny85', flash: new Uint8Array(0x2000).fill(0x11) });
+    const wf = new Workflow({ programmer: async () => fake, loadHex: async (e) => hexOf(e), autoBackup: true, library: new MemoryLibrary() });
+    wf.setManifest(manifest);
+    const view = new WizardView({ addEventListener() {}, innerHTML: '', querySelector: () => null } as unknown as HTMLElement, wf, { serialSupported: true, usbSupported: true, onError: () => {} });
+    await wf.connect();
+    wf.select(manifest.entries.find((e) => e.mcu === 'attiny85' && e.name === 'hank-emisar-d4')!);
+    fake.failWriteAfter = 3;
+    await wf.flash();
+    expect(wf.state.recovery).toMatchObject({ chipId: 'attiny85:unidentified', modelNumber: null });
+    const out = view.markup(wf.state);
+    expect(out).toContain('Flashing was interrupted');
+    expect(out).toContain('stays in this browser with the backups without a serial or model number; after reconnecting, the page lists them');
+    expect(out).not.toContain('backups of model');
+    expect(out).not.toContain('is not kept in this browser');
   });
 
   it('after a reconnect and a second failed ISP write: "restore backup from before the write"', async () => {
@@ -1406,6 +1437,16 @@ describe('wizard: an unkept, unsaved backup is not lost without an answer (guard
     expect(t.wf.state.phase.name).toBe('verified');
     out = t.out();
     expect(out).not.toContain('id="risk-confirm"');
+  });
+
+  it('does not ask before flashing once the backup is kept in the unidentified group (keep-unidentified-backups 3.1)', async () => {
+    const t = d4s({ library: new MemoryLibrary() });
+    await t.wf.connect();
+    expect(t.wf.state.library?.chip?.chipId).toBe('attiny85:unidentified');
+    t.wf.select(D4);
+    await t.act('flash');
+    expect(t.out()).not.toContain('id="risk-confirm"');
+    expect(t.wf.state.phase.name).toBe('verified');
   });
 
   it('"save ZIP" closes the question without flashing; the next "flash" writes at once (2.1)', async () => {
