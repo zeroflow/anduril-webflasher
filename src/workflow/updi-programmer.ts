@@ -12,6 +12,17 @@ const SYSCFG_ADDRESS = 0x0f00;
 /** UPDI REPEAT can move at most 256 bytes per transfer. */
 const MAX_READ = 256;
 
+/**
+ * Time a serial port is left closed before it is opened again. A CH340 UPDI adapter on Windows (Chrome) closed
+ * and at once reopened lost the device: "No echo received for UPDI command: NetworkError: The device has been
+ * lost.", or the adapter vanished from the browser until its USB cable was replugged. A reopen pressed by hand,
+ * seconds after the close, always worked (docs/hardware-log.md, 2026-12-13 and 2026-12-18).
+ */
+export const REOPEN_GAP_MS = 1500;
+/** When each port was last closed (per port object: Chrome keeps one object per adapter, even across a replug). */
+const closedAt = new WeakMap<object, number>();
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 export interface UpdiOptions {
   baud?: number;
   /** Serial read timeout in ms. */
@@ -21,8 +32,23 @@ export interface UpdiOptions {
 export class UpdiProgrammer implements Programmer {
   readonly protocol = 'updi' as const;
   private app: UpdiApplication | null = null;
+  /**
+   * The adapter unplugged while the port is open: close it at once. A port left open over a replug (Chrome, Windows,
+   * CH340) failed its next open, the read after the replug ("The device has been lost"), and only a second replug
+   * helped (docs/hardware-log.md, 2026-12-18). The next operation then finds no connection and opens the port anew.
+   */
+  private readonly onLost = () => {
+    this.app = null;
+    void this.closePort();
+  };
 
   constructor(private port: SerialPort, private opts: UpdiOptions = {}) {}
+
+  /** Web Serial fires `disconnect` at the port (the Android CH340 port is not an event target). */
+  private get events(): EventTarget | null {
+    const p = this.port as unknown as Partial<EventTarget>;
+    return typeof p.addEventListener === 'function' ? this.port as unknown as EventTarget : null;
+  }
 
   private get a(): UpdiApplication {
     if (!this.app) throw new Error('Not connected');
@@ -30,6 +56,11 @@ export class UpdiProgrammer implements Programmer {
   }
 
   async connect(): Promise<ConnectResult> {
+    const since = closedAt.get(this.port);
+    if (since !== undefined) {
+      const wait = REOPEN_GAP_MS - (Date.now() - since);
+      if (wait > 0) await sleep(wait);
+    }
     const app = new UpdiApplication(
       this.port,
       this.opts.baud ?? 115200,
@@ -45,6 +76,7 @@ export class UpdiProgrammer implements Programmer {
       throw new Error(`Could not open the serial port: ${(e as Error).message}`);
     }
     this.app = app;
+    this.events?.addEventListener('disconnect', this.onLost);
 
     let sib;
     try {
@@ -122,8 +154,10 @@ export class UpdiProgrammer implements Programmer {
   }
 
   private async closePort(): Promise<void> {
+    this.events?.removeEventListener('disconnect', this.onLost);
     try { await this.port.readable?.cancel(); } catch { /* already cancelled */ }
     try { await this.port.writable?.abort(); } catch { /* already aborted */ }
-    try { await this.port.close(); } catch { /* already closed */ }
+    // only a close that happened counts: closing an already closed port starts no wait
+    try { await this.port.close(); closedAt.set(this.port, Date.now()); } catch { /* already closed */ }
   }
 }
