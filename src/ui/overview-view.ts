@@ -1,10 +1,11 @@
 /**
  * Overview "Backups in this browser" (change add-backup-overview, design D2): every stored
- * light, expandable to its states, with download, rename, delete, export and import. No
- * restore here: writing needs the connected light and goes through the wizard.
+ * light, expandable to its states, with download, rename, delete, export and import. Restore
+ * is offered only for the connected light (and the unidentified group of its ISP MCU); the
+ * write goes through the wizard.
  */
 import { formatSeen } from '../lib/backup';
-import { isModelGroup } from '../lib/library';
+import { isModelGroup, isUnidentifiedGroup } from '../lib/library';
 import type { ChipSummary } from '../lib/library-store';
 import type { PersistenceStatus } from '../lib/persistence';
 import { download, html, revealIfHidden, type Raw } from './dom';
@@ -27,11 +28,14 @@ function persistenceLine(p: PersistenceStatus | null): Raw {
 }
 
 const ASKS = 'The page asks before restoring, because it cannot tell which light of this model a backup was taken from.';
+const ASKS_UNIDENTIFIED = 'The page asks before restoring, because it cannot tell which light a backup was taken from.';
+const UNIDENTIFIED_HELP = 'These backups have neither a serial number nor a model number: the MCU has no serial number, and no model number was found in the flash (custom firmware, other firmware, or an empty flash). They may come from several lights, are told apart by date and checksums, and cannot be named.';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Catalog name of a model group, as in the device readout: `hank noctigon-dm11-boost`. */
+/** Catalog name of a model group, as in the device readout: `hank noctigon-dm11-boost`; the unidentified group by its MCU. */
 function groupName(c: ChipSummary, s: OverviewState): { text: string; heading: Raw } {
+  if (isUnidentifiedGroup(c)) return { text: `${c.mcu}, no serial or model number`, heading: html`${c.mcu}, no serial or model number` };
   const m = c.modelNumber ? s.models.get(c.modelNumber) : undefined;
   if (!m) return { text: `model ${c.modelNumber ?? '?'}`, heading: html`model ${c.modelNumber ?? '?'}` };
   const rest = m.vendor && m.name.startsWith(`${m.vendor}-`) ? m.name.slice(m.vendor.length + 1) : null;
@@ -47,12 +51,20 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
   const states = s.expanded.get(c.chipId);
   const p = s.pendingDelete?.chipId === c.chipId ? s.pendingDelete : null;
   const group = isModelGroup(c);
+  const unidentified = isUnidentifiedGroup(c);
   const label = group ? groupName(c, s).text : c.name ?? `this ${c.mcu} light`;
   // The connected light (design D7): name suggestion, restore and "this backup".
   const conn = c.chipId === s.connected ? s.connectedInfo : null;
+  // The MCU's unidentified group while another ISP light of that MCU is connected (keep-unidentified-backups D3).
+  const also = !conn && s.connectedInfo?.alsoRestore === c.chipId ? s.connectedInfo : null;
+  const restoreOn = conn ?? also;
   const suggested = conn?.suggestedName ?? '';
+  const asks = unidentified ? ASKS_UNIDENTIFIED : ASKS;
   return html`<div class="chip-body">
-    ${group
+    ${unidentified
+      ? html`<p class="hint">Backups without serial or model number.${helpKey(`overview:group:${c.chipId}`, 'this group')}</p>
+        ${helpText(`overview:group:${c.chipId}`, html`<p>${UNIDENTIFIED_HELP}</p>`)}`
+      : group
       ? html`<p class="hint">Backups of this model.${helpKey(`overview:group:${c.chipId}`, 'grouping by model')}</p>
         ${helpText(`overview:group:${c.chipId}`, html`<p>This MCU has no serial number, so its backups are grouped by the model number of the firmware read. Backups of several lights of this model can be listed here, and they cannot be named.</p>`)}`
       : html`<form class="name-form overview-name" data-chip="${c.chipId}">
@@ -67,17 +79,20 @@ function chipBody(c: ChipSummary, s: OverviewState): Raw {
           chipId: c.chipId,
           pendingDelete: p?.kind === 'state' ? p.contentId : null,
           caption: `Stored states of ${label}`,
-          ...(conn ? { restore: conn.canRestore ? 'enabled' as const : 'disabled' as const, current: conn.current } : {}),
+          ...(restoreOn ? { restore: restoreOn.canRestore ? 'enabled' as const : 'disabled' as const, current: conn ? conn.current : null } : {}),
         })
         : html`<p class="muted">No backups of this light are stored.</p>`}
     ${conn
-      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}${group ? helpKey(`overview:asks:${c.chipId}`, 'restoring a model group', ASKS) : ''}</p>
-        ${group ? helpText(`overview:asks:${c.chipId}`, html`<p>${ASKS}</p>`) : ''}`
-      : group ? '' : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
+      ? html`<p class="hint">This light is connected. “restore flash” writes only the flash; the progress shows in “Update a light” above.${conn.canRestore ? '' : ' It is available once the backup of this session has been read.'}${group ? helpKey(`overview:asks:${c.chipId}`, unidentified ? 'restoring from this group' : 'restoring a model group', asks) : ''}</p>
+        ${group ? helpText(`overview:asks:${c.chipId}`, html`<p>${asks}</p>`) : ''}`
+      : also
+        ? html`<p class="hint">An ${c.mcu} light is connected. “restore flash” writes only the flash of one of these backups onto it; the progress shows in “Update a light” above.${also.canRestore ? '' : ' It is available once the backup of this session has been read.'}${helpKey(`overview:asks:${c.chipId}`, 'restoring from this group', asks)}</p>
+          ${helpText(`overview:asks:${c.chipId}`, html`<p>${asks}</p>`)}`
+        : group ? '' : html`<p class="hint">Connect this light to restore one of its backups.</p>`}
     <p class="actions"><button type="button" data-action="chip-delete" data-chip="${c.chipId}">${group ? 'delete these backups' : 'delete this light'}</button></p>
     ${p?.kind === 'chip' ? html`<div class="confirm" role="alert">
       <p>${group
-        ? `Delete ${c.stateCount === 1 ? 'the stored backup' : `all ${c.stateCount} stored backups`} of ${label} (model ${c.modelNumber ?? '?'}, ${c.mcu})`
+        ? `Delete ${c.stateCount === 1 ? 'the stored backup' : `all ${c.stateCount} stored backups`} of ${label}${unidentified ? '' : ` (model ${c.modelNumber ?? '?'}, ${c.mcu})`}`
         : `Delete ${label} with its name and ${c.stateCount === 1 ? 'its stored backup' : `all ${c.stateCount} stored backups`}`} from this browser? They cannot be recovered unless you downloaded or exported them.</p>
       <p class="actions">${confirmKey(group ? 'delete these backups' : 'delete this light and its backups', c.chipId)} ${cancelKey(c.chipId)}</p></div>` : ''}
   </div>`;
@@ -95,7 +110,7 @@ function chipItem(c: ChipSummary, s: OverviewState): Raw {
       <span class="chip-head"><h3 class="chip-name">${chipHeading(c, s)}</h3>${c.chipId === s.connected ? html` <span class="tag mark">connected</span>` : ''}</span>
       <span class="chip-facts">
         ${fact('mcu', 'mcu', c.mcu)}
-        ${fact('serial', 'serial', c.serial === null ? html`<span class="muted">none, grouped by model</span>` : html`<span class="num">${formatSerialGroups(c.serial)}</span>`)}
+        ${fact('serial', 'serial', c.serial === null ? html`<span class="muted">${isUnidentifiedGroup(c) ? 'none, no model number' : 'none, grouped by model'}</span>` : html`<span class="num">${formatSerialGroups(c.serial)}</span>`)}
         ${fact('states', 'stored', plural(c.stateCount, 'state', 'states'))}
         ${fact('seen', 'last seen', html`<span class="num">${formatSeen(c.lastSeen)}</span>`)}
       </span>
@@ -124,8 +139,8 @@ export function overviewSection(s: OverviewState): Raw {
 }
 
 export interface OverviewOptions {
-  /** Restore a stored state onto the connected light (the workflow writes; design D7). */
-  onRestore?(contentId: string): Promise<void>;
+  /** Restore a stored state of entry `chipId` onto the connected light (the workflow writes; design D7). */
+  onRestore?(contentId: string, chipId: string): Promise<void>;
 }
 
 export class OverviewView {
@@ -178,7 +193,7 @@ export class OverviewView {
     const m = this.model;
     switch (action) {
       case 'state-download': return this.run(async () => { const z = await m.download(chipId!, contentId!); download(z.name, z.bytes, 'application/zip'); });
-      case 'state-restore': return this.opts.onRestore ? this.opts.onRestore(contentId!) : Promise.resolve();
+      case 'state-restore': return this.opts.onRestore ? this.opts.onRestore(contentId!, chipId!) : Promise.resolve();
       case 'state-delete': return this.run(() => m.askDelete({ kind: 'state', chipId: chipId!, contentId: contentId! }));
       case 'chip-delete': return this.run(() => m.askDelete({ kind: 'chip', chipId: chipId! }));
       case 'cancel-delete': return this.run(() => m.askDelete(null));

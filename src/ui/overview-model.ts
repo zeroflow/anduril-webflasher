@@ -18,6 +18,11 @@ export interface ConnectedInfo {
   canRestore: boolean;
   /** Content id of this session's backup, marked "this backup". */
   current: string | null;
+  /**
+   * Another entry whose states can be restored onto the connected light: the MCU's unidentified
+   * group while an ISP light is connected (keep-unidentified-backups D3); null otherwise.
+   */
+  alsoRestore?: string | null;
 }
 
 export interface OverviewState {
@@ -113,9 +118,10 @@ export class OverviewModel {
    * light's row opens once it is listed; closing it keeps it closed for that connection.
    */
   setConnected(chipId: string | null, info: ConnectedInfo | null = null): void {
-    const connectedInfo = chipId ? info : null;
+    const connectedInfo = chipId || info?.alsoRestore ? info : null;
     const same = (a: ConnectedInfo | null, b: ConnectedInfo | null) =>
-      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current);
+      a === b || (!!a && !!b && a.suggestedName === b.suggestedName && a.canRestore === b.canRestore && a.current === b.current
+        && (a.alsoRestore ?? null) === (b.alsoRestore ?? null));
     if (chipId === this.s.connected) {
       if (!same(connectedInfo, this.s.connectedInfo)) this.set({ connectedInfo });
       return;

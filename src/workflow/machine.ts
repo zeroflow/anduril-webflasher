@@ -29,7 +29,7 @@ import { extractVersion } from '../lib/version';
 import { sha256Hex } from '../lib/hash';
 import { formatSeen, isZip, mcuFromBackupFileName, readBackupZip, type Backup, type BackupSection } from '../lib/backup';
 import type { Persistence, PersistenceStatus } from '../lib/persistence';
-import { libraryKey, loadBackup, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
+import { isUnidentifiedGroup, libraryKey, loadBackup, unidentifiedKey, type BackupLibrary, type PutInput, type StoredChip, type StoredState } from '../lib/library';
 import { parseIntelHex } from '../lib/ihex';
 import { LibraryStore, touches } from '../lib/library-store';
 import { identify, identifiedModelNumber, manualChoices, type Identification } from './identify';
@@ -56,10 +56,12 @@ export function protocolOf(device: Pick<Device, 'mcu'>): Protocol {
 
 /**
  * Library key of the connected light: MCU plus serial number; for an ISP light MCU plus the
- * model number of the backup read (add-isp-usbasp D8), so null until that backup exists.
+ * model number of the backup read (add-isp-usbasp D8), or the MCU's unidentified group
+ * without one (keep-unidentified-backups D1), so null until that backup exists.
  */
-export function chipIdOf(device: Pick<Device, 'mcu' | 'serial'>, modelNumber: string | null = null): string | null {
-  return libraryKey({ mcu: device.mcu, serial: device.serial, modelNumber });
+export function chipIdOf(device: Pick<Device, 'mcu' | 'serial'>, backup: Pick<Backup, 'modelNumber'> | null = null): string | null {
+  if (!device.serial && !backup) return null;
+  return libraryKey({ mcu: device.mcu, serial: device.serial, modelNumber: backup?.modelNumber ?? null });
 }
 
 export const DIFFERENT_LIGHT_NOTICE =
@@ -68,26 +70,30 @@ export const DIFFERENT_LIGHT_NOTICE =
 export const SERIAL_UNREADABLE_NOTICE =
   'This chip cannot be identified: its serial number could not be read. The backup is still read and can be downloaded, but it is not kept in this browser.';
 
+const KEPT_BY_MODEL = ' Its backup is kept in this browser under the model number of its firmware, together with the backups of other lights of that model.';
 /** ISP MCUs have no factory serial number (not a read failure; spec firmware-identification). */
 export const ISP_NO_SERIAL_NOTICE =
-  'This MCU has no serial number, so this light cannot be told apart from other lights of the same model. Its backup is kept in this browser under the model number of its firmware, together with the backups of other lights of that model.';
+  `This MCU has no serial number, so this light cannot be told apart from other lights of the same model.${KEPT_BY_MODEL}`;
 
-/** An ISP backup without a model number has no library key (D8). */
+const KEPT_UNIDENTIFIED = ' Its backup is kept in this browser with the other backups of this MCU that have neither. They are told apart by date and checksums.';
+/** An ISP backup without a model number goes to its MCU's unidentified group (keep-unidentified-backups D1, D5). */
 export const ISP_NO_MODEL_NOTICE =
-  'No model number was found in the flash of this light, and its MCU has no serial number, so the backup is not kept in this browser. Save it as a ZIP to keep it.';
+  `No model number was found in the flash of this light, and its MCU has no serial number.${KEPT_UNIDENTIFIED}`;
 
-/** Shown after reconnecting an ISP light whose write failed (add-isp-flashing D4). */
-export function recoveryNotice(modelNumber: string): string {
-  return `The last write to this light did not finish. The backups of model ${modelNumber} from before that write are listed below; "restore backup" writes the one taken just before it. The backup read now is not kept in this browser; save it as a ZIP if you need it.`;
+/** Shown after reconnecting an ISP light whose write failed (add-isp-flashing D4, keep-unidentified-backups D4). */
+export function recoveryNotice(modelNumber: string | null): string {
+  const group = modelNumber ? `The backups of model ${modelNumber}` : 'The backups without a serial or model number';
+  return `The last write to this light did not finish. ${group} from before that write are listed under "Backups in this browser" below; "restore flash" in the top row writes back the one taken just before it. The backup read now is not kept in this browser; save it as a ZIP if you need it.`;
 }
 
 /** The stored backup of an ISP light from before a failed write (add-isp-flashing D4). */
 export interface Recovery {
-  /** Library group (MCU plus model number) and the stored state of the pre-write backup. */
+  /** Library group (MCU plus model number, or the unidentified group) and the stored state of the pre-write backup. */
   chipId: string;
   contentId: string;
   mcu: Mcu;
-  modelNumber: string;
+  /** Null: the pre-write backup is in the MCU's unidentified group. */
+  modelNumber: string | null;
   /** The light was reconnected since: the session backup is a read of the half-written flash. */
   reconnected: boolean;
 }
@@ -977,10 +983,10 @@ export class Workflow {
     }
   }
 
-  /** Notice after an ISP backup: not kept without a model number, and the recovery group. */
+  /** Notice after an ISP backup: kept in the unidentified group without a model number, and the recovery group. */
   private backupNotice(device: Device, backup: Backup): Partial<State> {
     const r = this.s.recovery;
-    const noModel = !r && device.serial === null && !libraryKey(backup) && !MEMORY_MAPS[device.mcu].serial;
+    const noModel = !r && device.serial === null && !backup.modelNumber && !MEMORY_MAPS[device.mcu].serial;
     const text = [noModel ? ISP_NO_MODEL_NOTICE : null, r ? recoveryNotice(r.modelNumber) : null].filter(Boolean).join(' ');
     return text ? { notice: infoNotice(text) } : {};
   }
@@ -995,7 +1001,7 @@ export class Workflow {
   private chipId(): string | null {
     const d = this.s.device;
     if (!d) return null;
-    return this.s.recovery?.chipId ?? chipIdOf(d, this.s.backup?.modelNumber ?? null);
+    return this.s.recovery?.chipId ?? chipIdOf(d, this.s.backup);
   }
 
   private libraryView(patch: Partial<LibraryView>): LibraryView {
@@ -1040,23 +1046,46 @@ export class Workflow {
     } catch (e) {
       if (own) {
         this.set({ library: this.libraryView({ stored: null, error: `The backup was not kept in this browser: ${(e as Error).message}. Download it to keep it.` }) });
+        this.dropKeptNotice();
       }
     }
   }
 
-  /** Restore the flash of a stored state of the connected chip (flash only). */
-  async restoreState(contentId: string): Promise<void> {
+  /** Storing the backup failed: the notice must not say that it is kept. */
+  private dropKeptNotice(): void {
+    const n = this.s.notice;
+    if (!n) return;
+    const text = n.text.replace(KEPT_BY_MODEL, '').replace(KEPT_UNIDENTIFIED, '');
+    if (text !== n.text) this.set({ notice: { ...n, text } });
+  }
+
+  /**
+   * Restore the flash of a stored state (flash only): of the connected chip's own entry, or,
+   * on a connected ISP light, of its MCU's unidentified group (keep-unidentified-backups D3).
+   */
+  async restoreState(contentId: string, chipId?: string): Promise<void> {
     this.requireCanWrite();
-    const { lib, chip, state } = await this.storedState(contentId);
+    const { lib, chip, state } = await this.storedState(contentId, chipId);
     const backup = await loadBackup(lib, chip, state);
     const label = `stored backup of ${formatSeen(state.lastSeen)}`;
-    const source = chip.modelNumber ? `stored backup of model ${chip.modelNumber}` : label;
+    const source = chip.modelNumber ? `stored backup of model ${chip.modelNumber}`
+      : isUnidentifiedGroup(chip) ? `${label}, without serial or model number` : label;
     await this.restoreImage(label, backup.sections.flash.data, chip.serial, chip.name, source);
   }
 
-  private async storedState(contentId: string): Promise<{ lib: BackupLibrary; chip: StoredChip; state: StoredState }> {
-    const chipId = this.chipId();
+  /** Library keys `restoreState` accepts: the connected light's own, and on an ISP light its MCU's unidentified group. */
+  restorableChipIds(): string[] {
+    const d = this.s.device;
+    const own = this.chipId();
+    const out = own ? [own] : [];
+    if (d && protocolOf(d) === 'isp' && own !== unidentifiedKey(d.mcu)) out.push(unidentifiedKey(d.mcu));
+    return out;
+  }
+
+  private async storedState(contentId: string, requested?: string): Promise<{ lib: BackupLibrary; chip: StoredChip; state: StoredState }> {
+    const chipId = requested ?? this.chipId();
     this.require(!!this.deps.library && !!chipId, 'No identified chip connected');
+    this.require(this.restorableChipIds().includes(chipId!), 'This backup belongs to another light and cannot be restored onto the connected one.');
     const lib = (await this.lib())!;
     const chip = await lib.chip(chipId!);
     const state = (await lib.states(chipId!)).find((st) => st.contentId === contentId);
@@ -1331,8 +1360,8 @@ export class Workflow {
   }
 
   /**
-   * After a failed write to an ISP light: remember the model group of the backup taken before
-   * it (an earlier recovery group wins: it holds the backup from before the first failure).
+   * After a failed write to an ISP light: remember the group (model or unidentified) of the backup
+   * taken before it (an earlier recovery group wins: it holds the backup from before the first failure).
    */
   private recoveryAfterFailure(): Partial<State> {
     const d = this.s.device!;
@@ -1341,7 +1370,7 @@ export class Workflow {
     const l = this.s.library;
     const chipId = b ? libraryKey(b) : null;
     // Only a backup that is actually stored can be offered after the reconnect.
-    if (!b?.modelNumber || !chipId || !l || l.error || !l.current || l.chip?.chipId !== chipId) return {};
+    if (!b || !chipId || !l || l.error || !l.current || l.chip?.chipId !== chipId) return {};
     if (!l.states.some((st) => st.contentId === l.current)) return {};
     return { recovery: { chipId, contentId: l.current, mcu: d.mcu, modelNumber: b.modelNumber, reconnected: false } };
   }

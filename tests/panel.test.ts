@@ -80,6 +80,17 @@ describe('status line', () => {
     expect(out).toContain('ZIP not saved');
   });
 
+  it('names the group of backups without serial or model number, not "by model" (keep-unidentified-backups D5)', () => {
+    const out = statusLine({ link: 'connected', protocol: 'isp', backup: { kept: true, unchanged: false, byModel: true, unidentified: true }, zipSaved: false, busy: false }).html;
+    expect(out).toContain('USBasp connected');
+    expect(out).toContain('kept in this browser');
+    expect(out).not.toContain('by model');
+    expect(out).toContain('backups without serial or model number</a>');
+    const byModel = statusLine({ link: 'connected', protocol: 'isp', backup: { kept: true, unchanged: false, byModel: true }, busy: false }).html;
+    expect(byModel).toContain('kept in this browser by model');
+    expect(byModel).toContain('backups of this model</a>');
+  });
+
   it('has no "save ZIP" before a backup, and "start over" is disabled while busy', () => {
     const out = statusLine({ link: 'connected', busy: true }).html;
     expect(out).not.toContain('save ZIP');

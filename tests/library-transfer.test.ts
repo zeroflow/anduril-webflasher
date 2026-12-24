@@ -42,6 +42,28 @@ describe('library export and import', () => {
     expect((await lib.chips()).map((c) => c.chipId)).toEqual(['attiny1634:model-0113']);
   });
 
+  it('imports a single backup ZIP of an ISP light without a model number into the unidentified group', async () => {
+    const lib = new MemoryLibrary();
+    const zip = buildBackupZip(await makeBackup({ mcu: 'attiny85', signature: '1E 93 0B', serial: null, modelNumber: null, versionString: null }));
+    expect(await importZip(lib, zip.bytes)).toEqual({ added: 1, updated: 0, skipped: [] });
+    expect(await lib.chips()).toEqual([expect.objectContaining({ chipId: 'attiny85:unidentified', serial: null, modelNumber: null, name: null })]);
+  });
+
+  it('exports and re-imports the unidentified group with all its states', async () => {
+    const lib = new MemoryLibrary();
+    const t85 = { mcu: 'attiny85', signature: '1E 93 0B', serial: null, modelNumber: null, versionString: null };
+    await lib.put({ backup: await makeBackup({ ...t85, createdAt: day(4) }) });
+    await lib.put({ backup: await makeBackup({ ...t85, createdAt: day(5) }, { eeprom: new Uint8Array(64).fill(4) }) });
+    const exp = await exportAll(lib, new Date(2026, 11, 7, 10, 11, 12));
+    const unzipped = unzipSync(exp.bytes);
+    expect(Object.keys(unzipped).some((f) => f.startsWith('attiny85_unidentified/'))).toBe(true);
+    const index = JSON.parse(strFromU8(unzipped['library.json']));
+    expect(index.chips).toEqual([expect.objectContaining({ chipId: 'attiny85:unidentified', serial: null, modelNumber: null })]);
+    const fresh = new MemoryLibrary();
+    expect(await importZip(fresh, exp.bytes)).toEqual({ added: 2, updated: 0, skipped: [] });
+    expect(await snapshot(fresh)).toEqual(await snapshot(lib));
+  });
+
   it('export -> import into an empty library gives the same chips, names and states', async () => {
     const lib = await seeded();
     const exp = await exportAll(lib, new Date(2026, 11, 7, 10, 11, 12));

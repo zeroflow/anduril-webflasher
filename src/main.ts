@@ -87,14 +87,18 @@ void favouritesModel.loadCombined(catalogSrc);
 // Overview of all stored lights: works without a connection and without Web Serial.
 const overview = new OverviewModel(library, persistence);
 // Restoring a stored state writes through the workflow; progress and result show in the
-// wizard frame, which brings them into view (rework-page-hierarchy D4/D7).
-new OverviewView($('overview'), overview, { onRestore: (contentId) => wf.restoreState(contentId).catch((e) => showError((e as Error).message)) });
+// wizard frame, which brings them into view (rework-page-hierarchy D4/D7). The wizard asks
+// first while the session backup is the only copy (guard-unkept-backup D3).
+new OverviewView($('overview'), overview, { onRestore: (contentId, chipId) => wizard.restoreState(contentId, chipId) });
 wf.subscribe((s) => {
   if (!s.device) return overview.setConnected(null);
   const id = s.identification;
   const suggestedName = id && (id.kind === 'identified' || id.kind === 'not-flashable') ? `${id.entry.modelNumber} ${id.entry.name}` : s.backup?.modelNumber ?? null;
   // After a failed ISP write the light stays linked to its pre-write model group (add-isp-flashing D4).
-  overview.setConnected(s.recovery?.chipId ?? chipIdOf(s.device, s.backup?.modelNumber ?? null), {
+  const connected = s.recovery?.chipId ?? chipIdOf(s.device, s.backup);
+  overview.setConnected(connected, {
+    // An ISP light can also be restored from its MCU's unidentified group (keep-unidentified-backups D3).
+    alsoRestore: wf.restorableChipIds().find((k) => k !== connected) ?? null,
     suggestedName,
     canRestore: !wf.busy() && ['ready', 'failed', 'verified'].includes(s.phase.name),
     current: s.library?.current ?? null,
