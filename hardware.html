@@ -123,7 +123,8 @@
       </details>
 
       <h2 id="usbasp">ISP lights: attiny85, attiny1634</h2>
-      <p>These use a <strong>USBasp</strong> with the classic Hank / Emisar programming kit, a passive pogo adapter: a 2×3 header on D4S-era boards, 4+2 pins on D4v2-era boards. Still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>.</p>
+      <p>These use a <strong>USBasp</strong> with the classic Hank / Emisar programming kit, a passive pogo adapter. The kit came with the D4v2 and fits the 4+2 pads of D4v2-generation boards (attiny1634). Still sold, e.g. the <a href="https://jlhawaii808.com/products/emisar-noctigon-d4v2-d4sv2-kr4-reflashing-kit">JLHawaii D4v2/D4Sv2/KR4 reflashing kit</a>.</p>
+      <p>The Emisar D4S has 2×3 pads. It is the only attiny85 light with programming pads: the others need a <strong>SOIC-8 clip</strong> on the chip. All attiny85 lights need <a href="#isp-power">more than USB power</a> while flashing.</p>
       <div class="gallery">
         <figure>
           <img src="./img/pads-4x2-d4v2-boost.webp" width="800" height="800" loading="lazy"
@@ -143,9 +144,29 @@
         <li>Backs up flash, EEPROM, fuses and lock bits, identifies the firmware, flashes and verifies, as for UPDI lights.</li>
         <li>Writes only flash; fuses and lock bits never.</li>
         <li>A locked light can be unlocked with a chip erase, which loses flash and EEPROM.</li>
-        <li>ISP chips have no serial number, so backups are kept per model, and restoring always asks first. A backup without a model number is only offered as ZIP.</li>
+        <li>ISP chips have no serial number, so backups are kept per model, and restoring always asks first. Backups without a model number are kept in one group per chip type.</li>
         <li>Write interrupted? Reconnect: the page reads a new backup, and the one from before flashing stays stored.</li>
       </ul>
+
+      <h3 id="isp-power">Powering attiny85 lights</h3>
+      <p>On attiny85 drivers the programming lines are also the LED channels, so the LEDs pulse with the data. Powered over USB from the USBasp, the pulses can pull the supply down until the USBasp drops off and the read or write breaks. avrdude failed the same way.</p>
+      <table>
+        <thead><tr><th>ISP line</th><th>chip pin</th><th>also drives</th></tr></thead>
+        <tbody>
+          <tr><td>MOSI</td><td>PB0</td><td>an LED channel (Emisar D4S: 1×7135)</td></tr>
+          <tr><td>MISO</td><td>PB1</td><td>an LED channel (Emisar D4S: the direct-drive FET)</td></tr>
+        </tbody>
+      </table>
+      <p>The setup below flashed an Emisar D4S on the first try, after USB power alone had failed. It has not been tried on other attiny85 lights.</p>
+      <ol>
+        <li>Take the battery out and leave it out. A bench supply takes its place.</li>
+        <li>Pull the power jumper on the USBasp, so that it does not power the light.</li>
+        <li>Set the supply to <strong>4&nbsp;V with a 200&nbsp;mA current limit</strong>.</li>
+        <li>Connect + to the battery spring of the driver and − to its ground ring.</li>
+        <li>Put on the pogo adapter or the clip. It now carries the signals, not the power.</li>
+      </ol>
+      <p>The LEDs still pulse during reads and writes, only dimmer. Without a bench supply, another USB port or a powered hub may help; neither has been tested.</p>
+      <p class="notice info"><strong>Don't look into the LEDs</strong> while the page reads or writes: over USB power the pulses are very bright.</p>
 
       <h3 id="usbasp-access">Browser access to the USBasp</h3>
       <table>
@@ -184,6 +205,7 @@
             <li>Not listed by the browser: set up <a href="#usbasp-access">browser access</a>.</li>
             <li>Close avrdude or another tab that uses the USBasp.</li>
             <li>"The light does not answer": press the pogo adapter on flat and steady, then try again.</li>
+            <li>attiny85 light, and the connection breaks during a read or write: see <a href="#isp-power">powering attiny85 lights</a>.</li>
           </ul>
         </div>
       </div>

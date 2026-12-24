@@ -333,9 +333,14 @@ UPDI lights. avrdude remains an alternative. A USBasp cannot flash UPDI lights.
 ISP chips have no serial number, so their backups are kept by model instead: one entry per
 MCU and model number found in the flash, named after the model as in the readout (e.g.
 "hank noctigon-dm11-boost"). Such an entry can hold backups of several lights and has no name
-of its own. A backup without a model number is only offered as ZIP. Restoring a stored state
+of its own. Backups without a model number are kept in one entry per MCU. Restoring a stored state
 or a file onto an ISP light always asks first, since the page cannot tell which light it came
 from. Every reconnect of an ISP light starts a new session with a new backup.
+
+The LEDs of attiny85 lights pulse while the page reads or writes, because the programming lines
+are also the LED channels. USB power from the USBasp alone can break the connection; use a
+current-limited supply, as described in
+[Powering attiny85 lights](https://zeroflow.github.io/anduril-webflasher/hardware.html#isp-power).
 
 Browser access to the USBasp needs WebUSB (Chrome, Edge) and, depending on the system:
 

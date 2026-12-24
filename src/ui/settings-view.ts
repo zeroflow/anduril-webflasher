@@ -3,6 +3,7 @@
  * by meaning: add-settings-semantics D5). Markup only; the wizard view routes its actions and
  * control changes to the workflow, which keeps raw numbers as the edit state.
  */
+import { powerCaution } from './isp-power';
 import { auxColour, auxFrames, type Frames } from '../lib/aux-look';
 import { hexDump } from '../lib/issue-link';
 import { NUMBER_SEGMENT, NUMBER_WORDS, SKETCH_H as SHAPE_H, SKETCH_W as SHAPE_W, segmentLook, type Shape } from '../lib/setting-look';
@@ -780,6 +781,7 @@ function editable(s: State, st: Editable, wf: Workflow): Raw {
         <ul>${st.confirming.map((c) => html`<li>${c.text.label} <code>${c.text.name}</code>: ${c.text.from} → ${c.text.to}</li>`)}</ul>
         <p class="hint">The backup read in this session keeps the settings from before the write.</p>
         ${backupAtRisk(s) ? html`<p><strong>The backup of this light is not saved:</strong> it is not kept in this browser and not saved as a ZIP. If the write fails, reconnecting replaces it.</p>` : ''}
+        ${powerCaution(s.device?.mcu)}
         <p class="actions">${key('write settings', 'write-settings', 'primary')} ${backupAtRisk(s) ? html`${key('save ZIP', 'download-backup')} ` : ''}${key('cancel', 'cancel-settings')}</p></div>`
     : html`${settingsActions(s, st, wf, 'top')}${applyReport(st)}`;
   const meaning = st.layout.facts

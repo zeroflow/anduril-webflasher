@@ -1,5 +1,6 @@
 import { buildBackupZip, sectionsOf, type Backup } from '../lib/backup';
 import { isUnidentifiedGroup } from '../lib/library';
+import { powerCause, powerCaution } from './isp-power';
 import { isExperimentalMcu } from '../lib/mcu';
 import { releaseDate } from '../lib/version';
 import type { ManifestEntry } from '../lib/manifest';
@@ -436,6 +437,7 @@ export class WizardView {
       case 'backup-failed':
         return html`<h3 data-focus>Backup failed</h3><p>${p.error}</p>
           <p>No backup was saved. Check the adapter contact, then try again.</p>
+          ${powerCause(s.device?.mcu)}
           <p class="actions">${key('read backup again', 'backup', 'primary')}
           ${key('reconnect', 'connect')}</p>`;
       case 'flashing':
@@ -626,6 +628,7 @@ export class WizardView {
     return html`<section class="block"><h3 aria-labelledby="flash-step-h"><span id="flash-step-h">Flash</span>${helpKey('flash:why', 'flashing')}</h3>
       ${helpText('flash:why', html`<p>Flashing starts with a chip erase, which also clears the settings (EEPROM). They are not restored from the backup, because the settings layout can change between versions. Fuses are not changed.</p>`)}
       ${caution('Settings are reset to the firmware\'s defaults.')}
+      ${powerCaution(s.device?.mcu)}
       ${sel && isExperimentalMcu(sel.mcu) ? caution(html`<span class="tag">experimental</span> Flashing ${sel.mcu} with this page has not yet been confirmed on real hardware. Keep your backup.`) : ''}
       <p class="actions">${key(this.flashLabel(s), 'flash', s.phase.name === 'failed' ? 'plain' : 'primary', !!blocker)}</p>
       ${blocker ? html`<p class="muted">${blocker}</p>` : ''}</section>`;
@@ -655,7 +658,7 @@ export class WizardView {
         : s.zipSaved
           ? html`The backup taken before flashing is in the ZIP you saved; restore that file after reconnecting.`
           : html`<strong>The backup taken before flashing is not kept in this browser.</strong> Save it as a ZIP now, then restore that file after reconnecting.`;
-      return html`<p>Press the adapter on and reconnect. This light has no serial number, so the page reads a new backup of it. ${kept}</p>`;
+      return html`<p>Press the adapter on and reconnect. This light has no serial number, so the page reads a new backup of it. ${kept}</p>${powerCause(s.device.mcu)}`;
     }
     const via = s.device && protocolOf(s.device) === 'isp' ? 'the USBasp' : 'UPDI';
     return html`<p>The light can still be reached over ${via}. ${kind === 'connection' ? 'Reconnect, then flash again or restore the backup.' : 'Flash again or restore the backup.'} The backup and the chosen hex are kept.</p>`;
@@ -668,6 +671,7 @@ export class WizardView {
     return html`<div class="result bad" role="alert" data-focus><h3><span class="lamp fault" aria-hidden="true"></span>${p.kind === 'verify' ? 'Settings write failed' : 'Writing settings was interrupted'}</h3>
       <p>${p.error}</p>
       ${p.retry ? html`<p><strong>${p.retry}</strong></p>` : ''}
+      ${p.kind === 'connection' ? powerCause(s.device?.mcu) : ''}
       <p>The settings on the light are now not known. Your changes are kept.
         ${p.kind === 'verify'
           ? '"Retry write" writes again on this connection what still differs, without another review.'
