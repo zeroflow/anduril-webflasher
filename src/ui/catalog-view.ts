@@ -1,6 +1,7 @@
 import type { ReleaseManifest } from '../lib/manifest';
 import { isIspMcu } from '../lib/mcu';
 import { catalogRows, filterRows, statusText, type CatalogFilter, type CatalogRow } from './catalog-model';
+import { powerNote } from './isp-power';
 import { hexUrl, readmeUrl } from '../lib/catalog-source';
 import { html, type Raw } from './dom';
 
@@ -8,6 +9,17 @@ import { html, type Raw } from './dom';
 export interface CatalogCallbacks {
   /** User asked to flash this row in the browser. */
   onFlash(row: CatalogRow): void;
+}
+
+/** Status column of a row: label, flash key, and what the light needs. */
+export function statusCell(r: CatalogRow): Raw {
+  const st = statusText(r);
+  const canFlash = r.status === 'flashable' || r.status === 'experimental';
+  const usbasp = canFlash && isIspMcu(r.mcu);
+  return html`<span class="status" title="${st.detail}">${st.label}</span>
+        ${canFlash ? html`<button type="button" class="link-btn use" data-flash="${r.key}">use this hex</button>` : ''}
+        ${usbasp ? html`<span class="status-detail">Needs a USBasp.</span>${powerNote(r.mcu)}` : ''}
+        ${r.status === 'not-verified' || r.status === 'unknown-model' || r.status === 'no-hex' ? html`<span class="status-detail">${st.detail}</span>` : ''}`;
 }
 
 export class CatalogView {
@@ -66,18 +78,12 @@ export class CatalogView {
   }
 
   private row(m: ReleaseManifest, r: CatalogRow): Raw {
-    const st = statusText(r);
-    const canFlash = r.status === 'flashable' || r.status === 'experimental';
-    const usbasp = canFlash && isIspMcu(r.mcu);
     return html`<tr class="st-${r.status}">
       <td class="num">${r.modelNumber}</td>
       <td>${r.mcu}</td>
       <td>${r.name}${r.note ? html`<span class="note">${r.note}</span>` : ''}</td>
       <td>${r.vendor}</td>
-      <td><span class="status" title="${st.detail}">${st.label}</span>
-        ${canFlash ? html`<button type="button" class="link-btn use" data-flash="${r.key}">use this hex</button>` : ''}
-        ${usbasp ? html`<span class="status-detail">Needs a USBasp.</span>` : ''}
-        ${r.status === 'not-verified' || r.status === 'unknown-model' || r.status === 'no-hex' ? html`<span class="status-detail">${st.detail}</span>` : ''}</td>
+      <td>${statusCell(r)}</td>
       <td class="files">${r.file ? html`<a href="${hexUrl(m, r.file)}" download="${r.file}">download hex</a>` : ''}
         ${r.readme ? html`<a href="${readmeUrl(m, r.readme)}" target="_blank" rel="noopener">readme</a>` : ''}</td>
     </tr>`;
