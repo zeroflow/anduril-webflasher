@@ -152,7 +152,7 @@ While a light is connected, the workflow frame SHALL show a status line directly
 
 #### Scenario: ISP light connected
 - **WHEN** an ISP light is connected through a USBasp and its backup has been read
-- **THEN** the status line shows "USBasp connected" and that the backup is kept in this browser by model (or, without a model number, that it is not kept), with the ZIP save state
+- **THEN** the status line shows "USBasp connected" and that the backup is kept in this browser by model, or, without a model number, kept in this browser with the backups that have no serial or model number, with the ZIP save state
 
 #### Scenario: Step change
 - **WHEN** the workflow moves from the firmware choice to flashing

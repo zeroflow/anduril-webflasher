@@ -11,7 +11,9 @@ a light again when it reconnects, without collecting backup files in the downloa
 The system SHALL store every completed backup of an identified chip in browser storage,
 attached to that chip (MCU and serial number), without a user action. A backup of an ISP light
 (attiny85, attiny1634), whose MCU has no serial number, SHALL be stored in a model group keyed by
-MCU and the model number found in its flash; without a model number it SHALL NOT be stored.
+MCU and the model number found in its flash; without a model number it SHALL be stored in the
+unidentified group of its MCU, which holds every backup of that MCU that has neither a serial
+number nor a model number.
 
 #### Scenario: First backup of a chip
 - **WHEN** a backup of a chip that has no stored states completes
@@ -30,8 +32,16 @@ MCU and the model number found in its flash; without a model number it SHALL NOT
 - **THEN** it is stored in the group "attiny1634, model 0113", together with earlier backups of attiny1634 lights of that model, and the status line reads "kept in this browser by model"
 
 #### Scenario: ISP light without a model number
-- **WHEN** the backup of an ISP light whose flash has no version string completes
-- **THEN** nothing is stored, and the page states that the light has no serial number and no model number was found, and that the backup can be saved as a ZIP
+- **WHEN** the backup of an attiny85 light whose flash has no version string completes
+- **THEN** it is stored in the group "attiny85, no serial or model number", together with earlier such backups of attiny85 lights, and the status line reads "kept in this browser" and says that the backups are grouped because there is no serial or model number
+
+#### Scenario: Same unidentified content again
+- **WHEN** an attiny85 light without a model number is backed up again and its content equals a state of the unidentified attiny85 group
+- **THEN** no new state is added and that state's "last seen" time is updated
+
+#### Scenario: UPDI chip with an unreadable serial number
+- **WHEN** the serial number of a UPDI chip cannot be read
+- **THEN** nothing is stored, as before; the unidentified group holds only ISP backups
 
 ### Requirement: Stored states are deduplicated by content
 The system SHALL treat a backup whose flash, EEPROM, fuses and user row are identical to
@@ -70,7 +80,8 @@ connected light is opened when it connects. The workflow frame SHALL NOT repeat 
 ### Requirement: Chips can be named
 The system SHALL let the user give each stored chip a free name, SHALL suggest the
 identified model name when no name is set, and SHALL show the name wherever the chip is shown.
-A model group of ISP backups SHALL NOT be named, because it can hold backups of several lights.
+A model group of ISP backups and an unidentified group SHALL NOT be named, because each can hold
+backups of several lights.
 
 #### Scenario: Naming a chip
 - **WHEN** the user sets the name "DA1K living room" for the connected chip
@@ -83,6 +94,10 @@ A model group of ISP backups SHALL NOT be named, because it can hold backups of 
 #### Scenario: Model group
 - **WHEN** the user opens the model group "hank emisar-d4v2" (model 0113) in the overview
 - **THEN** no name field is offered, and the page says the backups are grouped by model because the MCU has no serial number
+
+#### Scenario: Unidentified group
+- **WHEN** the user opens the group "attiny85, no serial or model number" in the overview
+- **THEN** no name field is offered, and the page says that these backups have neither a serial number nor a model number, may come from several lights, and are told apart by date and checksums
 
 ### Requirement: Restore and download from the library
 The system SHALL let the user download any stored state of the connected chip as a backup
@@ -170,7 +185,8 @@ They SHALL leave the browser only in files the user downloads.
 ### Requirement: Overview of all stored lights
 The system SHALL show an overview of every chip stored in this browser, whether or not a
 light is connected and also in browsers without Web Serial. Each chip SHALL be shown with
-its name (without a name: its MCU; for a model group its catalog name) as the row heading.
+its name (without a name: its MCU; for a model group its catalog name; for an unidentified group
+its MCU and "no serial or model number") as the row heading.
 Below it, MCU, serial number,
 number of stored states and last seen time SHALL sit in fixed columns that align across
 rows whatever the name's length. Each chip SHALL expand to the list of its states.
@@ -211,11 +227,16 @@ rows whatever the name's length. Each chip SHALL expand to the list of its state
 - **WHEN** a model group's model number is not listed in the selected release
 - **THEN** its heading is "model" and the model number, for example "model 0113"
 
+#### Scenario: Unidentified group in the overview
+- **WHEN** two backups of attiny85 lights without a model number are stored
+- **THEN** the overview lists one entry with the heading "attiny85, no serial or model number", MCU attiny85, serial "none, no model number" and 2 states, each state with its date, "unknown" as model and its checksums
+
 ### Requirement: Library actions without a connection
 The system SHALL let the user download a state as backup ZIP, rename a light, delete a
 state or a light (after a confirmation), export all and import from the overview without
-a connected light. Restoring SHALL only be offered for the connected light. The overview
-SHALL offer it there when the workflow allows writing.
+a connected light. Restoring SHALL only be offered for the connected light, and, while an ISP
+light is connected, for the unidentified group of its MCU. The overview SHALL offer it there when
+the workflow allows writing.
 
 #### Scenario: Download from the overview
 - **WHEN** the user downloads a state of a light that is not connected
@@ -236,6 +257,14 @@ SHALL offer it there when the workflow allows writing.
 #### Scenario: Restore not possible yet
 - **WHEN** the connected light's backup has not been read in this session
 - **THEN** "restore flash" is shown disabled for its states
+
+#### Scenario: Unidentified group while another ISP light of its MCU is connected
+- **WHEN** an attiny85 light whose flash carries model 0111 is connected and backed up, and the group "attiny85, no serial or model number" is stored
+- **THEN** the overview offers "restore flash" on that group's states as well, and restoring asks first because the page cannot tell which light a backup came from
+
+#### Scenario: Unidentified group of another MCU
+- **WHEN** an attiny1634 light is connected and the group "attiny85, no serial or model number" is stored
+- **THEN** no restore action is offered on that group's states
 
 ### Requirement: Overview and connected light stay consistent
 Changes made in the wizard (a stored backup, a new name, a deletion) SHALL show in the
