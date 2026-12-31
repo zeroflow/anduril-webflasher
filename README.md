@@ -45,8 +45,8 @@ needs an explicit confirmation. Any backup can be restored with the same page.
 |------------|-----------|----------------------------------------------|
 | attiny1616 | UPDI      | yes                                          |
 | avr32dd20  | UPDI      | yes                                          |
-| attiny1634 | ISP       | yes, over a USBasp (experimental)            |
-| attiny85   | ISP       | yes, over a USBasp (experimental)            |
+| attiny1634 | ISP       | yes, over a USBasp                           |
+| attiny85   | ISP       | yes, over a USBasp                           |
 
 The firmware catalog follows the official Anduril releases: every hex of each release with
 model number, MCU and name.

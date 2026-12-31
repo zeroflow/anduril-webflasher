@@ -251,3 +251,10 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Follow-up 2:        with the port closed at the unplug, an adapter replugged while the flash confirmation waited made the
                       flash key fail. `flash()` now reconnects after the confirmation (`reconnectSame`) and goes on only
                       with the light that was read (same signature and serial); a light without a serial is refused.
+
+### 2026-12-31 – attiny1634 and attiny85 confirmed (experimental label removed)
+- Adapter:            USBasp
+- Lights:             attiny1634: Emisar D4v2, D1v2 and others; attiny85: Emisar D4S
+- Result:             flashing with the page confirmed, writing settings confirmed on the D4S (maintainer's
+                      summary; no per-light details recorded)
+- Power:              attiny85 needs more than USB power, see hardware.html#isp-power

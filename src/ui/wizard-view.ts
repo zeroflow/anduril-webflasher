@@ -470,7 +470,7 @@ export class WizardView {
       ${one ? html`<p class="actions">${key(one === 'usbasp' ? 'connect the USBasp' : 'connect the UPDI adapter', 'connect-auto', 'primary')}</p><p class="hint">Another adapter:</p>` : ''}
       <p class="actions">${keys}</p>
       ${usb
-        ? html`<p class="hint"><span class="tag">experimental</span> USBasp (ISP lights)</p>`
+        ? ''
         : html`<p class="hint">ISP lights need a browser with WebUSB (for example Chrome or Edge) to use a USBasp.</p>`}`;
   }
 

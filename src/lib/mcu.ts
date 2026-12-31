@@ -25,13 +25,10 @@ export function flashableFor(mcu: string): Flashable {
 }
 
 /**
- * MCUs whose in-browser support has not yet been confirmed on real hardware
- * (design risk "NVM P:2 path untested upstream", task 8.3). Remove an MCU from this
- * list once its hardware spike has passed.
+ * MCUs whose in-browser support has not yet been confirmed on real hardware. Empty: every
+ * supported MCU has been flashed and had settings written with this page (docs/hardware-log.md). A new MCU starts here.
  */
-// avr32dd20 left this list after the hardware spike (task 1.3) passed on an Emisar DA1K.
-// attiny85 and attiny1634 (USBasp, change add-isp-usbasp) stay until tasks 7.1 / 7.2 pass.
-export const EXPERIMENTAL_MCUS: readonly string[] = ['attiny85', 'attiny1634'];
+export const EXPERIMENTAL_MCUS: readonly string[] = [];
 
 export function isExperimentalMcu(mcu: string): boolean {
   return EXPERIMENTAL_MCUS.includes(mcu);

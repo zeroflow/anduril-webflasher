@@ -3,8 +3,8 @@
 ## Purpose
 
 Connects to ISP flashlights (attiny85, attiny1634) through a USBasp in the browser and runs the
-full guided workflow for them (connect, backup, identify, flash, verify, restore), marked
-experimental, with guidance for the USBasp driver setup on each platform.
+full guided workflow for them (connect, backup, identify, flash, verify, restore),
+with guidance for the USBasp driver setup on each platform.
 
 ## Requirements
 
@@ -147,14 +147,15 @@ continue as with an erased light, with no backup.
 - **WHEN** the user declines erasing a locked ISP light
 - **THEN** nothing is written and the light is unchanged
 
-### Requirement: ISP support is marked experimental
-The system SHALL mark the USBasp choice, ISP lights and their catalog entries as experimental until
-reading and flashing have been confirmed on real hardware for that MCU.
+### Requirement: Unconfirmed ISP MCUs are marked experimental
+The system SHALL mark lights and catalog entries of an ISP MCU as experimental until reading and
+flashing have been confirmed on real hardware for that MCU. attiny85 and attiny1634 are confirmed
+and SHALL NOT be marked.
 
 #### Scenario: Unconfirmed MCU
-- **WHEN** an attiny1634 light is connected and reading attiny1634 over a USBasp has not been confirmed on hardware
+- **WHEN** a light is connected whose ISP MCU has not been confirmed on hardware
 - **THEN** the device readout marks it as experimental
 
-#### Scenario: Catalog entry of an experimental ISP MCU
-- **WHEN** the catalog lists an attiny85 entry while attiny85 is experimental
-- **THEN** the entry reads "Flash in browser (experimental)"
+#### Scenario: Confirmed ISP MCU
+- **WHEN** an attiny1634 or attiny85 light is connected, or the catalog lists its entry
+- **THEN** flashing it is not marked experimental, and the entry reads "Flash in browser"

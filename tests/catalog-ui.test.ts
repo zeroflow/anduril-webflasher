@@ -51,14 +51,14 @@ describe('catalog states (5.3)', () => {
     const st = (n: string) => rows.find((r) => r.modelNumber === n)!.status;
     expect(st('0631')).toBe('flashable');      // attiny1616
     expect(st('0453')).toBe('flashable');      // avr32dd20: confirmed on hardware (task 1.3, Emisar DA1K)
-    expect(st('0111')).toBe('experimental');   // attiny85 over a USBasp (add-isp-flashing)
-    expect(st('0113')).toBe('experimental');   // attiny1634 over a USBasp
+    expect(st('0111')).toBe('flashable');      // attiny85 over a USBasp
+    expect(st('0113')).toBe('flashable');      // attiny1634 over a USBasp
   });
 
-  it('says that a flashable ISP entry needs a USBasp, and marks it experimental', () => {
+  it('says that a flashable ISP entry needs a USBasp, without an experimental mark', () => {
     const row = rows.find((r) => r.modelNumber === '0111')!;
-    expect(statusText(row).label).toBe('Flash in browser (experimental)');
-    expect(statusText(row).detail).toMatch(/^ISP light: needs a USBasp\. .*not yet been confirmed on real hardware/);
+    expect(statusText(row).label).toBe('Flash in browser');
+    expect(statusText(row).detail).toBe('ISP light: needs a USBasp. Back up, update and verify on this page.');
     expect(statusText(rows.find((r) => r.modelNumber === '0631')!).detail).toMatch(/^UPDI light/);
   });
 

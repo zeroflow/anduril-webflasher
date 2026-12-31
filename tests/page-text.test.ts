@@ -141,12 +141,6 @@ describe('cautions of the wizard and the editor are in caution frames, none in f
     cautionOf(t.doc(), 'Confirmed: flashing');
   });
 
-  it('experimental MCU flash, with the tag inside the frame', async () => {
-    const t = await backedUp({ mcu: 'attiny85', flash: firmware('0111', '2025-01-01') }, {}, { usbSupported: true });
-    const f = cautionOf(t.doc(), 'has not yet been confirmed on real hardware');
-    expect(f.querySelector('.tag')!.textContent).toBe('experimental');
-  });
-
   it('settings never saved', async () => {
     const t = await backedUp({ mcu: 'avr32dd20', flash: hexOf(LUME) }, { catalog });
     cautionOf(t.doc(), 'No settings have been saved on this light yet');
@@ -159,12 +153,12 @@ describe('cautions of the wizard and the editor are in caution frames, none in f
     expect(f.querySelector('.tag')!.textContent).toBe('experimental');
   });
 
-  it('experimental settings write, visible with every explanation closed (page-text "Experimental write")', async () => {
-    const isp = manifest.entries.find((e) => e.mcu === 'attiny1634' && e.layout)!;
+  it('no experimental notice for settings on a confirmed ISP MCU', async () => {
+    const isp = manifest.entries.find((e) => e.mcu === 'attiny85' && e.layout)!;
     const layout = json<EepromLayout>(`releases/${manifest.tag}/${isp.layout}`);
-    const t = await backedUp({ mcu: 'attiny1634', flash: hexOf(isp), eeprom: savedEeprom(layout) }, { catalog }, { usbSupported: true });
-    const f = cautionOf(t.doc(), 'Writing settings on attiny1634');
-    expect(f.textContent).toContain('Keep your backup.');
+    const t = await backedUp({ mcu: 'attiny85', flash: hexOf(isp), eeprom: savedEeprom(layout) }, { catalog }, { usbSupported: true });
+    expect(t.doc().querySelector('[data-action="review-settings"], .settings, #settings')).not.toBeNull();
+    expect(t.doc().body.textContent).not.toContain('Writing settings on attiny85');
   });
 });
 
@@ -181,8 +175,6 @@ describe('the wizard\'s text tiers (page-text "Text is sorted into four tiers")'
     expect(instruction.querySelector('a[href="hardware.html"]')).not.toBeNull();
     expect(instruction.querySelector('.help-key')!.getAttribute('aria-controls')).toBe(udev.closest('.explain')!.id);
     expect(d.querySelector('[data-action="connect-usbasp"]')!.closest('.explain')).toBeNull();
-    const tag = [...d.querySelectorAll('.tag')].find((x) => x.textContent === 'experimental')!;
-    expect(tag.closest('.explain')).toBeNull();
     expect(d.body.textContent).not.toMatch(/battery/i);
   });
 
@@ -390,7 +382,7 @@ describe('section intros (page-text "Section intro", quiet-explanations 6.1, 6.4
   });
 
   it('catalog: the USBasp sentence is in the intro\'s [?], each ISP row still says it needs a USBasp', async () => {
-    expect(page.getElementById('help-section-catalog')!.textContent).toContain('flashed through a USBasp (experimental)');
+    expect(page.getElementById('help-section-catalog')!.textContent).toContain('flashed through a USBasp.');
     const { CatalogView } = await import('../src/ui/catalog-view');
     const root = document.createElement('div');
     new CatalogView(root, { onFlash: () => {} }).setManifest(manifest);
