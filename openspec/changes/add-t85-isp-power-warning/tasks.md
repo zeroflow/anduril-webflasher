@@ -24,4 +24,4 @@
 ## 5. Integration
 
 - [x] 5.1 Run `npm test` and the type check; verify both pass
-- [ ] 5.2 On hardware (D4S, bench supply as in 1.1): connect, back up, flash in the page; verify the caution shows, the flash verifies, and record the run in `docs/hardware-log.md`
+- [x] 5.2 On hardware (D4S, bench supply as in 1.1): connect, back up, flash in the page; verify the caution shows, the flash verifies, and record the run in `docs/hardware-log.md`

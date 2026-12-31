@@ -258,3 +258,4 @@ Results of tests on real lights (tasks 1.1–1.3, 6.2, 7.x, 8.x, 9.2 of
 - Result:             flashing with the page confirmed, writing settings confirmed on the D4S (maintainer's
                       summary; no per-light details recorded)
 - Power:              attiny85 needs more than USB power, see hardware.html#isp-power
+- Power caution:      shown on the page for the D4S (add-t85-isp-power-warning task 5.2)
