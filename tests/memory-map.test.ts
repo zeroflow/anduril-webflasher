@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatSerial, mcuForSignature, MEMORY_MAPS } from '../src/workflow/memory-map';
-import { isExperimentalMcu } from '../src/lib/mcu';
+import { isExperimentalMcu, ISP_MCUS, UPDI_MCUS } from '../src/lib/mcu';
 
 const bytes = (hex: string) => new Uint8Array(hex.split(' ').map((h) => parseInt(h, 16)));
 
@@ -51,9 +51,7 @@ describe('ISP parts (add-isp-usbasp, design D3)', () => {
     expect(MEMORY_MAPS.attiny1616.sections).toEqual(['flash', 'eeprom', 'fuses', 'userrow']);
   });
 
-  it('marks the ISP parts experimental until the hardware checks pass', () => {
-    expect(isExperimentalMcu('attiny85')).toBe(true);
-    expect(isExperimentalMcu('attiny1634')).toBe(true);
-    expect(isExperimentalMcu('attiny1616')).toBe(false);
+  it('every supported MCU is confirmed on hardware', () => {
+    expect([...UPDI_MCUS, ...ISP_MCUS].filter(isExperimentalMcu)).toEqual([]);
   });
 });

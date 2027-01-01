@@ -319,15 +319,20 @@ selects, named by the build.
 
 ### Requirement: Editing works on UPDI and ISP lights
 The system SHALL offer editing on the UPDI MCUs, attiny1616 and avr32dd20, and on the ISP MCUs,
-attiny85 and attiny1634 over a USBasp. On ISP MCUs the settings section SHALL be marked
-experimental and advise keeping the backup.
+attiny85 and attiny1634 over a USBasp. On an MCU where writing settings has not
+been confirmed on real hardware, the settings section SHALL be marked experimental and
+advise keeping the backup.
 
 #### Scenario: UPDI light
 - **WHEN** an avr32dd20 light whose flash matches a catalog hex with a layout is connected over UPDI
 - **THEN** its settings can be edited and written
 
 #### Scenario: ISP light
-- **WHEN** an attiny1634 light whose flash matches a catalog hex with a layout is connected through a USBasp
+- **WHEN** an attiny1634 or attiny85 light whose flash matches a catalog hex with a layout is connected through a USBasp
+- **THEN** its settings can be edited and written, without an experimental notice for the MCU
+
+#### Scenario: Settings writes not confirmed
+- **WHEN** a light is connected whose MCU has no confirmed settings write, and its flash matches a catalog hex with a layout
 - **THEN** its settings can be edited and written, and the section is marked experimental
 
 ### Requirement: Related settings are shown as a matrix

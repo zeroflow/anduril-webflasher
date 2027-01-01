@@ -244,13 +244,13 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     return { wf, view, out: () => view.markup(wf.state) };
   }
 
-  it('offers both adapter keys, the USBasp one experimental with the Windows driver note', () => {
+  it('offers both adapter keys, with the Windows driver note for the USBasp', () => {
     const out = ispSetup({ mcu: 'attiny85' }).out();
     expect(out).toContain('data-action="connect-updi"');
     expect(out).toContain('data-action="connect-usbasp"');
     expect(out).toContain('UPDI adapter (serial)');
     expect(out).toContain('USBasp (ISP)');
-    expect(out).toContain('experimental');
+    expect(out).not.toContain('experimental');
     expect(out).toMatch(/WinUSB driver.*Zadig/);
     expect(out).toContain('USBasp: backs up, flashes and verifies ISP lights');
   });
@@ -324,7 +324,7 @@ describe('wizard: adapter choice and ISP lights (add-isp-usbasp, tasks 5.2/5.3)'
     expect(out).toContain('0111 hank-emisar-d4');
     expect(out).toMatch(/data-action="flash"(?![^>]*disabled)/);
     expect(out).toContain('restore-details');
-    expect(out).toContain('Flashing attiny85 with this page has not yet been confirmed on real hardware');
+    expect(out).not.toContain('not yet been confirmed');
     expect(out).not.toContain('avrdude -c usbasp');
     expect(out).not.toContain('not possible yet');
   });

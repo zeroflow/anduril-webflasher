@@ -231,9 +231,7 @@ The link opens GitHub's issue form with the MCU, model number, version string, t
 checksum, that release (or "none") and the EEPROM bytes filled in, and asks you to attach the
 backup ZIP; nothing is sent until you submit it there. Locked and empty lights show no settings.
 
-ISP lights (attiny85, attiny1634, through a USBasp) can be edited like UPDI lights. Writing
-their settings is marked **experimental**: it has been checked on few lights so far, so keep
-the backup.
+ISP lights (attiny85, attiny1634, through a USBasp) can be edited like UPDI lights.
 
 ## Favourite settings
 
@@ -326,7 +324,7 @@ anywhere; they only leave the browser in files you download.
 
 ## ISP lights and the USBasp
 
-Lights with ISP MCUs (attiny85, attiny1634) are flashed over a USBasp (experimental, WebUSB),
+Lights with ISP MCUs (attiny85, attiny1634) are flashed over a USBasp (WebUSB),
 such as the classic Hank/Emisar kit, with the same backup, flash, verify and restore steps as
 UPDI lights. avrdude remains an alternative. A USBasp cannot flash UPDI lights.
 

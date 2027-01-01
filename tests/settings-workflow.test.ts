@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Workflow, type SettingsState } from '../src/workflow/machine';
-import { isExperimentalMcu } from '../src/lib/mcu';
 import { FakeProgrammer, type FakeOptions } from '../src/workflow/fake-programmer';
 import type { CatalogSource } from '../src/lib/build-match';
 import type { EepromLayout, ManifestEntry, ReleaseIndex, ReleaseManifest } from '../src/lib/manifest';
@@ -628,7 +627,7 @@ describe('settings by meaning in the workflow (add-settings-semantics 4.1)', () 
   });
 });
 
-describe('ISP settings are editable, marked experimental (add-settings-semantics 4.2)', () => {
+describe('ISP settings are editable (add-settings-semantics 4.2)', () => {
   it('writes the settings of an attiny1634 light', async () => {
     const isp = manifest.entries.find((e) => e.mcu === 'attiny1634' && e.layout)!;
     const ispLayout = json<EepromLayout>(`releases/r2026-10-26/${isp.layout}`);
@@ -636,7 +635,6 @@ describe('ISP settings are editable, marked experimental (add-settings-semantics
     eeprom[0] = 0xa5;
     eeprom.set(defaultsOf(ispLayout), 1);
     const { wf, fake } = await connected({ mcu: 'attiny1634', flash: image(isp), eeprom });
-    expect(isExperimentalMcu('attiny1634')).toBe(true);
     const ceil = ispLayout.fields.findIndex((f) => f.name === 'ramp_ceils');
     wf.editSetting(ceil, 0, String(editable(wf.state.settings).current[ceil][0] - 1));
     wf.reviewSettings();

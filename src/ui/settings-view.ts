@@ -791,7 +791,7 @@ function editable(s: State, st: Editable, wf: Workflow): Raw {
     ${helpText('settings:intro', html`<p>${meaning}</p>`)}
     ${st.saved ? '' : caution('No settings have been saved on this light yet: it runs on the defaults of its firmware, shown below. Writing saves all of them.')}
     ${st.evidence === 'defaults' ? caution(html`<span class="tag">experimental</span> This light's firmware was ${byDefaults(st)}. Its settings struct and defaults equal that build's, so the values below should land on the right bytes, but names of strobes or channel modes may differ. Keep your backup.`) : ''}
-    ${experimental ? caution(html`<span class="tag">experimental</span> Writing settings on ${s.device!.mcu} with this page has not yet been confirmed on many lights. Keep your backup.`) : ''}
+    ${experimental ? caution(html`<span class="tag">experimental</span> Writing settings on ${s.device!.mcu} with this page has not yet been confirmed on real hardware. Keep your backup.`) : ''}
     ${top}
     ${settingsTable(ed)}
     ${st.confirming ? '' : settingsActions(s, st, wf, 'bottom')}`;
